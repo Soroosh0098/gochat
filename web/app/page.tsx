@@ -1,5 +1,16 @@
 "use client";
 import Admin from "./admin";
+import {
+  CryptoPanel,
+  SecureContent,
+  useDeviceCrypto,
+  cryptoError,
+} from "./secure";
+import {
+  encryptMessage,
+  uploadEncrypted,
+  maxSecureFile,
+} from "./crypto-client";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
 import {
   MediaAttachment,
@@ -67,6 +78,7 @@ type Chat = {
   preview: string;
   previewDeleted?: boolean;
   previewKind?: string;
+  encrypted?: boolean;
   updatedAt: number;
   unread: number;
   readThrough: number;
@@ -87,6 +99,9 @@ type Msg = {
   deletedAt?: number;
   reactions?: { emoji: string; count: number; mine: number }[];
   attachment?: Attachment;
+  secure?: boolean;
+  senderDeviceId?: string;
+  encryptedBytes?: number;
 };
 type Person = { id: string; username: string; name: string };
 type ChatMember = Person & { role: "admin" | "member"; bio?: string };
@@ -99,6 +114,21 @@ type InstallEvent = Event & {
 
 const words = {
   en: {
+    encryptedChat: "End-to-end encrypted (preview)",
+    encryptedHint:
+      "Create a separate encrypted conversation. Existing messages are not migrated. Verify devices independently before sending.",
+    encryptedMessage: "Encrypted message",
+    encryptedPending: "Encrypted message queued",
+    cryptoDevices: "Encrypted devices",
+    verifyDevices: "Verify devices",
+    sealing: "Encrypting on this device",
+    encryption_required: "This conversation only accepts encrypted messages.",
+    encrypted_action_unavailable:
+      "This action is unavailable in encrypted conversations.",
+    secure_file_too_large: "Encrypted files must be 6 MiB or smaller.",
+    serverReadable: "Server-readable chat",
+    secureChatHint: "Verified device keys required · no plaintext fallback",
+
     outbox_full: "Too many pending messages. Retry or discard some first.",
     profileSaved: "Profile saved",
     attach: "Attach a file (up to 12 MB)",
@@ -210,7 +240,7 @@ const words = {
     serverDown:
       "Cannot reach this server. Check your connection and try again.",
     retry: "Try again",
-    privacy: "Self-hosted · server-readable messages in this preview",
+    privacy: "Self-hosted · ordinary chats server-readable; encrypted chats are opt-in",
     you: "You",
     all: "All",
     groups: "Groups",
@@ -239,6 +269,21 @@ const words = {
     unauthorized: "Session expired. Please sign in again.",
   },
   fa: {
+    encryptedChat: "رمزنگاری سرتاسری (پیش‌نمایش)",
+    encryptedHint:
+      "گفتگوی رمز‌شده جداگانه بسازید؛ پیام‌های قبلی تغییر نمی‌کنند. قبل از ارسال، دستگاه‌ها را مستقل تأیید کنید.",
+    encryptedMessage: "پیام رمز‌شده",
+    encryptedPending: "پیام رمز‌شده در صف",
+    cryptoDevices: "دستگاه‌های رمزنگاری",
+    verifyDevices: "تأیید دستگاه‌ها",
+    sealing: "رمزنگاری روی این دستگاه",
+    encryption_required: "این گفتگو فقط پیام رمز‌شده می‌پذیرد.",
+    encrypted_action_unavailable:
+      "این عملیات در گفتگوهای رمز‌شده فعلاً در دسترس نیست.",
+    secure_file_too_large: "فایل رمز‌شده حداکثر ۶ مگابایت است.",
+    serverReadable: "گفتگوی قابل خواندن برای سرور",
+    secureChatHint: "نیازمند تأیید کلیدها · بدون ارسال متن خام",
+
     outbox_full:
       "پیام‌های زیادی در صف انتظار است؛ ابتدا برخی را ارسال یا حذف کنید.",
     profileSaved: "پروفایل ذخیره شد",
@@ -348,7 +393,7 @@ const words = {
     error: "خطایی رخ داد",
     serverDown: "اتصال به سرور برقرار نشد. دوباره تلاش کنید.",
     retry: "تلاش مجدد",
-    privacy: "خودمیزبان · محتوای پیام در نسخه آزمایشی برای سرور خواناست",
+    privacy: "خودمیزبان · گفتگوهای عادی برای سرور خواناست؛ رمزنگاری اختیاری است",
     you: "شما",
     all: "همه",
     groups: "گروه‌ها",
@@ -483,6 +528,11 @@ export default function Home() {
     [sending, setSending] = useState<string[]>([]),
     [connected, setConnected] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [cryptoPanel, setCryptoPanel] = useState<"own" | "chat" | null>(null),
+    [newEncrypted, setNewEncrypted] = useState(false),
+    [sealing, setSealing] = useState(false);
+  const knownSecure = useRef(new Set<string>()),
+    sealBusy = useRef(false);
   const closeAdmin = useCallback(() => setAdminOpen(false), []);
   const [modal, setModal] = useState<
       "new" | "settings" | "search" | "members" | null
@@ -550,8 +600,21 @@ export default function Home() {
     storingRef = useRef(new Set<string>()),
     refreshPending = useRef(false);
   const active = chats.find((c) => c.id === selected);
+  const activeSecure = !!active?.encrypted || knownSecure.current.has(selected);
+  const deviceCrypto = useDeviceCrypto(
+    user?.id || "",
+    activeSecure ? selected : "",
+  );
+  const persistDrafts = (v: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(v).filter(([id]) => !knownSecure.current.has(id)),
+    );
   function errorText(s: string) {
-    return s && s in words[lang] ? t(s as Word) : t("error");
+    return s && s in words[lang]
+      ? t(s as Word)
+      : /crypto|device|encrypted|envelope|fingerprint|unverified/.test(s)
+        ? cryptoError(lang, s)
+        : t("error");
   }
   useEffect(() => {
     const l = localStorage.getItem("gochat-lang");
@@ -599,6 +662,10 @@ export default function Home() {
     selectedRef.current = "";
     setUser(null);
     setAdminOpen(false);
+    setCryptoPanel(null);
+    knownSecure.current.clear();
+    sealBusy.current = false;
+    setSealing(false);
     setMessageBusy(null);
     setSearchLoading(false);
     setMembersLoading(false);
@@ -666,8 +733,8 @@ export default function Home() {
   useEffect(() => {
     if (!user?.id || loadedLocal !== user.id || localOwner.current !== user.id)
       return;
-    void saveLocal(user.id, { drafts, pending }).catch(() =>
-      setStorageFailed(true),
+    void saveLocal(user.id, { drafts: persistDrafts(drafts), pending }).catch(
+      () => setStorageFailed(true),
     );
   }, [user?.id, loadedLocal, drafts, pending]);
   async function toggleNotifications() {
@@ -767,6 +834,7 @@ export default function Home() {
         activeUser.current &&
         requestId === chatRefreshSeq.current
       ) {
+        for (const c of v) if (c.encrypted) knownSecure.current.add(c.id);
         setChats(v);
         const oldUnread = unreadSnapshot.current;
         unreadSnapshot.current = Object.fromEntries(
@@ -1033,22 +1101,41 @@ export default function Home() {
     setSending((v) => [...v, item.clientId]);
     setPendingErrors((v) => ({ ...v, [item.clientId]: "" }));
     const controller = new AbortController();
-    if (item.file) uploadControllers.current.set(item.clientId, controller);
+    if (item.file || item.encrypted)
+      uploadControllers.current.set(item.clientId, controller);
     try {
-      const msg = item.file
-        ? await uploadFile<Msg>(
+      const msg = item.encrypted
+        ? await uploadEncrypted<Msg>(
             item.chat,
-            { ...item, file: item.file },
+            {
+              clientId: item.clientId,
+              replyTo: item.replyTo,
+              ...item.encrypted,
+            },
             (n) => {
               if (gen === generation.current)
                 setUploadProgress((v) => ({ ...v, [item.clientId]: n }));
             },
             controller.signal,
           )
-        : await api<Msg>(
-            "chats/" + encodeURIComponent(item.chat) + "/messages",
-            { body: item.body, clientId: item.clientId, replyTo: item.replyTo },
-          );
+        : item.file
+          ? await uploadFile<Msg>(
+              item.chat,
+              { ...item, file: item.file },
+              (n) => {
+                if (gen === generation.current)
+                  setUploadProgress((v) => ({ ...v, [item.clientId]: n }));
+              },
+              controller.signal,
+            )
+          : await api<Msg>(
+              "chats/" + encodeURIComponent(item.chat) + "/messages",
+              {
+                body: item.body,
+                clientId: item.clientId,
+                replyTo: item.replyTo,
+              },
+            );
       if (gen !== generation.current) return;
       setPending((v) => v.filter((x) => x.clientId !== item.clientId));
       if (selectedRef.current === item.chat)
@@ -1079,7 +1166,7 @@ export default function Home() {
       }
     }
   }
-  function send(e?: FormEvent) {
+  async function send(e?: FormEvent) {
     e?.preventDefault();
     if (editing) {
       if (editText.trim() || editing.attachment)
@@ -1088,6 +1175,7 @@ export default function Home() {
     }
     if (
       !selected ||
+      sealBusy.current ||
       recording ||
       loadedLocal !== user?.id ||
       (!drafts[selected]?.trim() && !pickedFile)
@@ -1095,12 +1183,12 @@ export default function Home() {
       return;
     if (
       pending.length >= 100 ||
-      (pickedFile && pending.filter((p) => p.file).length >= 6)
+      (pickedFile && pending.filter((p) => p.file || p.encrypted).length >= 6)
     ) {
       setError("outbox_full");
       return;
     }
-    const item: Pending = {
+    let item: Pending = {
       chat: selected,
       body: (drafts[selected] || "").trim(),
       clientId: crypto.randomUUID(),
@@ -1108,6 +1196,53 @@ export default function Home() {
       file: pickedFile?.file,
       kind: pickedFile?.kind,
     };
+    if (activeSecure) {
+      const local = deviceCrypto.local,
+        account = user?.id,
+        chat = selected,
+        gen = generation.current;
+      if (!local || !account) {
+        setError("crypto_unavailable");
+        setCryptoPanel("chat");
+        return;
+      }
+      sealBusy.current = true;
+      setSealing(true);
+      setError("");
+      try {
+        const encrypted = await encryptMessage(
+          local,
+          account,
+          chat,
+          item.clientId,
+          item.body,
+          item.replyTo,
+          deviceCrypto.pins,
+          item.file,
+          item.kind,
+        );
+        if (gen !== generation.current || selectedRef.current !== chat) return;
+        // Never put encrypted-chat plaintext or the original File into persistent outbox.
+        item = {
+          chat,
+          clientId: item.clientId,
+          replyTo: item.replyTo,
+          body: "",
+          encrypted,
+        };
+      } catch (e) {
+        if (gen === generation.current && selectedRef.current === chat) {
+          setError((e as Error).message);
+          setCryptoPanel("chat");
+        }
+        return;
+      } finally {
+        if (gen === generation.current) {
+          sealBusy.current = false;
+          setSealing(false);
+        }
+      }
+    }
     storingRef.current.add(item.clientId);
     setStoring((v) => [...v, item.clientId]);
     setReplying(null);
@@ -1118,7 +1253,10 @@ export default function Home() {
     setPending(nextPending);
     const id = user?.id;
     if (id)
-      void saveLocal(id, { drafts: nextDrafts, pending: nextPending })
+      void saveLocal(id, {
+        drafts: persistDrafts(nextDrafts),
+        pending: nextPending,
+      })
         .catch(() => setStorageFailed(true))
         .finally(() => {
           storingRef.current.delete(item.clientId);
@@ -1130,8 +1268,14 @@ export default function Home() {
   }
   function pickFile(f: File, kind: "file" | "voice" = "file") {
     if (!selectedRef.current || editing) return;
-    if (!f.size || f.size > maxFileSize) {
-      setError(f.size ? "file_too_large" : "invalid_input");
+    if (!f.size || f.size > (activeSecure ? maxSecureFile : maxFileSize)) {
+      setError(
+        f.size
+          ? activeSecure
+            ? "secure_file_too_large"
+            : "file_too_large"
+          : "invalid_input",
+      );
       return;
     }
     setError("");
@@ -1335,6 +1479,7 @@ export default function Home() {
   }, [modal]);
   function openNew() {
     setModal("new");
+    setNewEncrypted(false);
     setKind("direct");
     setPersonSearch("");
     setChosen([]);
@@ -1359,7 +1504,9 @@ export default function Home() {
         kind,
         title: groupName,
         members: chosen,
+        encrypted: newEncrypted,
       });
+      if (newEncrypted) knownSecure.current.add(result.id);
       await refreshChats();
       choose(result.id);
       setModal(null);
@@ -1722,13 +1869,20 @@ export default function Home() {
               >
                 <Avatar name={c.title} kind={c.kind} />
                 <div className="chat-label">
-                  <b dir="auto">{c.title}</b>
+                  <b dir="auto">
+                    {c.encrypted && (
+                      <LockKeyhole size={13} className="chat-lock" />
+                    )}
+                    {c.title}
+                  </b>
                   <span dir="auto">
                     {c.previewDeleted
                       ? t("deleted")
-                      : c.previewKind === "voice"
-                        ? t("voiceNote")
-                        : c.preview || t("noMessages")}
+                      : c.previewKind === "encrypted"
+                        ? t("encryptedMessage")
+                        : c.previewKind === "voice"
+                          ? t("voiceNote")
+                          : c.preview || t("noMessages")}
                   </span>
                 </div>
                 <div className="chat-meta">
@@ -1793,21 +1947,40 @@ export default function Home() {
               <Avatar name={active.title} kind={active.kind} />
               <div className="chat-title">
                 <b dir="auto">{active.title}</b>
-                <span>{t(active.kind)}</span>
+                <span>
+                  {activeSecure ? (
+                    <>
+                      <LockKeyhole size={12} /> {t("encryptedChat")}
+                    </>
+                  ) : (
+                    t(active.kind)
+                  )}
+                </span>
               </div>
-              <button
-                className="icon"
-                title={t("searchMessages")}
-                aria-label={t("searchMessages")}
-                onClick={() => {
-                  setMessageQuery("");
-                  setSearchResults([]);
-                  setError("");
-                  setModal("search");
-                }}
-              >
-                <Search size={20} />
-              </button>
+              {activeSecure ? (
+                <button
+                  className="icon"
+                  title={t("verifyDevices")}
+                  aria-label={t("verifyDevices")}
+                  onClick={() => setCryptoPanel("chat")}
+                >
+                  <ShieldCheck size={22} />
+                </button>
+              ) : (
+                <button
+                  className="icon"
+                  title={t("searchMessages")}
+                  aria-label={t("searchMessages")}
+                  onClick={() => {
+                    setMessageQuery("");
+                    setSearchResults([]);
+                    setError("");
+                    setModal("search");
+                  }}
+                >
+                  <Search size={20} />
+                </button>
+              )}
               <button
                 className="icon"
                 title={t("members")}
@@ -1826,6 +1999,18 @@ export default function Home() {
                 <span>{t(connected ? "online" : "offline")}</span>
               </span>
             </header>
+            {activeSecure && (
+              <div className="secure-banner">
+                <LockKeyhole size={15} />
+                <span>{t("secureChatHint")}</span>
+                <button
+                  className="text-button"
+                  onClick={() => setCryptoPanel("chat")}
+                >
+                  {t("verifyDevices")}
+                </button>
+              </div>
+            )}
             <div ref={timeline} className="message-scroll" aria-live="polite">
               {loadingMessages ? (
                 <div className="loading center">
@@ -1891,16 +2076,29 @@ export default function Home() {
                             <div className="quoted">
                               <b dir="auto">{m.replyName}</b>
                               <span dir="auto">
-                                {m.replyDeleted ? t("deleted") : m.replyBody}
+                                {m.replyDeleted
+                                  ? t("deleted")
+                                  : m.replyBody ||
+                                    (m.secure ? t("encryptedMessage") : "")}
                               </span>
                             </div>
                           )}
-                          <p
-                            dir="auto"
-                            className={m.deletedAt ? "deleted-message" : ""}
-                          >
-                            {m.deletedAt ? t("deleted") : m.body}
-                          </p>
+                          {!m.deletedAt && m.secure ? (
+                            <SecureContent
+                              lang={lang}
+                              chat={selected}
+                              meta={m}
+                              crypto={deviceCrypto}
+                              onVerify={() => setCryptoPanel("chat")}
+                            />
+                          ) : (
+                            <p
+                              dir="auto"
+                              className={m.deletedAt ? "deleted-message" : ""}
+                            >
+                              {m.deletedAt ? t("deleted") : m.body}
+                            </p>
+                          )}
                           {!m.deletedAt && m.attachment && (
                             <MediaAttachment
                               chat={selected}
@@ -1965,34 +2163,36 @@ export default function Home() {
                           </div>
                           {!m.deletedAt && actionMenu === m.id && (
                             <div className="message-actions">
-                              <div
-                                className="reaction-row"
-                                aria-label={t("reactions")}
-                              >
-                                {emojis.map((emoji) => (
-                                  <button
-                                    type="button"
-                                    key={emoji}
-                                    aria-label={emoji}
-                                    aria-pressed={
-                                      !!m.reactions?.find(
-                                        (r) => r.emoji === emoji && r.mine,
-                                      )
-                                    }
-                                    disabled={messageBusy !== null}
-                                    onClick={() =>
-                                      void actOnMessage(m, "react", {
-                                        emoji,
-                                        active: !m.reactions?.find(
+                              {!m.secure && (
+                                <div
+                                  className="reaction-row"
+                                  aria-label={t("reactions")}
+                                >
+                                  {emojis.map((emoji) => (
+                                    <button
+                                      type="button"
+                                      key={emoji}
+                                      aria-label={emoji}
+                                      aria-pressed={
+                                        !!m.reactions?.find(
                                           (r) => r.emoji === emoji && r.mine,
-                                        ),
-                                      })
-                                    }
-                                  >
-                                    {emoji}
-                                  </button>
-                                ))}
-                              </div>
+                                        )
+                                      }
+                                      disabled={messageBusy !== null}
+                                      onClick={() =>
+                                        void actOnMessage(m, "react", {
+                                          emoji,
+                                          active: !m.reactions?.find(
+                                            (r) => r.emoji === emoji && r.mine,
+                                          ),
+                                        })
+                                      }
+                                    >
+                                      {emoji}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                               <div className="row wrap-actions">
                                 <button
                                   type="button"
@@ -2009,20 +2209,22 @@ export default function Home() {
                                 </button>
                                 {mine && (
                                   <>
-                                    <button
-                                      type="button"
-                                      className="small-action"
-                                      onClick={() => {
-                                        setEditing(m);
-                                        setEditText(m.body);
-                                        setReplying(null);
-                                        setActionMenu(null);
-                                        composer.current?.focus();
-                                      }}
-                                    >
-                                      <Pencil size={15} />
-                                      {t("edit")}
-                                    </button>
+                                    {!m.secure && (
+                                      <button
+                                        type="button"
+                                        className="small-action"
+                                        onClick={() => {
+                                          setEditing(m);
+                                          setEditText(m.body);
+                                          setReplying(null);
+                                          setActionMenu(null);
+                                          composer.current?.focus();
+                                        }}
+                                      >
+                                        <Pencil size={15} />
+                                        {t("edit")}
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       className="small-action"
@@ -2071,7 +2273,9 @@ export default function Home() {
                     .map((p) => (
                       <div key={p.clientId} className="message mine pending">
                         <div className="bubble">
-                          <p dir="auto">{p.body}</p>
+                          <p dir="auto">
+                            {p.encrypted ? t("encryptedPending") : p.body}
+                          </p>
                           {p.file && (
                             <div className="pending-file">
                               <Paperclip size={16} />
@@ -2088,7 +2292,7 @@ export default function Home() {
                           ) : sending.includes(p.clientId) ? (
                             <small>
                               <Spin />
-                              {p.file
+                              {p.file || p.encrypted
                                 ? t("uploading") +
                                   " " +
                                   (uploadProgress[p.clientId] || 0) +
@@ -2142,7 +2346,10 @@ export default function Home() {
                   <b>{t(editing ? "edit" : "reply")}</b>
                   <span dir="auto">
                     {(editing || replying)?.body ||
-                      (editing || replying)?.attachment?.name}
+                      (editing || replying)?.attachment?.name ||
+                      ((editing || replying)?.secure
+                        ? t("encryptedMessage")
+                        : "")}
                   </span>
                 </div>
                 <button
@@ -2201,7 +2408,7 @@ export default function Home() {
                   <button
                     type="button"
                     className="icon attach-button"
-                    disabled={recording || loadedLocal !== user?.id}
+                    disabled={recording || sealing || loadedLocal !== user?.id}
                     title={t("attach")}
                     aria-label={t("attach")}
                     onClick={() => fileInput.current?.click()}
@@ -2210,7 +2417,9 @@ export default function Home() {
                   </button>
                   <VoiceRecorder
                     key={selected}
-                    disabled={!!pickedFile || loadedLocal !== user?.id}
+                    disabled={
+                      !!pickedFile || sealing || loadedLocal !== user?.id
+                    }
                     onRecording={setRecording}
                     onFile={(f) => pickFile(f, "voice")}
                     onError={setError}
@@ -2231,7 +2440,7 @@ export default function Home() {
                 dir="auto"
                 aria-label={t("newMessage")}
                 placeholder={t("newMessage")}
-                disabled={recording || loadedLocal !== user?.id}
+                disabled={recording || sealing || loadedLocal !== user?.id}
                 onPaste={(e) => {
                   if (!editing && !recording && e.clipboardData.files[0]) {
                     e.preventDefault();
@@ -2263,13 +2472,16 @@ export default function Home() {
                     ? (!editText.trim() && !editing.attachment) ||
                       messageBusy !== null
                     : recording ||
+                      sealing ||
                       loadedLocal !== user?.id ||
                       (!drafts[selected]?.trim() && !pickedFile)
                 }
-                title={t(editing ? "save" : "send")}
-                aria-label={t(editing ? "save" : "send")}
+                title={t(sealing ? "sealing" : editing ? "save" : "send")}
+                aria-label={t(sealing ? "sealing" : editing ? "save" : "send")}
               >
-                {editing ? (
+                {sealing ? (
+                  <Spin />
+                ) : editing ? (
                   messageBusy !== null ? (
                     <Spin />
                   ) : (
@@ -2283,6 +2495,14 @@ export default function Home() {
           </>
         )}
       </section>
+      {cryptoPanel && user && (
+        <CryptoPanel
+          lang={lang}
+          crypto={deviceCrypto}
+          chat={cryptoPanel === "chat"}
+          onClose={() => setCryptoPanel(null)}
+        />
+      )}
       {adminOpen && user?.role === "owner" && (
         <Admin lang={lang} onClose={closeAdmin} onExpired={reset} />
       )}
@@ -2345,6 +2565,19 @@ export default function Home() {
                     {t("group")}
                   </button>
                 </div>
+                <label className="secure-toggle">
+                  <input
+                    type="checkbox"
+                    checked={newEncrypted}
+                    onChange={(e) => setNewEncrypted(e.target.checked)}
+                  />
+                  <span>
+                    <b>
+                      <LockKeyhole size={16} /> {t("encryptedChat")}
+                    </b>
+                    <small>{t("encryptedHint")}</small>
+                  </span>
+                </label>
                 {kind === "group" && (
                   <label>
                     {t("groupName")}
@@ -2549,6 +2782,16 @@ export default function Home() {
                     </p>
                   </div>
                 </div>
+                <Button
+                  className="secondary"
+                  onClick={() => {
+                    setModal(null);
+                    setCryptoPanel("own");
+                  }}
+                >
+                  <KeyRound size={18} />
+                  {t("cryptoDevices")}
+                </Button>
                 {user?.role === "owner" && (
                   <Button
                     className="secondary"

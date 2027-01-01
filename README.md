@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.4.0).** Core messaging is implemented; additional everyday features are under development; this is not yet a production-ready or end-to-end-encrypted release. The roadmap below describes planned features.
+> **Status: development preview (v0.5.0).** Core messaging and opt-in encrypted conversations are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Product vision
 
@@ -21,7 +21,7 @@ A modern, open-source, self-hosted messenger for individuals, families, and team
 | Reliability | Reconnect and catch-up, persistent drafts, queued sends with idempotent retry, pagination, upload progress and clear failure states | Resumable uploads and richer offline functionality |
 | Notifications | In-app notifications, browser notifications where supported, optional push with privacy-conscious previews | — |
 | Administration | First-run setup, user management, invite controls, quotas, moderation, retention, health, backup and restore | — |
-| Privacy | HTTPS, access control scoped to every conversation and attachment, session revocation, secure configuration, no mandatory telemetry | End-to-end encryption using a reviewed protocol, subject to security design and verification |
+| Privacy | HTTPS, access control scoped to every conversation and attachment, session revocation, secure configuration, no mandatory telemetry | Opt-in E2EE preview; independent review and stronger key management remain necessary |
 | Calls | Not part of initial release | Out of scope |
 
 ## Proposed architecture
@@ -31,7 +31,7 @@ A modern, open-source, self-hosted messenger for individuals, families, and team
 - **Storage:** SQLite in WAL mode for a simple single-instance deployment; PostgreSQL as a potential larger-deployment option. Attachments are stored outside the executable, behind authenticated access, in a persistent local volume; optional object storage later. Separate durable configuration, database and uploads from the executable for safe upgrades and backups.
 - **Deployment:** Caddy reverse proxy with HTTPS and WebSocket support, a Docker image or Linux executable with a systemd service. Use environment-based configuration, a non-root service and a persistent data directory. No hardcoded domains, credentials or keys. Health/readiness endpoints and release checks.
 - **PWA:** Local fonts, icons and static assets; app manifest, installation instructions and service worker with versioned application-shell caching. Do not cache authenticated response bodies or attachments by default. Offline drafts/outbox, explicit sync and cleanup on logout. Push is optional and depends on browser/platform delivery services.
-- **Security:** Argon2id password hashing, secure session cookies, CSRF and WebSocket origin checks, rate limits, permission checks, upload validation/quotas and backup recovery tests. Self-hosting and HTTPS do not alone provide end-to-end encryption. Clearly distinguish server-readable mode and future E2EE; define encryption and key management before finalizing message schemas. Do not invent cryptography or advertise unverified protection.
+- **Security:** Argon2id password hashing, secure session cookies, CSRF and WebSocket origin checks, rate limits, permission checks, upload validation/quotas and backup recovery tests. Self-hosting and HTTPS do not alone provide end-to-end encryption. Clearly distinguish server-readable mode and opt-in encrypted conversations. Do not invent cryptography or advertise unverified protection.
 
 ### Design direction
 
@@ -43,7 +43,7 @@ A quiet three-pane desktop layout (conversation list, chat, optional contextual 
 2. **Messaging:** persistent direct/group chats, WebSocket events, permissions, history, delivery state, reconnect and deduplication.
 3. **Everyday experience:** attachments and voice notes, search, reactions, replies, profile controls, PWA installation, offline outbox and notifications.
 4. **Self-hosting and release:** admin controls, retention, backup/restore, Docker and Linux releases, Caddy example and security/integration testing.
-5. **End-to-end encryption:** integrate a reviewed protocol and validate the privacy guarantees before release. Other advanced features are outside the approved scope.
+5. **End-to-end encryption:** opt-in encrypted direct and group conversations using standard JOSE primitives; see the security limits below. Other advanced features are outside the approved scope.
 
 References: [Next.js static exports](https://nextjs.org/docs/app/guides/static-exports) · [Caddy reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) · [PWA installation](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable).
 
@@ -53,7 +53,7 @@ MIT. See [LICENSE](LICENSE).
 
 ## Development preview: build and run
 
-The v0.4.0 implementation includes owner setup, invite-only accounts, password
+The v0.5.0 implementation includes owner setup, invite-only accounts, password
 hashing, cookie sessions, direct and group text messaging, conversation-scoped
 permissions, durable SQLite history, idempotent send retry, WebSocket sync,
 unread counts, read indicators based on recipient read cursors, replies, editing,
@@ -63,11 +63,11 @@ add/remove members; new members can read earlier group history. A single check
 means stored by the server, not delivery to a device; a double check means all
 current other members have marked that message as read. Deleted messages retain
 a tombstone and retry fingerprint, and old backups may retain previous content.
-The PWA includes public-shell caching, per-account IndexedDB draft and pending-send persistence, authenticated file/image messages (12 MiB each), voice notes recorded locally before explicit sending, recipient-scoped downloads, upload progress, editable name/bio, and opt-in content-free browser notifications while the app is open. The local outbox remains on the device until sent or explicitly discarded, and is cleared on sign-out/session expiration; fetched chat history and attachments are not cached by the service worker. Presence/typing, forwarding, push while the app is closed, higher-volume/resumable uploads and E2EE remain planned.
+The PWA includes public-shell caching, per-account IndexedDB draft and pending-send persistence, authenticated file/image messages (12 MiB each), voice notes recorded locally before explicit sending, recipient-scoped downloads, upload progress, editable name/bio, and opt-in content-free browser notifications while the app is open. The local outbox remains on the device until sent or explicitly discarded, and is cleared on sign-out/session expiration; fetched chat history and attachments are not cached by the service worker. Presence/typing, forwarding, push while the app is closed, higher-volume/resumable uploads remain planned.
 
 Attachment data is stored transactionally in the persistent SQLite database for this small-server preview. Limits: 12 MiB per file, 1 GiB per uploader and 4 GiB total live attachment bytes; three simultaneous attachment operations are allowed. The old pages of the database/WAL and backups can retain deleted bytes. The authenticated attachment endpoint never renders active file types inline. Browser voice recording requires an HTTPS origin (or localhost), microphone permission and a supported MediaRecorder audio format. The app does not record without an explicit user action.
 
-Upgrading from v0.1.0, v0.2.0 or v0.3.0 creates additional tables without changing existing
+Upgrading from v0.1.0, v0.2.0, v0.3.0 or v0.4.0 creates additional tables without changing existing
 message IDs, users or sessions. Back up the SQLite database consistently before
 upgrading (stop the service or use SQLite’s backup API; do not copy a live
 WAL database in isolation).
@@ -98,8 +98,7 @@ localhost at the host. For a binary installation, set GOCHAT_DATA_DIR to a
 directory accessible only to the non-root GoChat service account and use
 secure cookies (the default). Node is not required at runtime. Remove the
 setup token from runtime configuration after owner creation; it cannot be
-used to create a second owner. Secure your backups; do not treat this preview
-as end-to-end encrypted.
+used to create a second owner. Secure your backups; ordinary chats remain readable by the server.
 
 Run `make test` to build the static UI and execute the backend checks.
 
@@ -114,7 +113,7 @@ invitations can be revoked; existing invite secrets are never displayed again.
 The console does not expose private chat message contents.
 
 The attachment size limit remains 12 MiB. The owner can change per-uploader
-and total live attachment-byte quotas (initially 1 GiB and 4 GiB). Lowering
+and total live attachment/ciphertext-byte quotas (initially 1 GiB and 4 GiB). Lowering
 quotas does not delete existing files. Database files and backups have
 additional storage overhead. Retention is disabled by default and requires
 explicit confirmation to enable. A positive retention policy (7–3650 days)
@@ -164,4 +163,45 @@ consistent backup while stopped, replaces only the GoChat executable, checks
 health, and rolls back the executable if startup fails. Supply the actual
 internal health URL and data directory if you customized the unit.
 
-The release remains a preview and is not end-to-end encrypted yet.
+The release remains a preview. Encrypted conversations are opt-in and not independently audited.
+
+
+## Encrypted conversations (v0.5 preview)
+
+Create keys in Settings → Encrypted devices, then create a **new** direct or
+group conversation with the encrypted option checked. Exchange each device's
+fingerprint through an independent trusted channel and enter it in Verify
+devices. Sending is blocked if a current recipient has no active device or
+any current recipient device is unverified. Ordinary conversations and prior
+messages are not migrated or automatically encrypted.
+
+The browser generates non-extractable P-256 signing and encryption keys through
+WebCrypto and keeps them in local IndexedDB. Public keys are registered on the
+server. A signed ES256 (JWS) payload binds the message to its conversation,
+sender, device, client message ID and reply, and is encrypted using General
+JWE A256GCM with ECDH-ES+A256KW wrapping for each active recipient device.
+The server stores ciphertext and message metadata, validates the recipient
+roster and serves encrypted content only to authorized members. Decryption,
+signature verification and attachment reconstruction happen in the browser.
+See [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515),
+[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516),
+[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518) and
+[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638).
+
+**Limits and threat model:** this is an experimental messaging design using
+standard libraries, not an independently reviewed protocol or a Signal-grade
+ratchet. It provides no forward secrecy, post-compromise security or
+post-quantum protection. A compromised device or server that modifies the
+JavaScript it serves can defeat protection; HTTPS and trusted software are
+still required. The server sees identities, membership, timestamps, message
+sizes and delivery/read metadata. Device loss or clearing browser storage can
+make old messages unreadable; there is no key escrow or recovery. New devices
+and newly added group members receive future messages only; revoked devices
+cannot receive future messages but already decrypted content cannot be recalled.
+Encrypted text/file/voice content (6 MiB maximum original file size) is sealed
+before transmission; encrypted drafts are not persisted, and queued encrypted
+messages contain only ciphertext. Server-side search, message editing and
+reactions are disabled for encrypted conversations; replies, deletion and
+read status are supported. Deletion or retention cannot erase previously
+downloaded content or older backups. Back up the server database, but do not
+assume those backups restore local private keys.

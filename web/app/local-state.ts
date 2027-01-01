@@ -1,3 +1,4 @@
+import type { EncryptedInput } from "./crypto-client";
 export type Pending = {
   chat: string;
   clientId: string;
@@ -5,6 +6,7 @@ export type Pending = {
   replyTo?: number;
   file?: File;
   kind?: "file" | "voice";
+  encrypted?: EncryptedInput;
 };
 type LocalState = { drafts: Record<string, string>; pending: Pending[] };
 const DB = "gochat-private-v1";

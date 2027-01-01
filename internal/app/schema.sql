@@ -84,3 +84,20 @@ CREATE TABLE IF NOT EXISTS admin_events (
  target TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS admin_events_time_idx ON admin_events(id);
+-- v0.5 opt-in end-to-end encrypted conversations. Existing conversations remain unchanged.
+CREATE TABLE IF NOT EXISTS conversation_security (
+ conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS crypto_devices (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ label TEXT NOT NULL, encryption_jwk TEXT NOT NULL, signing_jwk TEXT NOT NULL,
+ created_at INTEGER NOT NULL, revoked_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS crypto_devices_user_idx ON crypto_devices(user_id);
+CREATE TABLE IF NOT EXISTS message_ciphertexts (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ sender_device TEXT NOT NULL REFERENCES crypto_devices(id),
+ envelope TEXT, digest TEXT NOT NULL, size INTEGER NOT NULL CHECK(size>0 AND size<=16777216)
+);
+
+UPDATE message_attachments SET content=NULL WHERE content IS NOT NULL AND EXISTS(SELECT 1 FROM message_details d WHERE d.message_id=message_attachments.message_id AND d.deleted_at>0);

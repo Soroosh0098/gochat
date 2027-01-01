@@ -32,14 +32,18 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 	defer tx.Rollback()
 	var sender, body string
 	var deleted int64
-	var hasFile bool
-	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0),EXISTS(SELECT 1 FROM message_attachments f WHERE f.message_id=m.id AND f.content IS NOT NULL) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted, &hasFile)
+	var hasFile, secure bool
+	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0),EXISTS(SELECT 1 FROM message_attachments f WHERE f.message_id=m.id AND f.content IS NOT NULL),EXISTS(SELECT 1 FROM message_ciphertexts e WHERE e.message_id=m.id) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted, &hasFile, &secure)
 	if checkRow(err) {
 		fail(w, 404, "not_found")
 		return
 	}
 	if err != nil {
 		a.internal(w, err)
+		return
+	}
+	if secure && v.Action != "delete" {
+		fail(w, 409, "encrypted_action_unavailable")
 		return
 	}
 	switch v.Action {
@@ -75,6 +79,13 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 				if err == nil {
 					_, err = tx.Exec("DELETE FROM message_reactions WHERE message_id=?", mid)
 				}
+				if err == nil {
+					_, err = tx.Exec("UPDATE message_attachments SET content=NULL WHERE message_id=?", mid)
+				}
+				if err == nil {
+					_, err = tx.Exec("UPDATE message_ciphertexts SET envelope=NULL WHERE message_id=?", mid)
+				}
+
 			}
 		}
 	case "react":

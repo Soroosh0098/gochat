@@ -30,26 +30,30 @@ type Chat struct {
 	Preview        string `json:"preview"`
 	PreviewDeleted bool   `json:"previewDeleted"`
 	PreviewKind    string `json:"previewKind,omitempty"`
+	Encrypted      bool   `json:"encrypted"`
 	UpdatedAt      int64  `json:"updatedAt"`
 	Unread         int    `json:"unread"`
 	ReadThrough    int64  `json:"readThrough"`
 	Revision       int64  `json:"revision"`
 }
 type Message struct {
-	ID           int64       `json:"id"`
-	SenderID     string      `json:"senderId"`
-	SenderName   string      `json:"senderName"`
-	Body         string      `json:"body"`
-	CreatedAt    int64       `json:"createdAt"`
-	ClientID     string      `json:"clientId"`
-	ReplyTo      int64       `json:"replyTo,omitempty"`
-	ReplyBody    string      `json:"replyBody,omitempty"`
-	ReplyName    string      `json:"replyName,omitempty"`
-	ReplyDeleted bool        `json:"replyDeleted,omitempty"`
-	EditedAt     int64       `json:"editedAt,omitempty"`
-	DeletedAt    int64       `json:"deletedAt,omitempty"`
-	Reactions    []Reaction  `json:"reactions"`
-	Attachment   *Attachment `json:"attachment,omitempty"`
+	ID             int64       `json:"id"`
+	SenderID       string      `json:"senderId"`
+	SenderName     string      `json:"senderName"`
+	Body           string      `json:"body"`
+	CreatedAt      int64       `json:"createdAt"`
+	ClientID       string      `json:"clientId"`
+	ReplyTo        int64       `json:"replyTo,omitempty"`
+	ReplyBody      string      `json:"replyBody,omitempty"`
+	ReplyName      string      `json:"replyName,omitempty"`
+	ReplyDeleted   bool        `json:"replyDeleted,omitempty"`
+	EditedAt       int64       `json:"editedAt,omitempty"`
+	DeletedAt      int64       `json:"deletedAt,omitempty"`
+	Reactions      []Reaction  `json:"reactions"`
+	Attachment     *Attachment `json:"attachment,omitempty"`
+	Secure         bool        `json:"secure,omitempty"`
+	SenderDeviceID string      `json:"senderDeviceId,omitempty"`
+	EncryptedBytes int64       `json:"encryptedBytes,omitempty"`
 }
 
 func (a *App) users(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -87,7 +91,8 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
  COALESCE((SELECT min(other.last_read) FROM members other WHERE other.conversation_id=c.id AND other.user_id<>m.user_id),0),
  COALESCE((SELECT revision FROM conversation_revisions WHERE conversation_id=c.id),0),
  COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),0),
- COALESCE((SELECT CASE WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),'')
+ COALESCE((SELECT CASE WHEN e.envelope IS NOT NULL THEN 'encrypted' WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id LEFT JOIN message_ciphertexts e ON e.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),''),
+ EXISTS(SELECT 1 FROM conversation_security WHERE conversation_id=c.id)
  FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? ORDER BY 5 DESC,c.id LIMIT 200`, u.ID, u.ID, u.ID)
 	if err != nil {
 		a.internal(w, err)
@@ -97,7 +102,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	out := []Chat{}
 	for rows.Next() {
 		var c Chat
-		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind); err != nil {
+		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -111,9 +116,10 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 }
 
 type chatInput struct {
-	Kind    string   `json:"kind"`
-	Title   string   `json:"title"`
-	Members []string `json:"members"`
+	Kind      string   `json:"kind"`
+	Title     string   `json:"title"`
+	Members   []string `json:"members"`
+	Encrypted bool     `json:"encrypted,omitempty"`
 }
 
 func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -154,6 +160,9 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 	if v.Kind == "direct" {
 		sort.Strings(ids)
 		k := strings.Join(ids, ":")
+		if v.Encrypted {
+			k = "e2ee:" + k
+		}
 		key = k
 		title = ""
 		var existing string
@@ -175,6 +184,12 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 	if _, err = tx.Exec("INSERT INTO conversations(id,kind,title,direct_key,created_at) VALUES(?,?,?,?,?)", id, v.Kind, title, key, time.Now().UnixMilli()); err != nil {
 		a.internal(w, err)
 		return
+	}
+	if v.Encrypted {
+		if _, err = tx.Exec("INSERT INTO conversation_security(conversation_id) VALUES(?)", id); err != nil {
+			a.internal(w, err)
+			return
+		}
 	}
 	for _, member := range ids {
 		role := "member"
@@ -213,14 +228,16 @@ const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.clie
  COALESCE(d.edited_at,0),COALESCE(d.deleted_at,0),
  COALESCE((SELECT json_group_array(json_object('emoji', g.emoji,'count',g.n,'mine',g.mine)) FROM
    (SELECT emoji,count(*) n,max(CASE WHEN user_id=? THEN 1 ELSE 0 END) mine FROM message_reactions WHERE message_id=m.id GROUP BY emoji ORDER BY emoji) g),'[]'),
- CASE WHEN f.content IS NOT NULL AND COALESCE(d.deleted_at,0)=0 THEN json_object('id',f.id,'name',f.filename,'mime',f.mime,'kind',f.kind,'size',f.size) ELSE '' END
+ CASE WHEN f.content IS NOT NULL AND COALESCE(d.deleted_at,0)=0 THEN json_object('id',f.id,'name',f.filename,'mime',f.mime,'kind',f.kind,'size',f.size) ELSE '' END,
+ e.message_id IS NOT NULL,COALESCE(e.sender_device,''),CASE WHEN e.envelope IS NOT NULL THEN e.size ELSE 0 END
  FROM messages m JOIN users u ON u.id=m.sender_id
  LEFT JOIN message_details d ON d.message_id=m.id
  LEFT JOIN messages parent ON parent.id=d.reply_to AND parent.conversation_id=m.conversation_id
  LEFT JOIN users pu ON pu.id=parent.sender_id
  LEFT JOIN message_details pd ON pd.message_id=parent.id
  LEFT JOIN message_attachments f ON f.message_id=m.id
- LEFT JOIN message_attachments pf ON pf.message_id=parent.id`
+ LEFT JOIN message_attachments pf ON pf.message_id=parent.id
+ LEFT JOIN message_ciphertexts e ON e.message_id=m.id`
 
 type Reaction struct {
 	Emoji string `json:"emoji"`
@@ -233,7 +250,7 @@ func scanMessage(row scanner) (Message, error) {
 	var m Message
 	var replyDeleted int64
 	var reactions, attachment string
-	err := row.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID, &m.ReplyTo, &m.ReplyBody, &m.ReplyName, &replyDeleted, &m.EditedAt, &m.DeletedAt, &reactions, &attachment)
+	err := row.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID, &m.ReplyTo, &m.ReplyBody, &m.ReplyName, &replyDeleted, &m.EditedAt, &m.DeletedAt, &reactions, &attachment, &m.Secure, &m.SenderDeviceID, &m.EncryptedBytes)
 	if err != nil {
 		return m, err
 	}
@@ -345,6 +362,15 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 		}
 		return
 	}
+	var encrypted int
+	if err = tx.QueryRow("SELECT count(*) FROM conversation_security WHERE conversation_id=?", id).Scan(&encrypted); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if encrypted != 0 {
+		fail(w, 409, "encryption_required")
+		return
+	}
 	// An idempotent retry may arrive after an edit or deletion. Compare the original hash.
 	var existing int64
 	var original, current, previousFileHash, previousFileName, previousFileKind string
@@ -390,11 +416,11 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 		}
 		if file != nil {
 			var userBytes, totalBytes int64
-			if e = tx.QueryRow("SELECT COALESCE(sum(f.size),0) FROM message_attachments f JOIN messages m ON m.id=f.message_id WHERE f.content IS NOT NULL AND m.sender_id=?", u.ID).Scan(&userBytes); e != nil {
+			if e = tx.QueryRow("SELECT (SELECT COALESCE(sum(f.size),0) FROM message_attachments f JOIN messages m ON m.id=f.message_id WHERE f.content IS NOT NULL AND m.sender_id=?)+(SELECT COALESCE(sum(e.size),0) FROM message_ciphertexts e JOIN messages m ON m.id=e.message_id WHERE e.envelope IS NOT NULL AND m.sender_id=?)", u.ID, u.ID).Scan(&userBytes); e != nil {
 				a.internal(w, e)
 				return
 			}
-			if e = tx.QueryRow("SELECT COALESCE(sum(size),0) FROM message_attachments WHERE content IS NOT NULL").Scan(&totalBytes); e != nil {
+			if e = tx.QueryRow("SELECT (SELECT COALESCE(sum(size),0) FROM message_attachments WHERE content IS NOT NULL)+(SELECT COALESCE(sum(size),0) FROM message_ciphertexts WHERE envelope IS NOT NULL)").Scan(&totalBytes); e != nil {
 				a.internal(w, e)
 				return
 			}

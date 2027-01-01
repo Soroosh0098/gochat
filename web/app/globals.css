@@ -1845,3 +1845,129 @@ svg {
     font-size: 0.73rem;
   }
 }
+.chat-lock {
+  color: var(--accent);
+  margin-inline-end: 5px;
+  vertical-align: middle;
+}
+.secure-toggle {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.secure-toggle input {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  margin-top: 3px;
+}
+.secure-toggle span {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.secure-toggle b {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-size: 0.87rem;
+}
+.secure-toggle small {
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.secure-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 15px;
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.76rem;
+  flex-shrink: 0;
+}
+.secure-banner .text-button {
+  margin-inline-start: auto;
+  padding: 3px;
+  font-size: 0.75rem;
+}
+.secure-dialog {
+  max-width: 640px;
+  max-height: min(90dvh, 780px);
+  overflow: auto;
+}
+.fingerprint {
+  display: block;
+  direction: ltr;
+  unicode-bidi: isolate;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  letter-spacing: 0.03em;
+  font-family: monospace;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px;
+  color: var(--ink);
+}
+.security-notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.security-notice svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.secure-locked {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.secure-locked > svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.secure-locked > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.secure-locked small {
+  font-size: 0.73rem;
+  line-height: 1.4;
+}
+.secure-locked .small-action {
+  flex-shrink: 0;
+}
+@media (max-width: 600px) {
+  .secure-banner {
+    padding: 5px 10px;
+  }
+  .secure-locked {
+    flex-wrap: wrap;
+  }
+  .secure-dialog {
+    max-height: 92dvh;
+  }
+}

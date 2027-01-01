@@ -175,6 +175,12 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("POST /api/v1/admin/backups", a.admin(a.adminStartBackup))
 	m.HandleFunc("POST /api/v1/admin/backups/{name}/delete", a.admin(a.adminDeleteBackup))
 	m.HandleFunc("GET /api/v1/admin/audit", a.admin(a.adminAudit))
+	m.HandleFunc("GET /api/v1/crypto/devices", a.auth(a.myCryptoDevices))
+	m.HandleFunc("POST /api/v1/crypto/devices", a.auth(a.registerCryptoDevice))
+	m.HandleFunc("POST /api/v1/crypto/devices/{device}/revoke", a.auth(a.revokeCryptoDevice))
+	m.HandleFunc("GET /api/v1/chats/{id}/devices", a.auth(a.chatCryptoDevices))
+	m.HandleFunc("POST /api/v1/chats/{id}/encrypted", a.auth(a.sendEncrypted))
+	m.HandleFunc("GET /api/v1/chats/{id}/encrypted/{message}", a.auth(a.getEncrypted))
 	m.HandleFunc("GET /ws", a.auth(a.socket))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "not_found") })
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

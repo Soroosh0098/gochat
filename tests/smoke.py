@@ -148,9 +148,91 @@ with sync_playwright() as pw:
     expect(q.locator(".file-card").filter(has_text="offline-file.txt")).to_have_count(1,timeout=20000)
     offline_href=q.locator(".file-card").filter(has_text="offline-file.txt").get_attribute("href")
     assert q.request.get(URL+offline_href).body()==b"durable offline file"
+    # Real WebCrypto end-to-end encryption across independent browser profiles.
+    def prepare_device(page, label):
+        page.get_by_role("button", name="Settings", exact=True).first.click()
+        page.get_by_role("button", name="Encrypted devices", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Encrypted devices")
+        dialog.get_by_label("Device name").fill(label)
+        dialog.get_by_role("button", name="Create keys on this device").click()
+        expect(dialog.locator("[data-current-fingerprint]")).to_be_visible(timeout=15000)
+        fp = dialog.locator("[data-current-fingerprint]").inner_text()
+        dialog.get_by_role("button", name="Close", exact=True).click()
+        return fp
+    pfp = prepare_device(p, "Owner Browser")
+    q.get_by_role("button", name="Back", exact=True).click()
+    qfp = prepare_device(q, "Member Browser")
+    p.get_by_role("button", name="New chat", exact=True).last.click()
+    p.get_by_role("dialog").locator("input[type=checkbox]").check()
+    p.get_by_role("dialog").get_by_role("button", name="Test Member").click()
+    p.get_by_role("button",name="Create conversation (1)").click()
+    expect(p.get_by_role("textbox",name="Write a message…")).to_be_visible()
+    secure_row = ".chat-row:has(.chat-lock)"
+    plain_row = ".chat-row:not(:has(.chat-lock))"
+    expect(q.locator(secure_row)).to_have_count(1, timeout=20000)
+    q.locator(secure_row).click()
+    marker = "Confidential E2EE smoke marker X928193"
+    posts = []
+    p.on("request", lambda r: posts.append(r.post_data or "") if r.method == "POST" and r.url.endswith("/encrypted") else None)
+    p.get_by_role("textbox",name="Write a message…").fill(marker)
+    p.get_by_role("button",name="Send",exact=True).click()
+    dp=p.get_by_role("dialog",name="Verify chat devices")
+    expect(dp).to_be_visible(timeout=15000)
+    assert not posts, "Unverified recipient must block sending"
+    def verify_device(page, peer, fp):
+        dialog=page.get_by_role("dialog", name="Verify chat devices")
+        card=dialog.locator(".crypto-device").filter(has_text=peer)
+        expect(card).to_be_visible(timeout=10000)
+        card.get_by_role("button",name="Verify fingerprint").click()
+        card.get_by_label("Fingerprint confirmed independently").fill(fp)
+        card.get_by_role("button",name="Verify fingerprint").last.click()
+        expect(card.locator(".admin-badge")).to_have_text("Verified")
+        dialog.get_by_role("button",name="Close",exact=True).click()
+    verify_device(p,"Test Member",qfp)
+    q.get_by_role("button",name="Verify devices",exact=True).first.click()
+    verify_device(q,"Test Owner",pfp)
+    p.get_by_role("button",name="Send",exact=True).click()
+    expect(q.locator(".secure-clear").filter(has_text=marker)).to_be_visible(timeout=20000)
+    assert posts and marker not in posts[-1], "Plaintext in encrypted upload"
+    chat_list=p.request.get(URL+"/api/v1/chats").json()
+    if isinstance(chat_list, dict): chat_list=chat_list["chats"]
+    cid=next(c["id"] for c in chat_list if c.get("encrypted"))
+    response=p.request.get(URL+"/api/v1/chats/"+cid+"/messages")
+    assert response.ok and marker not in response.text(), "Plaintext metadata"
+    q.locator("input[type=file]").set_input_files({"name":"secret-file.txt","mimeType":"text/plain","buffer":b"secret file bytes"})
+    q.get_by_role("button",name="Send",exact=True).click()
+    file=p.locator(".file-card").filter(has_text="secret-file.txt")
+    expect(file).to_be_visible(timeout=20000)
+    assert file.get_attribute("href").startswith("blob:")
+    with p.expect_download() as downloading:
+        file.click()
+    from pathlib import Path
+    assert Path(downloading.value.path()).read_bytes()==b"secret file bytes"
+    assert "secret-file.txt" not in p.request.get(URL+"/api/v1/chats/"+cid+"/messages").text()
+    # Tampered network ciphertext must fail authenticated decryption.
+    m=next(m for m in response.json() if m.get("secure"))
+    cipher_url=URL+"/api/v1/chats/"+cid+"/encrypted/"+str(m["id"])
+    assert marker not in p.request.get(cipher_url).text()
+    def tamper_cipher(route):
+        reply=route.fetch()
+        envelope=reply.json()
+        envelope["tag"]=("A" if envelope["tag"][0]!="A" else "B")+envelope["tag"][1:]
+        route.fulfill(response=reply,json=envelope)
+    p.route(cipher_url,tamper_cipher)
+    p.reload()
+    p.locator(secure_row).click()
+    expect(p.locator(".secure-locked").filter(has_text="Encryption operation failed")).to_be_visible(timeout=20000)
+    expect(p.locator(".secure-clear").filter(has_text=marker)).to_have_count(0)
+    p.unroute(cipher_url,tamper_cipher)
+    p.reload()
+    p.locator(secure_row).click()
+    expect(p.locator(".secure-clear").filter(has_text=marker)).to_be_visible(timeout=20000)
+    p.locator(plain_row).filter(has_text="Test Member").click()
+    q.get_by_role("button",name="Back",exact=True).click()
+    q.locator(plain_row).filter(has_text="Test Owner").click()
     # Refresh the actual Go-served build; durable history must survive.
     p.reload()
-    p.get_by_role("button",name=__import__("re").compile("Test Member")).click()
+    p.locator(".chat-row:not(:has(.chat-lock))").filter(has_text="Test Member").click()
     expect(p.get_by_text("Hello back!",exact=True).last).to_be_visible()
     for page in [p,q]:
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
@@ -209,14 +291,14 @@ with sync_playwright() as pw:
     expect(z.get_by_role("button",name=__import__("re").compile("Example Team"))).to_have_count(0,timeout=20000)
     expect(z.get_by_role("textbox",name="Write a message…")).not_to_be_visible()
     p.get_by_role("button",name="Cancel",exact=True).click()
-    p.get_by_role("button",name=__import__("re").compile("Test Member")).click()
+    p.locator(".chat-row:not(:has(.chat-lock))").filter(has_text="Test Member").click()
     expect(p.get_by_text("Hello back!",exact=True).last).to_be_visible()
     # Owner console: permissions, user suspension, invites, policies, verified backups/audit.
     assert z.request.get(URL+"/api/v1/admin/overview").status==403
     p.get_by_role("button",name="Server administration",exact=True).click()
     admin=p.get_by_role("dialog",name="Server administration")
     expect(admin.get_by_text("Server version",exact=True)).to_be_visible(timeout=15000)
-    expect(admin.get_by_text("0.4.0",exact=True)).to_be_visible()
+    expect(admin.get_by_text("0.5.0",exact=True)).to_be_visible()
     p.set_viewport_size({"width":390,"height":844})
     assert p.evaluate("document.querySelector('.admin-shell').scrollWidth <= innerWidth+1"), "admin mobile overflow"
     p.screenshot(path="/tmp/gochat-admin-mobile.png")
@@ -276,5 +358,5 @@ with sync_playwright() as pw:
     expect(q.get_by_role("heading",name="خوش برگشتی")).to_be_visible()
     assert q.evaluate("""uid => new Promise(resolve=>{const r=indexedDB.open('gochat-private-v1',1);r.onsuccess=()=>{const d=r.result;const x=d.transaction('account').objectStore('account').get(uid);x.onsuccess=()=>{resolve(x.result===undefined);d.close()};};})""",uid), "local state remained after signout"
     assert not errors, errors
-    print("PASS: owner setup, invitation, three browser sessions, text, file/image, voice recording, offline retry/drafts, profile, replies, edits, deletion, reactions, read state, search, group members, history reload, Persian/RTL, theme, owner admin, account restrictions, quotas, snapshot creation/deletion, audit and desktop/mobile overflow")
+    print("PASS: owner setup, invitation, three browser sessions, text, file/image, voice recording, offline retry/drafts, profile, replies, edits, deletion, reactions, read state, search, group members, history reload, Persian/RTL, theme, owner admin, account restrictions, quotas, snapshot creation/deletion, audit, real E2EE device verification, text, file and tamper rejection, and desktop/mobile overflow")
     browser.close()

@@ -38,7 +38,7 @@ func uploadTest(t *testing.T, h http.Handler, route, name, kind, clientId, body 
 	return requestResult{status: rec.Code, body: rec.Body.Bytes()}
 }
 func TestAttachmentsAndProfile(t *testing.T) {
-	_, h := newTest(t)
+	a, h := newTest(t)
 	p := func(path string, data any, c *http.Cookie) requestResult {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
@@ -126,6 +126,10 @@ func TestAttachmentsAndProfile(t *testing.T) {
 	want(t, p(action, map[string]string{"action": "delete"}, bob), 403)
 	want(t, p(action, map[string]string{"action": "delete"}, owner), 200)
 	want(t, g(url, bob), 404)
+	var remaining int
+	if err := a.db.QueryRow("SELECT count(*) FROM message_attachments WHERE message_id=? AND content IS NOT NULL", msg.ID).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatal("deleted attachment bytes retained in live row", remaining, err)
+	}
 	r = upload("test.html", "file", "file-client-000001", "", payload, owner)
 	want(t, r, 200)
 	if read[Message](t, r).Attachment != nil {

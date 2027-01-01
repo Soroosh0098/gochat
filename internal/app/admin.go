@@ -58,7 +58,7 @@ func (a *App) adminOverview(w http.ResponseWriter, r *http.Request, u User, _ st
  (SELECT count(*) FROM users),(SELECT count(*) FROM account_state),(SELECT count(*) FROM sessions WHERE expires_at>?),
  (SELECT count(*) FROM conversations),
  (SELECT count(*) FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE COALESCE(d.deleted_at,0)=0),
- (SELECT COALESCE(sum(size),0) FROM message_attachments WHERE content IS NOT NULL)`, time.Now().Unix()).Scan(&v.Users, &v.Disabled, &v.Sessions, &v.Chats, &v.Messages, &v.AttachmentBytes)
+ (SELECT COALESCE(sum(size),0) FROM message_attachments WHERE content IS NOT NULL)+(SELECT COALESCE(sum(size),0) FROM message_ciphertexts WHERE envelope IS NOT NULL)`, time.Now().Unix()).Scan(&v.Users, &v.Disabled, &v.Sessions, &v.Chats, &v.Messages, &v.AttachmentBytes)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -111,7 +111,7 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request, u User, _ strin
 	}
 	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,u.role,u.created_at,COALESCE(x.disabled_at,0),
  (SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>?),
- (SELECT COALESCE(sum(f.size),0) FROM message_attachments f JOIN messages m ON m.id=f.message_id WHERE m.sender_id=u.id AND f.content IS NOT NULL)
+ (SELECT COALESCE(sum(f.size),0) FROM message_attachments f JOIN messages m ON m.id=f.message_id WHERE m.sender_id=u.id AND f.content IS NOT NULL)+(SELECT COALESCE(sum(e.size),0) FROM message_ciphertexts e JOIN messages m ON m.id=e.message_id WHERE m.sender_id=u.id AND e.envelope IS NOT NULL)
  FROM users u LEFT JOIN account_state x ON x.user_id=u.id WHERE instr(lower(u.username),lower(?))>0 OR instr(u.name,?)>0 ORDER BY u.username LIMIT 100 OFFSET ?`, time.Now().Unix(), q, q, offset)
 	if err != nil {
 		a.internal(w, err)
@@ -368,6 +368,9 @@ func (a *App) purgeRetention(ctx context.Context, actor string, now time.Time) (
 			return 0, err
 		}
 		if _, err = tx.Exec("UPDATE message_attachments SET content=NULL WHERE message_id=?", v.id); err != nil {
+			return 0, err
+		}
+		if _, err = tx.Exec("UPDATE message_ciphertexts SET envelope=NULL WHERE message_id=?", v.id); err != nil {
 			return 0, err
 		}
 		if _, err = tx.Exec("DELETE FROM message_reactions WHERE message_id=?", v.id); err != nil {
