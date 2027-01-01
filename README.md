@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.6.0).** Core messaging, opt-in encrypted conversations and six multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v0.6.1).** Core messaging, opt-in encrypted conversations and six multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Product vision
 
@@ -53,7 +53,7 @@ MIT. See [LICENSE](LICENSE).
 
 ## Development preview: build and run
 
-The v0.6.0 implementation includes owner setup, invite-only accounts, password
+The v0.6.1 implementation includes owner setup, invite-only accounts, password
 hashing, cookie sessions, direct and group text messaging, conversation-scoped
 permissions, durable SQLite history, idempotent send retry, WebSocket sync,
 unread counts, read indicators based on recipient read cursors, replies, editing,
@@ -234,3 +234,14 @@ recent games per player and caps open invitations/matches at 20 per player.
 Resignation ends a two-player match or awards the opposing Hokm team, and
 cancels a multi-player snakes or Haft match. Removed/disabled participants lose
 access and other players may cancel the match.
+
+### Private discovery (v0.6.1)
+Only the server owner can browse or search the account directory by name or username. Ordinary members can find a person only by their complete, case-sensitive unique user ID (copy it in Settings). Creating private/group conversations and adding new group members uses the same server-side rule; existing participants remain visible within their conversations. Share your ID only with people you wish to contact.
+
+Conversation discovery and history are paginated in 100-item windows, with
+server-side chat filtering and explicit older/newer navigation. Only the open
+conversation fetches messages; encrypted message bodies are fetched and
+decrypted near the visible scroll region (large encrypted attachments still
+require an explicit action). The six games use server-authoritative moves with
+interactive boards, animated dice/tokens, and touch- and keyboard-accessible
+card/board controls. Mobile chat height follows the visual viewport.

@@ -3125,3 +3125,23 @@ svg {
   border-radius: 8px;
   background: var(--accent-soft);
 }
+
+/* Mobile Safari's keyboard and dynamic toolbars shrink the visual viewport
+   independently of the layout viewport. Keep the composer inside that area. */
+@media (max-width: 760px) {
+  html.chat-viewport, html.chat-viewport body { overflow: hidden; overscroll-behavior: none; }
+  .chat-viewport .workspace {
+    position: fixed;
+    top: var(--chat-visual-top, 0px);
+    inset-inline: 0;
+    height: 100vh;
+    height: 100dvh;
+    height: var(--chat-visual-height, 100dvh);
+    min-height: 0;
+  }
+  .chat-viewport .sidebar { height: 100%; }
+  .chat-viewport .chat-pane { min-height: 0; }
+  .chat-viewport .message-scroll { min-height: 0; overscroll-behavior: contain; }
+  .chat-viewport .composer textarea { font-size: 16px; }
+  .chat-viewport .composer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+}

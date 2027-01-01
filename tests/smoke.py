@@ -41,6 +41,20 @@ with sync_playwright() as pw:
     q.get_by_label("Invitation token").fill(token)
     q.get_by_role("button", name="Create account").click()
     expect(q.get_by_role("heading", name="Messages")).to_be_visible()
+    # Ordinary accounts cannot browse or search the global directory; exact user IDs work.
+    owner_id = p.request.get(URL+"/api/v1/me").json()["id"]
+    assert q.request.get(URL+"/api/v1/users?q=").json() == []
+    assert q.request.get(URL+"/api/v1/users?q=testowner").json() == []
+    q.get_by_role("button", name="Settings", exact=True).last.click()
+    expect(q.get_by_role("textbox",name="Your unique user ID")).to_have_value(q.request.get(URL+"/api/v1/me").json()["id"])
+    q.get_by_role("button", name="Cancel", exact=True).click()
+    q.get_by_role("button", name="New chat", exact=True).last.click()
+    field = q.get_by_role("textbox", name="Enter the complete user ID")
+    field.fill("testowner")
+    expect(q.get_by_role("dialog").locator(".person")).to_have_count(0)
+    field.fill(owner_id)
+    expect(q.get_by_role("dialog").get_by_role("button",name="Test Owner")).to_be_visible()
+    q.get_by_role("button", name="Cancel", exact=True).click()
     p.get_by_role("button", name="Start a conversation").click()
     p.get_by_role("button", name="Test Member").click()
     p.get_by_role("button", name="Create conversation (1)").click()
@@ -51,6 +65,10 @@ with sync_playwright() as pw:
     expect(q.get_by_role("button",name=__import__("re").compile("Test Owner"))).to_be_visible(timeout=20000)
     q.get_by_role("button",name=__import__("re").compile("Test Owner")).click()
     expect(q.get_by_text("سلام از گوچت",exact=True).last).to_be_visible()
+    # Simulate the visual viewport shrinking on a phone when browser chrome/keyboard appears.
+    q.set_viewport_size({"width":390,"height":480})
+    q.wait_for_function("document.querySelector('.composer').getBoundingClientRect().bottom <= window.visualViewport.height + 2")
+    q.set_viewport_size({"width":390,"height":844})
     q.get_by_role("textbox",name="Write a message…").fill("Hello back!")
     q.get_by_role("button",name="Send",exact=True).click()
     expect(p.get_by_text("Hello back!",exact=True).last).to_be_visible(timeout=20000)
@@ -298,7 +316,7 @@ with sync_playwright() as pw:
     p.get_by_role("button",name="Server administration",exact=True).click()
     admin=p.get_by_role("dialog",name="Server administration")
     expect(admin.get_by_text("Server version",exact=True)).to_be_visible(timeout=15000)
-    expect(admin.get_by_text("0.6.0",exact=True)).to_be_visible()
+    expect(admin.get_by_text("0.6.1",exact=True)).to_be_visible()
     p.set_viewport_size({"width":390,"height":844})
     assert p.evaluate("document.querySelector('.admin-shell').scrollWidth <= innerWidth+1"), "admin mobile overflow"
     p.screenshot(path="/tmp/gochat-admin-mobile.png")

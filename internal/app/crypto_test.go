@@ -63,7 +63,7 @@ func TestEncryptedConversations(t *testing.T) {
 	if secure == plain {
 		t.Fatal("secure mode collapsed into plaintext")
 	}
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"owner"}, Encrypted: true}, member)
+	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{ou.ID}, Encrypted: true}, member)
 	want(t, r, 200)
 	if read[map[string]string](t, r)["id"] != secure {
 		t.Fatal("secure direct duplicate")

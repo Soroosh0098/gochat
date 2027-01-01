@@ -84,6 +84,7 @@ type Chat = {
   unread: number;
   readThrough: number;
   revision: number;
+  lastMessageId: number;
 };
 type Msg = {
   id: number;
@@ -183,7 +184,7 @@ const words = {
     invalid_reply: "The original message is no longer available.",
     message_deleted: "This message has been deleted.",
     group_full: "The group already has 50 members.",
-    invalid_member: "Enter a valid username other than your own.",
+    invalid_member: "Enter a valid user ID other than your own.",
     brand: "Your space. Your conversations.",
     setup: "Set up GoChat",
     login: "Welcome back",
@@ -219,7 +220,12 @@ const words = {
     people: "People",
     groupName: "Group name",
     choose: "Choose people",
-    searchPeople: "Find by name or username",
+    searchPeople: "Find by name, username or ID",
+    exactUserID: "Enter the complete user ID",
+    myUserID: "Your unique user ID",
+    idHint: "Share this ID privately with people you want to chat with.",
+    copyID: "Copy user ID",
+    addUserID: "User ID to add",
     createChat: "Create conversation",
     cancel: "Cancel",
     settings: "Settings",
@@ -235,6 +241,10 @@ const words = {
     language: "Language",
     noMessages: "Say hello!",
     older: "Load earlier messages",
+    newer: "Newer messages",
+    newest: "Latest messages",
+    previousChats: "Previous chats",
+    nextChats: "More chats",
     waiting: "Sending",
     failed: "Not sent. Tap to retry.",
     error: "Something went wrong",
@@ -339,7 +349,7 @@ const words = {
     invalid_reply: "پیام اصلی دیگر در دسترس نیست.",
     message_deleted: "این پیام حذف شده است.",
     group_full: "گروه ۵۰ عضو دارد.",
-    invalid_member: "نام کاربری معتبر غیر از خودتان وارد کنید.",
+    invalid_member: "شناسهٔ معتبر کاربر دیگری را وارد کنید.",
     brand: "فضای شما، گفت‌وگوهای شما",
     setup: "راه‌اندازی گوچت",
     login: "خوش برگشتی",
@@ -374,7 +384,12 @@ const words = {
     people: "افراد",
     groupName: "نام گروه",
     choose: "انتخاب افراد",
-    searchPeople: "جست‌وجوی نام یا نام کاربری",
+    searchPeople: "جست‌وجوی نام، نام کاربری یا شناسه",
+    exactUserID: "شناسهٔ یکتای کامل کاربر را وارد کنید",
+    myUserID: "شناسهٔ یکتای شما",
+    idHint: "این شناسه را فقط با افرادی که می‌خواهید گفتگو کنید به اشتراک بگذارید.",
+    copyID: "کپی شناسه",
+    addUserID: "شناسهٔ یکتای عضو جدید",
     createChat: "ایجاد گفتگو",
     cancel: "انصراف",
     settings: "تنظیمات",
@@ -390,6 +405,10 @@ const words = {
     language: "زبان",
     noMessages: "سلام کنید!",
     older: "پیام‌های قبلی",
+    newer: "پیام‌های جدیدتر",
+    newest: "آخرین پیام‌ها",
+    previousChats: "گفتگوهای قبلی",
+    nextChats: "گفتگوهای بیشتر",
     waiting: "در حال ارسال",
     failed: "ارسال نشد. برای تلاش مجدد بزنید.",
     error: "خطایی رخ داد",
@@ -428,10 +447,11 @@ const words = {
 type Lang = keyof typeof words;
 type Word = keyof typeof words.en;
 
-async function api<T>(route: string, body?: object): Promise<T> {
+async function api<T>(route: string, body?: object, signal?: AbortSignal): Promise<T> {
   const res = await fetch("/api/v1/" + route, {
     credentials: "same-origin",
     cache: "no-store",
+    signal,
     ...(body === undefined
       ? {}
       : {
@@ -518,12 +538,45 @@ export default function Home() {
       password: "",
       token: "",
     });
+  useEffect(() => {
+    if (screen !== "chat") return;
+    const root = document.documentElement;
+    root.classList.add("chat-viewport");
+    const viewport = window.visualViewport;
+    let frame = 0;
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (viewport && Math.abs(viewport.scale - 1) < 0.01) {
+          root.style.setProperty("--chat-visual-height", viewport.height + "px");
+          root.style.setProperty("--chat-visual-top", viewport.offsetTop + "px");
+        }
+      });
+    };
+    sync();
+    viewport?.addEventListener("resize", sync);
+    viewport?.addEventListener("scroll", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport?.removeEventListener("resize", sync);
+      viewport?.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+      root.classList.remove("chat-viewport");
+      root.style.removeProperty("--chat-visual-height");
+      root.style.removeProperty("--chat-visual-top");
+    };
+  }, [screen]);
   const [chats, setChats] = useState<Chat[]>([]),
+    [selectedMetadata, setSelectedMetadata] = useState<Chat | null>(null),
+    [chatPage, setChatPage] = useState(0),
+    [loadingChats, setLoadingChats] = useState(false),
     [selected, setSelected] = useState(""),
     [messages, setMessages] = useState<Msg[]>([]),
     [loadingMessages, setLoadingMessages] = useState(false),
     [loadingOlder, setLoadingOlder] = useState(false),
-    [hasOlder, setHasOlder] = useState(false);
+    [hasOlder, setHasOlder] = useState(false),
+    [historyDepth, setHistoryDepth] = useState(0);
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState<"all" | "group" | "direct">("all"),
     [drafts, setDrafts] = useState<Record<string, string>>({}),
@@ -548,6 +601,8 @@ export default function Home() {
       "new" | "settings" | "search" | "members" | null
     >(null),
     [people, setPeople] = useState<Person[]>([]),
+    [selectedPeople, setSelectedPeople] = useState<Person[]>([]),
+    [idCopied, setIDCopied] = useState(false),
     [personSearch, setPersonSearch] = useState(""),
     [chosen, setChosen] = useState<string[]>([]),
     [kind, setKind] = useState<"direct" | "group">("direct"),
@@ -567,6 +622,7 @@ export default function Home() {
     [searchResults, setSearchResults] = useState<Msg[]>([]),
     [searchLoading, setSearchLoading] = useState(false),
     [searchMore, setSearchMore] = useState(false),
+    [searchBefore, setSearchBefore] = useState(0),
     [chatMembers, setChatMembers] = useState<ChatMember[]>([]),
     [addUsername, setAddUsername] = useState(""),
     [membersLoading, setMembersLoading] = useState(false);
@@ -592,24 +648,34 @@ export default function Home() {
     languageRef = useRef<Lang>("en");
   notifyRef.current = notifyEnabled;
   languageRef.current = lang;
-  const loadedStart = useRef<Record<string, number>>({});
+  const chatsRef = useRef<Chat[]>([]);
+  const listOptions = useRef({ page: chatPage, search, filter });
+  listOptions.current = { page: chatPage, search, filter };
   const serverRevisions = useRef<Record<string, number>>({}),
     syncedRevision = useRef<Record<string, number>>({});
+  const serverLatest = useRef<Record<string, number>>({}),
+    syncedLatest = useRef<Record<string, number>>({});
+  const historyStack = useRef<number[]>([]),
+    messageRequest = useRef<AbortController | null>(null);
   const messageEpoch = useRef(0);
   const chatRefreshSeq = useRef(0);
   const timeline = useRef<HTMLDivElement>(null),
-    prependAnchor = useRef<{ height: number; top: number } | null>(null),
     end = useRef<HTMLDivElement>(null),
     composer = useRef<HTMLTextAreaElement>(null),
     selectedRef = useRef(""),
     activeUser = useRef<User | null>(null),
     generation = useRef(0),
     lastRead = useRef<Record<string, number>>({}),
-    cursor = useRef<Record<string, number>>({}),
     sendBusy = useRef(new Set<string>()),
     storingRef = useRef(new Set<string>()),
     refreshPending = useRef(false);
-  const active = chats.find((c) => c.id === selected);
+  const active = chats.find((c) => c.id === selected) ||
+    (selectedMetadata?.id === selected ? selectedMetadata : undefined);
+  const visiblePending = historyDepth ? [] : pending.filter((p) =>
+    p.chat === selected && !messages.some((m) => m.clientId === p.clientId),
+  ).slice(-100);
+  const remainingSlots = 100 - visiblePending.length;
+  const visibleMessages = remainingSlots ? messages.slice(-remainingSlots) : [];
   const activeSecure = !!active?.encrypted || knownSecure.current.has(selected);
   const deviceCrypto = useDeviceCrypto(
     user?.id || "",
@@ -686,13 +752,21 @@ export default function Home() {
     setConfirmDelete(null);
     setChatMembers([]);
     setSearchResults([]);
-    loadedStart.current = {};
+    historyStack.current = [];
+    setHistoryDepth(0);
+    messageRequest.current?.abort();
+    messageRequest.current = null;
     serverRevisions.current = {};
     syncedRevision.current = {};
+    serverLatest.current = {};
+    syncedLatest.current = {};
     messageEpoch.current++;
     setSelected("");
+    setSelectedMetadata(null);
     setMessages([]);
     setChats([]);
+    chatsRef.current = [];
+    setChatPage(0);
     setDrafts({});
     setPending([]);
     setSending([]);
@@ -701,7 +775,6 @@ export default function Home() {
     setConnected(false);
     setError("");
     lastRead.current = {};
-    cursor.current = {};
     sendBusy.current.clear();
     setScreen("login");
   }, []);
@@ -838,15 +911,24 @@ export default function Home() {
   const refreshChats = useCallback(async () => {
     const gen = generation.current;
     const requestId = ++chatRefreshSeq.current;
+    const opts = listOptions.current;
+    const params = new URLSearchParams({ offset: String(opts.page * 100), q: opts.search.trim(), kind: opts.filter === "all" ? "" : opts.filter });
     try {
-      const v = await api<Chat[]>("chats");
+      const v = await api<Chat[]>("chats?" + params);
+      const id = selectedRef.current;
+      const selectedChat = id && (v.find((c) => c.id === id) ||
+        (await api<Chat[]>("chats?id=" + encodeURIComponent(id)))[0]);
       if (
         gen === generation.current &&
         activeUser.current &&
-        requestId === chatRefreshSeq.current
+        requestId === chatRefreshSeq.current &&
+        opts.page === listOptions.current.page && opts.search === listOptions.current.search && opts.filter === listOptions.current.filter
       ) {
-        for (const c of v) if (c.encrypted) knownSecure.current.add(c.id);
+        const all = selectedChat ? [...v, selectedChat] : v;
+        for (const c of all) if (c.encrypted) knownSecure.current.add(c.id);
+        chatsRef.current = v;
         setChats(v);
+        if (selectedRef.current === id) setSelectedMetadata(selectedChat || null);
         const oldUnread = unreadSnapshot.current;
         unreadSnapshot.current = Object.fromEntries(
           v.map((c) => [c.id, c.unread]),
@@ -857,7 +939,7 @@ export default function Home() {
           typeof Notification !== "undefined" &&
           Notification.permission === "granted" &&
           document.visibilityState === "hidden" &&
-          v.some((c) => c.unread > (oldUnread[c.id] || 0))
+          v.some((c) => c.id in oldUnread && c.unread > oldUnread[c.id])
         ) {
           const text = words[languageRef.current].newMessages;
           void navigator.serviceWorker
@@ -882,11 +964,11 @@ export default function Home() {
             .catch(() => {});
         }
         serverRevisions.current = Object.fromEntries(
-          v.map((c) => [c.id, c.revision]),
+          all.map((c) => [c.id, c.revision]),
         );
+        serverLatest.current = Object.fromEntries(all.map((c) => [c.id, c.lastMessageId]));
         if (
-          selectedRef.current &&
-          !v.some((c) => c.id === selectedRef.current)
+          id && selectedRef.current === id && !selectedChat
         ) {
           selectedRef.current = "";
           setSelected("");
@@ -897,6 +979,9 @@ export default function Home() {
           setSearchResults([]);
           setChatMembers([]);
           messageEpoch.current++;
+          messageRequest.current?.abort();
+          historyStack.current = [];
+          setHistoryDepth(0);
         }
       }
     } catch (e) {
@@ -904,77 +989,50 @@ export default function Home() {
         reset();
     }
   }, [reset]);
+  useEffect(() => {
+    if (!user) return;
+    setLoadingChats(true);
+    const timer = setTimeout(() => { void refreshChats().finally(() => setLoadingChats(false)); }, 180);
+    return () => clearTimeout(timer);
+  }, [user, chatPage, search, filter, refreshChats]);
   const fetchMessages = useCallback(
-    async (id: string, older?: number) => {
+    async (id: string, navigate = false) => {
       const gen = generation.current;
       const epoch = messageEpoch.current;
+      const before = historyStack.current.at(-1);
+      const revision = serverRevisions.current[id] || 0;
+      const latest = serverLatest.current[id] || 0;
+      if (!navigate && syncedRevision.current[id] === revision &&
+          (before !== undefined || (syncedLatest.current[id] === latest &&
+            (document.visibilityState !== "visible" || (lastRead.current[id] || 0) >= latest)))) return;
+      if (messageRequest.current && !navigate) return;
+      messageRequest.current?.abort();
+      const controller = new AbortController();
+      messageRequest.current = controller;
       try {
-        const tracked = cursor.current[id];
-        const revision = serverRevisions.current[id] || 0;
-        const changed = syncedRevision.current[id] !== revision;
-        let next: Msg[] = [];
-        if (older !== undefined || tracked === undefined) {
-          next = await api<Msg[]>(
-            "chats/" +
-              encodeURIComponent(id) +
-              "/messages" +
-              (older ? "?before=" + older : ""),
-          );
-          if (
-            gen !== generation.current ||
-            selectedRef.current !== id ||
-            epoch !== messageEpoch.current
-          )
-            return;
-          setHasOlder(next.length === 100);
-        } else {
-          // Refresh the loaded history too: mutations keep their original message IDs.
-          let from = changed
-            ? (loadedStart.current[id] || tracked + 1) - 1
-            : tracked;
-          let batches = 0;
-          for (;;) {
-            const batch = await api<Msg[]>(
-              "chats/" + encodeURIComponent(id) + "/messages?after=" + from,
-            );
-            if (
-              gen !== generation.current ||
-              selectedRef.current !== id ||
-              epoch !== messageEpoch.current
-            )
-              return;
-            next = next.concat(batch);
-            if (batch.length < 100) break;
-            from = batch.at(-1)!.id;
-            if (++batches >= 20 && from >= tracked) break;
-          }
-        }
+        const next = await api<Msg[]>("chats/" + encodeURIComponent(id) + "/messages" + (before ? "?before=" + before : ""), undefined, controller.signal);
         if (
           gen !== generation.current ||
           selectedRef.current !== id ||
-          epoch !== messageEpoch.current
+          epoch !== messageEpoch.current || controller.signal.aborted
         )
           return;
-        if (!older) syncedRevision.current[id] = revision;
-        if (next.length)
-          loadedStart.current[id] = Math.min(
-            loadedStart.current[id] || next[0].id,
-            next[0].id,
-          );
-        setMessages((prev) => {
-          const map = new Map<number, Msg>();
-          for (const m of [...prev, ...next]) map.set(m.id, m);
-          return Array.from(map.values()).sort((a, b) => a.id - b.id);
-        });
+        if (navigate && before && !next.length && historyStack.current.length) {
+          historyStack.current.pop();
+          setHistoryDepth(historyStack.current.length);
+          setHasOlder(false);
+          return true;
+        }
+        syncedRevision.current[id] = revision;
+        if (before === undefined) syncedLatest.current[id] = latest;
+        setHasOlder(next.length === 100);
+        setMessages(next);
         const max = next.at(-1)?.id || 0;
-        if (!older) cursor.current[id] = Math.max(cursor.current[id] || 0, max);
         if (
-          !older &&
-          Math.max(max, cursor.current[id] || 0) >
-            (lastRead.current[id] || 0) &&
+          before === undefined && max > (lastRead.current[id] || 0) &&
           document.visibilityState === "visible"
         ) {
-          lastRead.current[id] = Math.max(max, cursor.current[id] || 0);
+          lastRead.current[id] = max;
           api("chats/" + encodeURIComponent(id) + "/read", {
             through: lastRead.current[id],
           })
@@ -983,8 +1041,9 @@ export default function Home() {
               delete lastRead.current[id];
             });
         }
+        return true;
       } catch (e) {
-        if (gen !== generation.current || epoch !== messageEpoch.current)
+        if (gen !== generation.current || epoch !== messageEpoch.current || controller.signal.aborted)
           return;
         if ((e as Error).message === "unauthorized") reset();
         else if (selectedRef.current === id) {
@@ -995,11 +1054,14 @@ export default function Home() {
             setModal(null);
             setSearchResults([]);
             setChatMembers([]);
+            setSelectedMetadata(null);
+            historyStack.current = [];
+            setHistoryDepth(0);
             messageEpoch.current++;
             void refreshChats();
           } else setError("serverDown");
         }
-      }
+      } finally { if (messageRequest.current === controller) messageRequest.current = null; }
     },
     [refreshChats, reset],
   );
@@ -1069,12 +1131,18 @@ export default function Home() {
   }, [user, refreshChats, fetchMessages]);
   const choose = useCallback(
     (id: string) => {
+      messageRequest.current?.abort();
+      messageRequest.current = null;
       selectedRef.current = id;
+      setSelectedMetadata(chatsRef.current.find((c) => c.id === id) || null);
       setPickedFile(null);
       setRecording(false);
       messageEpoch.current++;
-      delete loadedStart.current[id];
+      historyStack.current = [];
+      setHistoryDepth(0);
+      setLoadingOlder(false);
       delete syncedRevision.current[id];
+      delete syncedLatest.current[id];
       setReplying(null);
       setEditing(null);
       setActionMenu(null);
@@ -1083,27 +1151,56 @@ export default function Home() {
       setMessages([]);
       setHasOlder(true);
       delete lastRead.current[id];
-      delete cursor.current[id];
       setError("");
       setLoadingMessages(true);
-      fetchMessages(id).finally(() => {
+      if (!chatsRef.current.some((c) => c.id === id)) void refreshChats();
+      fetchMessages(id, true).finally(() => {
         if (selectedRef.current === id) setLoadingMessages(false);
       });
     },
-    [fetchMessages],
+    [fetchMessages, refreshChats],
   );
+  function closeChat() {
+    messageEpoch.current++;
+    messageRequest.current?.abort();
+    messageRequest.current = null;
+    selectedRef.current = "";
+    setSelected("");
+    setSelectedMetadata(null);
+    setMessages([]);
+    setSearchResults([]);
+    setModal(null);
+    setCryptoPanel(null);
+    setReplying(null);
+    setEditing(null);
+    historyStack.current = [];
+    setHistoryDepth(0);
+  }
+  async function navigateMessages(direction: "older" | "newer" | "latest") {
+    if (!selected || loadingOlder) return;
+    const id = selected;
+    const previous = [...historyStack.current];
+    if (direction === "older") {
+      const before = visibleMessages[0]?.id || ((messages.at(-1)?.id || 0) + 1);
+      if (before < 2) return;
+      historyStack.current.push(before);
+    } else if (direction === "newer") historyStack.current.pop();
+    else historyStack.current = [];
+    setHistoryDepth(historyStack.current.length);
+    setLoadingOlder(true);
+    messageEpoch.current++;
+    const ok = await fetchMessages(id, true);
+    if (selectedRef.current === id) {
+      if (!ok) { historyStack.current = previous; setHistoryDepth(previous.length); }
+      setLoadingOlder(false);
+    }
+  }
   useEffect(() => {
     if (loadingOlder) return;
-    const anchor = prependAnchor.current;
-    if (anchor && timeline.current) {
-      timeline.current.scrollTop =
-        anchor.top + timeline.current.scrollHeight - anchor.height;
-      prependAnchor.current = null;
-      return;
-    }
-    if (messages.length)
+    if (messages.length && !historyDepth)
       end.current?.scrollIntoView({ block: "end", behavior: "instant" });
-  }, [messages.length, loadingOlder]);
+    else if (historyDepth && timeline.current) timeline.current.scrollTop = 0;
+  }, [messages[0]?.id, messages.at(-1)?.id, loadingOlder, historyDepth]);
   async function sendPending(item: Pending) {
     if (
       sendBusy.current.has(item.clientId) ||
@@ -1152,11 +1249,11 @@ export default function Home() {
             );
       if (gen !== generation.current) return;
       setPending((v) => v.filter((x) => x.clientId !== item.clientId));
-      if (selectedRef.current === item.chat)
+      if (selectedRef.current === item.chat && !historyStack.current.length)
         setMessages((v) =>
           v.some((m) => m.id === msg.id)
             ? v
-            : [...v, msg].sort((a, b) => a.id - b.id),
+            : [...v, msg].sort((a, b) => a.id - b.id).slice(-100),
         );
       void refreshChats();
     } catch (e) {
@@ -1345,6 +1442,7 @@ export default function Home() {
     let cancelled = false;
     setSearchResults([]);
     setSearchMore(false);
+    setSearchBefore(0);
     if (!messageQuery.trim()) {
       setSearchLoading(false);
       return;
@@ -1377,7 +1475,7 @@ export default function Home() {
   }, [modal, selected, messageQuery]);
   const searchRequest = useRef({ chat: selected, q: messageQuery, modal });
   searchRequest.current = { chat: selected, q: messageQuery, modal };
-  async function loadMoreSearch() {
+  async function loadMoreSearch(newest = false) {
     if (!selected || !searchResults.length) return;
     const chat = selected,
       q = messageQuery.trim(),
@@ -1389,8 +1487,7 @@ export default function Home() {
           encodeURIComponent(chat) +
           "/messages?q=" +
           encodeURIComponent(q) +
-          "&before=" +
-          searchResults[0].id,
+          (newest ? "" : "&before=" + searchResults[0].id),
       );
       if (
         gen === generation.current &&
@@ -1398,7 +1495,10 @@ export default function Home() {
         searchRequest.current.q.trim() === q &&
         searchRequest.current.modal === "search"
       ) {
-        setSearchResults((old) => [...v, ...old]);
+        if (v.length || newest) {
+          setSearchResults(v);
+          setSearchBefore(newest ? 0 : searchResults[0].id);
+        }
         setSearchMore(v.length === 100);
       }
     } catch (e) {
@@ -1462,6 +1562,11 @@ export default function Home() {
   useEffect(() => {
     if (modal !== "new") return;
     let stop = false;
+    setPeople([]);
+    if (user?.role !== "owner" && personSearch.trim().length !== 24) {
+      setLoadingPeople(false);
+      return;
+    }
     setLoadingPeople(true);
     const timer = setTimeout(() => {
       api<Person[]>("users?q=" + encodeURIComponent(personSearch))
@@ -1479,7 +1584,7 @@ export default function Home() {
       stop = true;
       clearTimeout(timer);
     };
-  }, [modal, personSearch]);
+  }, [modal, personSearch, user?.role]);
   useEffect(() => {
     if (!modal) return;
     const esc = (e: KeyboardEvent) => {
@@ -1496,12 +1601,15 @@ export default function Home() {
     setNewEncrypted(false);
     setKind("direct");
     setPersonSearch("");
+    setPeople([]);
+    setSelectedPeople([]);
     setChosen([]);
     setGroupName("");
     setError("");
   }
   function openSettings() {
     setProfileSaved(false);
+    setIDCopied(false);
     setProfileName(user?.name || "");
     setProfileBio(user?.bio || "");
     setModal("settings");
@@ -1567,11 +1675,7 @@ export default function Home() {
       setActBusy(false);
     }
   }
-  const shown = chats.filter(
-    (c) =>
-      (filter === "all" || c.kind === filter) &&
-      (c.title + " " + c.preview).toLowerCase().includes(search.toLowerCase()),
-  );
+  const shown = chats;
   const toggleLang = () => setLang(lang === "en" ? "fa" : "en");
   const modalTitle: Word =
     modal === "new"
@@ -1794,10 +1898,7 @@ export default function Home() {
           <button
             title={t("chats")}
             className="icon active-icon"
-            onClick={() => {
-              selectedRef.current = "";
-              setSelected("");
-            }}
+            onClick={closeChat}
           >
             <MessageCircle />
           </button>
@@ -1860,7 +1961,8 @@ export default function Home() {
             aria-label={t("search")}
             placeholder={t("search")}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setChatPage(0); }}
+            maxLength={200}
           />
         </div>
         <div className="filters">
@@ -1874,14 +1976,14 @@ export default function Home() {
             <button
               key={v}
               className={filter === v ? "chosen" : ""}
-              onClick={() => setFilter(v)}
+              onClick={() => { setFilter(v); setChatPage(0); }}
             >
               {t(k)}
             </button>
           ))}
         </div>
         <div className="chat-list">
-          {shown.length ? (
+          {loadingChats && !shown.length ? <div className="loading center"><Spin />{t("loading")}</div> : shown.length ? (
             shown.map((c) => (
               <button
                 key={c.id}
@@ -1922,6 +2024,10 @@ export default function Home() {
               <p>{t(search ? "noResults" : "noChats")}</p>
             </div>
           )}
+          {(chatPage > 0 || shown.length === 100) && <div className="row wrap-actions">
+            {chatPage > 0 && <Button className="secondary" busy={loadingChats} onClick={() => setChatPage((p) => Math.max(0, p-1))}>{t("previousChats")}</Button>}
+            {shown.length === 100 && <Button className="secondary" busy={loadingChats} onClick={() => setChatPage((p) => p+1)}>{t("nextChats")}</Button>}
+          </div>}
         </div>
         <footer className="side-foot">
           <span className={"status-dot " + (connected ? "" : "offline")} />
@@ -1958,10 +2064,7 @@ export default function Home() {
               <button
                 className="icon back"
                 aria-label="Back"
-                onClick={() => {
-                  selectedRef.current = "";
-                  setSelected("");
-                }}
+                onClick={closeChat}
               >
                 {lang === "fa" ? <ArrowRight /> : <ArrowLeft />}
               </button>
@@ -2046,31 +2149,26 @@ export default function Home() {
               </div>
             )}
             <div ref={timeline} className="message-scroll" aria-live="polite">
-              {loadingMessages ? (
+              {loadingMessages || loadingOlder ? (
                 <div className="loading center">
                   <Spin />
                   {t("loading")}
                 </div>
               ) : (
                 <>
-                  {hasOlder && messages.length >= 100 && (
+                  {(hasOlder || messages.length > visibleMessages.length) && messages.length > 0 && (
                     <Button
                       className="older"
                       busy={loadingOlder}
-                      onClick={async () => {
-                        if (timeline.current)
-                          prependAnchor.current = {
-                            height: timeline.current.scrollHeight,
-                            top: timeline.current.scrollTop,
-                          };
-                        setLoadingOlder(true);
-                        await fetchMessages(selected, messages[0].id);
-                        setLoadingOlder(false);
-                      }}
+                      onClick={() => void navigateMessages("older")}
                     >
                       {t("older")}
                     </Button>
                   )}
+                  {historyDepth > 0 && <div className="row wrap-actions">
+                    <Button className="secondary" onClick={() => void navigateMessages("newer")}>{t("newer")}</Button>
+                    {historyDepth > 1 && <Button className="secondary" onClick={() => void navigateMessages("latest")}>{t("newest")}</Button>}
+                  </div>}
                   {!messages.length &&
                     !pending.some((p) => p.chat === selected) && (
                       <div className="chat-empty">
@@ -2080,15 +2178,15 @@ export default function Home() {
                         {t("noMessages")}
                       </div>
                     )}
-                  {messages.map((m, i) => {
+                  {visibleMessages.map((m, i) => {
                     const mine = m.senderId === user?.id;
-                    const prior = messages[i - 1];
+                    const prior = visibleMessages[i - 1];
                     const repeat =
                       prior?.senderId === m.senderId &&
                       m.createdAt - prior.createdAt < 120000;
                     return (
                       <div
-                        key={m.id}
+                        key={selected + ":" + m.id}
                         className={
                           "message " +
                           (mine ? "mine" : "theirs") +
@@ -2298,12 +2396,7 @@ export default function Home() {
                       </div>
                     );
                   })}
-                  {pending
-                    .filter(
-                      (p) =>
-                        p.chat === selected &&
-                        !messages.some((m) => m.clientId === p.clientId),
-                    )
+                  {visiblePending
                     .map((p) => (
                       <div key={p.clientId} className="message mine pending">
                         <div className="bubble">
@@ -2637,10 +2730,11 @@ export default function Home() {
                 <div className="search">
                   <Search size={18} />
                   <input
-                    aria-label={t("searchPeople")}
+                    aria-label={t(user?.role === "owner" ? "searchPeople" : "exactUserID")}
+                    autoComplete="off" autoCapitalize="none" spellCheck={false} dir="ltr"
                     value={personSearch}
                     onChange={(e) => setPersonSearch(e.target.value)}
-                    placeholder={t("searchPeople")}
+                    placeholder={t(user?.role === "owner" ? "searchPeople" : "exactUserID")}
                   />
                 </div>
                 <div className="people-list">
@@ -2648,31 +2742,32 @@ export default function Home() {
                     <div className="loading center">
                       <Spin />
                     </div>
-                  ) : people.length ? (
-                    people.map((p) => (
+                  ) : (people.length || selectedPeople.some(p => chosen.includes(p.id))) ? (
+                    [...selectedPeople.filter(p => chosen.includes(p.id) && !people.some(q => q.id === p.id)), ...people].map((p) => (
                       <button
                         type="button"
                         key={p.id}
                         className={
                           "person " +
-                          (chosen.includes(p.username) ? "person-selected" : "")
+                          (chosen.includes(p.id) ? "person-selected" : "")
                         }
-                        onClick={() =>
+                        onClick={() => {
+                          setSelectedPeople(v => v.some(x => x.id === p.id) ? v : [...v, p]);
                           setChosen((v) =>
                             kind === "direct"
-                              ? [p.username]
-                              : v.includes(p.username)
-                                ? v.filter((x) => x !== p.username)
-                                : [...v, p.username],
-                          )
-                        }
+                              ? [p.id]
+                              : v.includes(p.id)
+                                ? v.filter((x) => x !== p.id)
+                                : [...v, p.id],
+                          );
+                        }}
                       >
                         <Avatar name={p.name} />
                         <span>
                           <b dir="auto">{p.name}</b>
                           <small dir="ltr">@{p.username}</small>
                         </span>
-                        {chosen.includes(p.username) ? (
+                        {chosen.includes(p.id) ? (
                           <Check size={20} />
                         ) : (
                           <Plus size={17} />
@@ -2680,7 +2775,7 @@ export default function Home() {
                       </button>
                     ))
                   ) : (
-                    <p className="muted center">{t("none")}</p>
+                    <p className="muted center">{t(user?.role !== "owner" && personSearch.trim().length !== 24 ? "exactUserID" : "none")}</p>
                   )}
                 </div>
                 {visibleError}
@@ -2715,11 +2810,12 @@ export default function Home() {
                   <Button
                     busy={searchLoading}
                     className="secondary"
-                    onClick={loadMoreSearch}
+                    onClick={() => void loadMoreSearch()}
                   >
                     {t("older")}
                   </Button>
                 )}
+                {searchBefore > 0 && <Button busy={searchLoading} className="secondary" onClick={() => void loadMoreSearch(true)}>{t("newest")}</Button>}
                 <div className="search-results">
                   {searchResults.map((m) => (
                     <div key={m.id} className="search-result">
@@ -2777,7 +2873,7 @@ export default function Home() {
                                     t("removeMember") + " " + m.name + "?",
                                   )
                                 )
-                                  void changeMember("remove", m.username);
+                                  void changeMember("remove", m.id);
                               }}
                             >
                               <Trash2 size={18} />
@@ -2799,7 +2895,7 @@ export default function Home() {
                     >
                       <p className="muted">{t("memberHistory")}</p>
                       <label>
-                        {t("memberUsername")}
+                        {t(user?.role === "owner" ? "memberUsername" : "addUserID")}
                         <input
                           dir="ltr"
                           value={addUsername}
@@ -2826,6 +2922,21 @@ export default function Home() {
                       {t(user?.role === "owner" ? "admin" : "member")}
                     </p>
                   </div>
+                </div>
+                <div className="form profile-form">
+                  <label>
+                    {t("myUserID")}
+                    <div className="token">
+                      <input aria-label={t("myUserID")} value={user?.id || ""} readOnly dir="ltr" />
+                      <button className="icon" title={t("copyID")} aria-label={t("copyID")} onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(user?.id || "");
+                          setIDCopied(true);
+                        } catch { setError("error"); }
+                      }}>{idCopied ? <Check size={18} /> : <Copy size={18} />}</button>
+                    </div>
+                  </label>
+                  <small className="muted">{t(idCopied ? "copied" : "idHint")}</small>
                 </div>
                 <Button
                   className="secondary"

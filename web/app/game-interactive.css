@@ -1,0 +1,381 @@
+/* Local game-only visual and gesture enhancements; no assets or network calls. */
+.physical-roll {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 750;
+  border: 1px solid var(--accent);
+  min-width: 85px;
+}
+.physical-roll:disabled {
+  opacity: 0.65;
+}
+.physical-roll:not(:disabled):hover .physical-die {
+  transform: rotate(-9deg) translateY(-2px);
+}
+.dice-tray {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.game-die.physical-die {
+  display: inline-grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  align-items: center;
+  justify-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  background: linear-gradient(145deg, #fff, #e7e8e4);
+  border: 1px solid #c8c8c2;
+  border-radius: 7px;
+  box-shadow:
+    inset 0 -3px 1px #0001,
+    0 2px 3px #0004;
+  margin-inline: 2px;
+  vertical-align: middle;
+  transition: transform 0.15s;
+}
+.physical-die i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.physical-die .pip {
+  background: #302e38;
+  box-shadow: inset 0 1px 1px #0005;
+}
+.die-tumbling {
+  animation: die-tumble 0.4s ease-in-out infinite;
+}
+@keyframes die-tumble {
+  0%,
+  100% {
+    transform: rotate(-12deg) translateY(0);
+  }
+  50% {
+    transform: rotate(95deg) translateY(-9px);
+  }
+}
+.interactive-grid .grid-cell {
+  position: relative;
+  isolation: isolate;
+}
+.interactive-grid .grid-cell:not(:disabled) {
+  cursor: pointer;
+}
+.interactive-grid .grid-cell:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.interactive-grid.tic-board
+  .grid-cell:not(.filled):not(:disabled):hover::before {
+  content: "+";
+  font-size: 0.6em;
+  color: var(--muted);
+  opacity: 0.5;
+}
+.tic-piece {
+  display: inline-block;
+}
+.last-cell .tic-piece {
+  animation: tic-place 0.28s cubic-bezier(0.15, 0.8, 0.45, 1.3);
+}
+@keyframes tic-place {
+  from {
+    opacity: 0;
+    transform: scale(0.3) rotate(-12deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+  }
+}
+.connect-board.interactive-grid .grid-cell.filled {
+  background: #c7d7fc;
+  box-shadow: none;
+}
+.connect-board .physical-disc {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  color: transparent;
+  box-shadow:
+    inset 0 -4px 0 #0003,
+    inset 0 0 0 5px #ffffff38,
+    0 1px 3px #0004;
+}
+.connect-board .seat-0 .physical-disc {
+  background: #ffd264;
+}
+.connect-board .seat-1 .physical-disc {
+  background: #ff6767;
+}
+.connect-board .last-cell .physical-disc {
+  animation: disc-drop 0.32s cubic-bezier(0.4, 0, 0.8, 1) both;
+}
+@keyframes disc-drop {
+  0% {
+    transform: translateY(calc(-106% * var(--fall)));
+  }
+  85% {
+    transform: translateY(4%);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+.connect-board.interactive-grid .grid-cells {
+  overflow: hidden;
+  box-shadow:
+    inset 0 -4px 0 #0004,
+    0 4px 0 #243a8a;
+}
+.connect-board .ghost-cell::after {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  border: 3px dashed #fff8;
+  background: #ffcd4660;
+}
+.connect-board .ghost-seat-1::after {
+  background: #ff676760;
+}
+.connect-board .grid-cell.won-cell .physical-disc {
+  box-shadow:
+    inset 0 0 0 4px #fff,
+    0 0 10px #fff8;
+}
+.snake-board {
+  container-type: inline-size;
+}
+.snake-piece {
+  position: absolute;
+  z-index: 4;
+  width: clamp(14px, 4cqw, 23px);
+  height: clamp(14px, 4cqw, 23px);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: clamp(9px, 2.4cqw, 13px);
+  font-weight: 850;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow:
+    inset 0 -3px 3px #0003,
+    0 2px 6px #0007;
+  transform: translate(calc(-50% + var(--token-offset)), -50%);
+  pointer-events: none;
+}
+.snake-moving {
+  animation: snake-travel 0.75s ease-out both;
+}
+@keyframes snake-travel {
+  0% {
+    transform: translate(
+        calc(-50% + var(--token-offset) + var(--start-x)),
+        calc(-50% + var(--start-y))
+      )
+      scale(1.2);
+  }
+  55% {
+    transform: translate(
+        calc(-50% + var(--token-offset) + var(--land-x)),
+        calc(-50% + var(--land-y))
+      )
+      scale(1.18);
+  }
+  100% {
+    transform: translate(calc(-50% + var(--token-offset)), -50%) scale(1);
+  }
+}
+.game-action-feed {
+  font-size: 12px;
+  line-height: 1.55;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  padding: 7px 10px;
+  margin: 6px 0;
+  text-align: center;
+}
+.bg-point[draggable="true"] {
+  cursor: grab;
+}
+.bg-point[draggable="true"]:active {
+  cursor: grabbing;
+}
+.bg-point:not(:disabled):hover .checker {
+  filter: brightness(1.13);
+}
+.bg-destination-mark {
+  position: absolute;
+  bottom: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  color: #214c17;
+  background: #d4ff74;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 800;
+}
+.bg-point.bottom .bg-destination-mark {
+  bottom: auto;
+  top: 7px;
+}
+.bg-point.valid-point {
+  cursor: move;
+}
+.game-center .playing-card {
+  position: relative;
+  overflow: hidden;
+  padding: 4px;
+  gap: 0;
+  transition:
+    transform 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.game-center .playing-card .card-corner {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  left: 4px;
+  top: 3px;
+  font-size: 11px;
+  line-height: 0.95;
+  text-align: center;
+}
+.game-center .playing-card .card-corner em {
+  font-style: normal;
+  font-size: 11px;
+}
+.game-center .playing-card .card-corner-bottom {
+  left: auto;
+  top: auto;
+  right: 4px;
+  bottom: 3px;
+  transform: rotate(180deg);
+}
+.game-center .playing-card .card-pip {
+  font-size: clamp(18px, 4.7vw, 32px);
+  line-height: 1;
+}
+.card-hand {
+  padding-top: 12px !important;
+}
+.card-hand .playing-card:not(:disabled) {
+  cursor: grab;
+  box-shadow:
+    0 3px 5px #0003,
+    0 0 0 1px #10b981;
+}
+.card-hand .playing-card:not(:disabled):hover,
+.card-hand .playing-card:focus-visible {
+  transform: translateY(-8px) rotate(-2deg);
+  z-index: 2;
+}
+.card-hand .playing-card:disabled {
+  opacity: 0.52;
+}
+.opponent-card-fan {
+  display: flex;
+  min-width: 0;
+}
+.opponent-card-fan i {
+  width: 11px;
+  height: 16px;
+  border: 1px solid #fff;
+  border-radius: 3px;
+  background: repeating-linear-gradient(
+    45deg,
+    #393d75 0,
+    #393d75 3px,
+    #6575ac 3px,
+    #6575ac 5px
+  ) !important;
+  box-shadow: 0 1px 3px #0003;
+  flex: none;
+}
+.opponent-card-fan i + i {
+  margin-inline-start: -6px;
+}
+.tabletop.can-play {
+  box-shadow: inset 0 0 0 1px #8bf9b780;
+}
+.trick-played {
+  animation: card-slide 0.24s cubic-bezier(0.15, 0.8, 0.25, 1.1) both;
+}
+@keyframes card-slide {
+  from {
+    transform: translateY(15px) rotate(-7deg);
+    opacity: 0.3;
+  }
+  to {
+    transform: translateY(0) rotate(0);
+    opacity: 1;
+  }
+}
+.game-center .game-turn.mine .status-dot {
+  animation: turn-glow 2s infinite;
+}
+@keyframes turn-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 #12ad8060;
+  }
+  50% {
+    box-shadow: 0 0 0 5px #12ad8000;
+  }
+}
+.interactive-result {
+  animation: victory-pop 0.38s cubic-bezier(0.15, 0.8, 0.35, 1.2);
+}
+@keyframes victory-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-center *,
+  .game-center *::before,
+  .game-center *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.checker-arrived {
+  animation: checker-settle 0.3s ease-out both;
+}
+@keyframes checker-settle {
+  0% {
+    transform: translateY(-8px) scale(1.2);
+    opacity: 0.6;
+  }
+  80% {
+    transform: translateY(1px);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}

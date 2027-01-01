@@ -176,10 +176,11 @@ export async function createLocalDevice(
     throw new Error("crypto_storage_unavailable");
   }
 }
-async function api<T>(path: string, body?: object): Promise<T> {
+async function api<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
   const res = await fetch("/api/v1/" + path, {
     credentials: "same-origin",
     cache: "no-store",
+    signal,
     ...(body === undefined
       ? {}
       : {
@@ -322,6 +323,7 @@ export async function decryptMessage(
   meta: SecureMetadata,
   device: Device,
   pins: Pins,
+  signal?: AbortSignal,
 ): Promise<ClearMessage> {
   if (
     !isTrusted(device, local, pins) ||
@@ -331,6 +333,8 @@ export async function decryptMessage(
     throw new Error("unverified_sender");
   const envelope = await api<GeneralJWE>(
     "chats/" + encodeURIComponent(chat) + "/encrypted/" + meta.id,
+    undefined,
+    signal,
   );
   const recipient = envelope.recipients.find((r) => r.header?.kid === local.id);
   if (!recipient) throw new Error("not_for_device");

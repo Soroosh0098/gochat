@@ -35,6 +35,7 @@ type Chat struct {
 	Unread         int    `json:"unread"`
 	ReadThrough    int64  `json:"readThrough"`
 	Revision       int64  `json:"revision"`
+	LastMessageID  int64  `json:"lastMessageId"`
 }
 type Message struct {
 	ID             int64       `json:"id"`
@@ -57,12 +58,23 @@ type Message struct {
 }
 
 func (a *App) users(w http.ResponseWriter, r *http.Request, u User, _ string) {
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(q) > 80 {
 		fail(w, 400, "invalid_input")
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), "SELECT id,username,name FROM users WHERE id<>? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=users.id) AND (instr(lower(username),?)>0 OR instr(name,?)>0) ORDER BY username LIMIT 50", u.ID, q, q)
+	// The owner can browse; ordinary members can only resolve a complete,
+	// case-sensitive randomly assigned user ID. Never expose a directory.
+	var rows *sql.Rows
+	var err error
+	if u.Role == "owner" {
+		rows, err = a.db.QueryContext(r.Context(), "SELECT id,username,name FROM users WHERE id<>? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=users.id) AND (id=? OR instr(lower(username),lower(?))>0 OR instr(name,?)>0) ORDER BY username LIMIT 50", u.ID, q, q, q)
+	} else if len(q) == 24 {
+		rows, err = a.db.QueryContext(r.Context(), "SELECT id,username,name FROM users WHERE id<>? AND id=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=users.id)", u.ID, q)
+	} else {
+		reply(w, 200, []Person{})
+		return
+	}
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -84,7 +96,23 @@ func (a *App) users(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	reply(w, 200, out)
 }
 func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
-	rows, err := a.db.QueryContext(r.Context(), `SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	kind := r.URL.Query().Get("kind")
+	id := r.URL.Query().Get("id")
+	offset := 0
+	if s := r.URL.Query().Get("offset"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 || n > 1000000 {
+			fail(w, 400, "invalid_input")
+			return
+		}
+		offset = n
+	}
+	if utf8.RuneCountInString(q) > 200 || (kind != "" && kind != "direct" && kind != "group") || len(id) > 80 {
+		fail(w, 400, "invalid_input")
+		return
+	}
+	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,revision,preview_deleted,preview_kind,encrypted,last_message_id) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
  COALESCE((SELECT CASE WHEN x.body<>'' THEN x.body WHEN f.content IS NOT NULL THEN f.filename ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),''),
  COALESCE((SELECT created_at FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1),c.created_at),
  (SELECT count(*) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>m.last_read AND z.sender_id<>? AND COALESCE(d.deleted_at,0)=0),
@@ -92,8 +120,11 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
  COALESCE((SELECT revision FROM conversation_revisions WHERE conversation_id=c.id),0),
  COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),0),
  COALESCE((SELECT CASE WHEN e.envelope IS NOT NULL THEN 'encrypted' WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id LEFT JOIN message_ciphertexts e ON e.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),''),
- EXISTS(SELECT 1 FROM conversation_security WHERE conversation_id=c.id)
- FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? ORDER BY 5 DESC,c.id LIMIT 200`, u.ID, u.ID, u.ID)
+ EXISTS(SELECT 1 FROM conversation_security WHERE conversation_id=c.id),
+ COALESCE((SELECT max(id) FROM messages WHERE conversation_id=c.id),0)
+ FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? WHERE (?='' OR c.id=?))
+ SELECT * FROM listed WHERE (?='' OR kind=?) AND (?='' OR instr(lower(title || ' ' || preview),lower(?))>0)
+ ORDER BY updated_at DESC,id LIMIT 100 OFFSET ?`, u.ID, u.ID, u.ID, id, id, kind, kind, q, q, offset)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -102,7 +133,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	out := []Chat{}
 	for rows.Next() {
 		var c Chat
-		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted); err != nil {
+		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted, &c.LastMessageID); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -141,9 +172,14 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 	defer tx.Rollback()
 	ids := []string{u.ID}
 	seen := map[string]bool{u.ID: true}
-	for _, name := range v.Members {
+	for _, identifier := range v.Members {
 		var id string
-		err = tx.QueryRow("SELECT id FROM users WHERE username=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=users.id)", strings.ToLower(strings.TrimSpace(name))).Scan(&id)
+		identifier = strings.TrimSpace(identifier)
+		if u.Role == "owner" {
+			err = tx.QueryRow("SELECT id FROM users WHERE (id=? OR username=?) AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=users.id)", identifier, strings.ToLower(identifier)).Scan(&id)
+		} else {
+			err = tx.QueryRow("SELECT id FROM users WHERE id=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=users.id)", identifier).Scan(&id)
+		}
 		if checkRow(err) || seen[id] {
 			fail(w, 400, "invalid_member")
 			return

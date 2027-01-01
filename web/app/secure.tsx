@@ -154,12 +154,13 @@ export function cryptoError(lang: Lang, key: string) {
 export function useDeviceCrypto(account: string, chat: string) {
   const [local, setLocal] = useState<LocalDevice | null>(null),
     [own, setOwn] = useState<Device[]>([]),
-    [directory, setDirectory] = useState<Directory | null>(null),
+    [directoryState, setDirectory] = useState<{account: string; chat: string; value: Directory} | null>(null),
     [pins, setPins] = useState<Pins>({}),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const current = useRef({ account, chat });
   current.current = { account, chat };
+  const directory = directoryState?.account === account && directoryState.chat === chat ? directoryState.value : null;
   const refresh = useCallback(async () => {
     if (!account) return;
     try {
@@ -178,7 +179,7 @@ export function useDeviceCrypto(account: string, chat: string) {
           current.current.account === account &&
           current.current.chat === chat
         )
-          setDirectory(d);
+          setDirectory({account, chat, value: d});
       }
     } catch (e) {
       if (current.current.account === account) setError((e as Error).message);
@@ -190,11 +191,10 @@ export function useDeviceCrypto(account: string, chat: string) {
     setPins({});
     setError("");
     setDirectory(null);
-    if (account) void refresh();
-  }, [account]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [account]);
   useEffect(() => {
     setDirectory(null);
-    if (account && chat) void refresh();
+    if (account) void refresh();
   }, [account, chat, refresh]);
   async function setup(label: string) {
     if (!account || busy) return;
@@ -630,24 +630,40 @@ export function SecureContent({
     [clear, setClear] = useState<ClearMessage | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [requested, setRequested] = useState(false);
+    [requested, setRequested] = useState(false),
+    [visible, setVisible] = useState(false);
+  const placeholder = useRef<HTMLDivElement>(null);
   const sender = crypto.directory?.devices.find(
     (d) => d.id === meta.senderDeviceId,
   );
   const trusted = !!sender && isTrusted(sender, crypto.local, crypto.pins),
     small = (meta.encryptedBytes || 0) <= 96 * 1024;
   useEffect(() => {
+    if (!small || visible || !placeholder.current) return;
+    if (!window.IntersectionObserver) { setVisible(true); return; }
+    const node = placeholder.current;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { root: node.closest(".message-scroll"), rootMargin: "180px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [small, visible]);
+  useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
     setClear(null);
     setError("");
     setBusy(false);
-    if (!crypto.local || !sender || !trusted || (!small && !requested)) return;
+    if (!crypto.local || !sender || !trusted || !(requested || (small && visible))) return;
     const local = crypto.local,
       pins = crypto.pins;
     setBusy(true);
     sequential(() =>
       alive
-        ? decryptMessage(local, chat, meta, sender, pins)
+        ? decryptMessage(local, chat, meta, sender, pins, controller.signal)
         : Promise.reject(new Error("cancelled")),
     )
       .then((v) => {
@@ -661,6 +677,7 @@ export function SecureContent({
       });
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [
     meta.id,
@@ -669,6 +686,7 @@ export function SecureContent({
     sender?.fingerprint,
     trusted,
     requested,
+    visible,
     chat,
   ]); // eslint-disable-line react-hooks/exhaustive-deps
   if (clear)
@@ -690,7 +708,7 @@ export function SecureContent({
       </div>
     );
   return (
-    <div className="secure-locked">
+    <div className="secure-locked" ref={placeholder}>
       <LockKeyhole size={17} />
       <div>
         <b>{t("locked")}</b>
@@ -700,7 +718,7 @@ export function SecureContent({
         <button className="small-action" onClick={onVerify}>
           {t("verify")}
         </button>
-      ) : !requested && !small ? (
+      ) : !requested && (!small || !visible) ? (
         <button className="small-action" onClick={() => setRequested(true)}>
           {t("decrypt")}
         </button>

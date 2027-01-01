@@ -192,7 +192,19 @@ func (a *App) changeMembers(w http.ResponseWriter, r *http.Request, u User, _ st
 		return
 	}
 	var target string
-	err = tx.QueryRow("SELECT id FROM users WHERE username=?", strings.ToLower(strings.TrimSpace(v.Username))).Scan(&target)
+	identifier := strings.TrimSpace(v.Username)
+	// Adding new people requires the complete ID unless the caller is the
+	// system owner. Removal may resolve an existing group member only.
+	if v.Action == "remove" {
+		err = tx.QueryRow("SELECT u.id FROM users u JOIN members m ON m.user_id=u.id WHERE m.conversation_id=? AND (u.id=? OR u.username=?)", id, identifier, strings.ToLower(identifier)).Scan(&target)
+	} else if v.Action == "add" && u.Role == "owner" {
+		err = tx.QueryRow("SELECT id FROM users WHERE id=? OR username=?", identifier, strings.ToLower(identifier)).Scan(&target)
+	} else if v.Action == "add" {
+		err = tx.QueryRow("SELECT id FROM users WHERE id=?", identifier).Scan(&target)
+	} else {
+		fail(w, 400, "invalid_input")
+		return
+	}
 	if checkRow(err) || target == u.ID {
 		fail(w, 400, "invalid_member")
 		return

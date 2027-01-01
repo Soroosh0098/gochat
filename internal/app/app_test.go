@@ -112,7 +112,7 @@ func TestChatLifecycle(t *testing.T) {
 	c := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"bob"}}, owner)
 	want(t, c, 201)
 	id := read[map[string]string](t, c)["id"]
-	c = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"owner"}}, bob)
+	c = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{read[User](t, g("/api/v1/me", owner)).ID}}, bob)
 	want(t, c, 200)
 	if read[map[string]string](t, c)["id"] != id {
 		t.Fatal("duplicate direct chat")

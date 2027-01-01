@@ -1,4 +1,5 @@
 "use client";
+import "./game-interactive.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -443,11 +444,13 @@ function Card({
   onClick,
   disabled = false,
   selected = false,
+  onDragStart,
 }: {
   value: string;
   onClick?: () => void;
   disabled?: boolean;
   selected?: boolean;
+  onDragStart?: (e: React.DragEvent<HTMLButtonElement>) => void;
 }) {
   const s = value.slice(-1),
     rank = value.slice(0, -1),
@@ -460,11 +463,20 @@ function Card({
       }
       disabled={disabled}
       onClick={onClick}
+      draggable={!disabled && !!onDragStart}
+      onDragStart={onDragStart}
       aria-label={"Card " + value}
       dir="ltr"
     >
-      <b>{rank}</b>
-      <span>{suits[s]}</span>
+      <b className="card-corner">
+        {rank}
+        <em>{suits[s]}</em>
+      </b>
+      <span className="card-pip">{suits[s]}</span>
+      <b className="card-corner card-corner-bottom">
+        {rank}
+        <em>{suits[s]}</em>
+      </b>
     </button>
   ) : (
     <span
@@ -472,16 +484,81 @@ function Card({
       className={"playing-card static " + (red ? "red" : "")}
       aria-label={"Card " + value}
     >
-      <b>{rank}</b>
-      <span>{suits[s]}</span>
+      <b className="card-corner">
+        {rank}
+        <em>{suits[s]}</em>
+      </b>
+      <span className="card-pip">{suits[s]}</span>
+      <b className="card-corner card-corner-bottom">
+        {rank}
+        <em>{suits[s]}</em>
+      </b>
     </span>
   );
 }
-function Dice({ n }: { n: number }) {
+const dicePips: number[][] = [
+  [],
+  [4],
+  [0, 8],
+  [0, 4, 8],
+  [0, 2, 6, 8],
+  [0, 2, 4, 6, 8],
+  [0, 2, 3, 5, 6, 8],
+];
+function Dice({ n, rolling = false }: { n: number; rolling?: boolean }) {
   return (
-    <span className="game-die" aria-label={"Dice " + n}>
-      {["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"][n] || "—"}
+    <span
+      className={"game-die physical-die" + (rolling ? " die-tumbling" : "")}
+      aria-label={"Dice " + n}
+    >
+      {Array.from({ length: 9 }, (_, i) => (
+        <i key={i} className={dicePips[n]?.includes(i) ? "pip" : ""} />
+      ))}
     </span>
+  );
+}
+function RollControl({
+  roll,
+  busy,
+  onRoll,
+  lang,
+  dice,
+}: {
+  roll?: Action;
+  busy: boolean;
+  onRoll: (a: Action) => void;
+  lang: Lang;
+  dice: number[];
+}) {
+  const [rolling, setRolling] = useState(false);
+  useEffect(() => {
+    if (!busy) setRolling(false);
+  }, [busy]);
+  return (
+    <button
+      className="physical-roll"
+      disabled={!roll || busy}
+      aria-label={words[lang].roll}
+      onClick={() => {
+        if (roll) {
+          setRolling(true);
+          onRoll(roll);
+        }
+      }}
+    >
+      <span className="dice-tray">
+        {(dice.length ? dice : [1]).map((n, i) => (
+          <Dice key={i} n={n} rolling={rolling && busy} />
+        ))}
+      </span>
+      <span>
+        {rolling && busy
+          ? lang === "fa"
+            ? "در حال انداختن تاس…"
+            : "Rolling…"
+          : words[lang].roll}
+      </span>
+    </button>
   );
 }
 function GridBoard({
@@ -499,10 +576,24 @@ function GridBoard({
     legal = room.status === "active" ? v.legal || [] : [],
     four = room.kind === "connect-four",
     w = v.width || 3;
+  const [hoverColumn, setHoverColumn] = useState<number | null>(null);
+  const own = room.seat;
+  const drop = (col: number) =>
+    legal.find((a) => a.kind === "drop" && a.to === col);
+  const ghost =
+    hoverColumn !== null && !busy && drop(hoverColumn)
+      ? (v.cells || []).reduce(
+          (last, cell, i) => (i % w === hoverColumn && cell < 0 ? i : last),
+          -1,
+        )
+      : -1;
   return (
     <div
       dir="ltr"
-      className={"grid-game " + (four ? "connect-board" : "tic-board")}
+      className={
+        "grid-game interactive-grid " + (four ? "connect-board" : "tic-board")
+      }
+      onPointerLeave={() => setHoverColumn(null)}
       style={{ "--cols": w } as React.CSSProperties}
     >
       {four && (
@@ -514,6 +605,9 @@ function GridBoard({
                 key={col}
                 aria-label={"Drop column " + (col + 1)}
                 disabled={busy || !a}
+                onPointerEnter={() => setHoverColumn(col)}
+                onFocus={() => setHoverColumn(col)}
+                onBlur={() => setHoverColumn(null)}
                 onClick={() => a && move(a)}
               >
                 <ChevronDown size={20} />
@@ -530,12 +624,42 @@ function GridBoard({
               "grid-cell " +
               (cell >= 0 ? "filled seat-" + cell : "") +
               (winning ? " won-cell" : "") +
-              (v.last === i ? " last-cell" : "");
+              (v.last === i ? " last-cell" : "") +
+              (ghost === i ? " ghost-cell ghost-seat-" + own : "");
           const piece = cell < 0 ? "" : four ? "●" : cell === 0 ? "×" : "○";
           return four ? (
-            <span key={i} className={cls}>
-              {piece}
-            </span>
+            <button
+              type="button"
+              key={i}
+              className={cls}
+              aria-label={
+                "Board column " +
+                ((i % w) + 1) +
+                ", row " +
+                (Math.floor(i / w) + 1)
+              }
+              disabled={busy || !drop(i % w)}
+              tabIndex={-1}
+              onPointerEnter={() => setHoverColumn(i % w)}
+              onFocus={() => setHoverColumn(i % w)}
+              onBlur={() => setHoverColumn(null)}
+              onClick={() => {
+                const action = drop(i % w);
+                if (action) move(action);
+              }}
+            >
+              {cell >= 0 && (
+                <span
+                  key={v.last === i ? room.revision : 0}
+                  className="physical-disc"
+                  style={
+                    { "--fall": Math.floor(i / w) + 1 } as React.CSSProperties
+                  }
+                >
+                  {piece}
+                </span>
+              )}
+            </button>
           ) : (
             <button
               key={i}
@@ -544,7 +668,14 @@ function GridBoard({
               disabled={busy || !a}
               onClick={() => a && move(a)}
             >
-              {piece}
+              {piece && (
+                <span
+                  key={v.last === i ? room.revision : 0}
+                  className="tic-piece"
+                >
+                  {piece}
+                </span>
+              )}
             </button>
           );
         })}
@@ -574,6 +705,46 @@ function SnakesBoard({
       room.status === "active"
         ? (v.legal || []).find((a) => a.kind === "roll")
         : undefined;
+  const boardRef = useRef<HTMLDivElement>(null);
+  const lastRevision = useRef(room.revision);
+  useEffect(() => {
+    if (lastRevision.current === room.revision) return;
+    lastRevision.current = room.revision;
+    const board = boardRef.current,
+      seat = v.lastSeat ?? -1,
+      landed = v.landed ?? 0;
+    const final = v.positions?.[seat] ?? 0;
+    if (
+      !board ||
+      seat < 0 ||
+      !final ||
+      !landed ||
+      landed > 100 ||
+      !v.die ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const token = board.querySelector<HTMLElement>(
+      '[data-token-seat="' + seat + '"]',
+    );
+    if (!token || !token.animate) return;
+    const from = Math.max(1, landed - v.die);
+    const route = Array.from({ length: landed - from + 1 }, (_, i) => from + i);
+    if (final !== landed) route.push(final);
+    const [x, y] = snakeXY(final),
+      width = board.clientWidth,
+      height = board.clientHeight,
+      offset = (seat - 1.5) * 5;
+    token.animate(
+      route.map((n) => {
+        const [px, py] = snakeXY(n);
+        return {
+          transform: `translate(calc(-50% + ${offset + ((px - x) * width) / 1000}px),calc(-50% + ${((py - y) * height) / 1000}px))`,
+        };
+      }),
+      { duration: Math.min(900, route.length * 105), easing: "ease-out" },
+    );
+  }, [room.revision]); // Only animate new server-confirmed moves.
   const cells = Array.from({ length: 100 }, (_, i) => {
     const row = 9 - Math.floor(i / 10),
       col = i % 10;
@@ -581,26 +752,13 @@ function SnakesBoard({
   });
   return (
     <div className="snakes-wrap" dir="ltr">
-      <div className="snake-board">
+      <div className="snake-board" ref={boardRef}>
         {cells.map((n) => (
           <div
             key={n}
             className={"snake-cell " + (n === 100 ? "finish-cell" : "")}
           >
             <small>{n}</small>
-            <div className="snake-tokens">
-              {(v.positions || []).map((p, s) =>
-                p === n ? (
-                  <span
-                    key={s}
-                    style={{ background: colors[s] }}
-                    title={who(room, s, lang)}
-                  >
-                    {s + 1}
-                  </span>
-                ) : null,
-              )}
-            </div>
           </div>
         ))}
         <svg viewBox="0 0 1000 1000" className="snake-paths" aria-hidden>
@@ -651,6 +809,28 @@ function SnakesBoard({
             );
           })}
         </svg>
+        {(v.positions || []).map((p, s) => {
+          if (!p) return null;
+          const [x, y] = snakeXY(p);
+          return (
+            <span
+              key={s}
+              data-token-seat={s}
+              className="snake-piece"
+              title={who(room, s, lang)}
+              style={
+                {
+                  background: colors[s],
+                  left: x / 10 + "%",
+                  top: y / 10 + "%",
+                  "--token-offset": (s - 1.5) * 5 + "px",
+                } as React.CSSProperties
+              }
+            >
+              {s + 1}
+            </span>
+          );
+        })}
       </div>
       <div className="game-controls" dir={lang === "fa" ? "rtl" : "ltr"}>
         <span>
@@ -660,15 +840,34 @@ function SnakesBoard({
             </>
           )}
         </span>
-        <button
-          className="primary"
-          disabled={!roll || busy}
-          onClick={() => roll && move(roll)}
-        >
-          {busy ? <LoaderCircle className="spin" /> : <Dices />}
-          {t("roll")}
-        </button>
+        <RollControl
+          roll={roll}
+          busy={busy}
+          onRoll={move}
+          lang={lang}
+          dice={[v.die || 1]}
+        />
       </div>
+      {(v.lastSeat ?? -1) >= 0 && (
+        <p className="game-action-feed" aria-live="polite">
+          {who(room, v.lastSeat!, lang)} ·{" "}
+          {v.landed && v.landed > 100
+            ? lang === "fa"
+              ? "باید با عدد دقیق برسد"
+              : "Exact roll needed"
+            : v.landed && v.links?.[String(v.landed)]
+              ? v.links[String(v.landed)] > v.landed
+                ? lang === "fa"
+                  ? "از نردبان بالا رفت!"
+                  : "Climbed a ladder!"
+                : lang === "fa"
+                  ? "مار گزید!"
+                  : "Caught by a snake!"
+              : lang === "fa"
+                ? "مهره حرکت کرد"
+                : "Moved a token"}
+        </p>
+      )}
       <div className="game-position-list">
         {(v.positions || []).map((p, s) => (
           <span key={s}>
@@ -694,7 +893,22 @@ function BackgammonBoard({
   const v = room.view!,
     t = tFor(lang),
     [src, setSrc] = useState<number | null>(null);
-  useEffect(() => setSrc(null), [room.revision]);
+  const previousPoints = useRef(v.points || []);
+  const [arrivals, setArrivals] = useState<number[]>([]);
+  useEffect(() => {
+    setSrc(null);
+    const next = v.points || [];
+    setArrivals(
+      next.flatMap((p, i) =>
+        p !== 0 &&
+        (Math.sign(p) !== Math.sign(previousPoints.current[i] || 0) ||
+          Math.abs(p) > Math.abs(previousPoints.current[i] || 0))
+          ? [i + 1]
+          : [],
+      ),
+    );
+    previousPoints.current = next;
+  }, [room.revision]);
   const legal = room.status === "active" ? v.legal || [] : [],
     roll = legal.find((a) => a.kind === "roll"),
     moves = legal.filter((a) => a.kind === "move");
@@ -706,6 +920,23 @@ function BackgammonBoard({
     }
     if (moves.some((a) => a.from === point)) setSrc(point);
     else setSrc(null);
+  };
+  const dragSource = (e: React.DragEvent, point: number) => {
+    if (busy || !moves.some((a) => a.from === point)) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("application/x-gochat-checker", String(point));
+    setSrc(point);
+  };
+  const dragDestination = (e: React.DragEvent, point: number) => {
+    e.preventDefault();
+    const raw = e.dataTransfer.getData("application/x-gochat-checker");
+    if (busy || !raw) return;
+    const action = moves.find((a) => a.from === Number(raw) && a.to === point);
+    if (action) move(action);
+    setSrc(null);
   };
   function point(n: number, top: boolean) {
     const val = v.points?.[n - 1] || 0,
@@ -725,11 +956,20 @@ function BackgammonBoard({
         }
         disabled={busy || (!source && !dest)}
         aria-label={"Point " + n + ", " + amount + " checkers"}
+        aria-pressed={src === n}
+        draggable={source && !busy}
+        onDragStart={(e) => dragSource(e, n)}
+        onDragEnd={() => setSrc(null)}
+        onDragOver={(e) => {
+          if (dest) e.preventDefault();
+        }}
+        onDrop={(e) => dragDestination(e, n)}
         onClick={() => choose(n)}
       >
         <small>{n}</small>
         <span className="bg-triangle" />
         <span className="checkers">
+          {dest && <i className="bg-destination-mark">↓</i>}
           {Array.from({ length: Math.min(amount, 5) }, (_, i) => (
             <i key={i} className={"checker checker-" + player}>
               {i === 4 && amount > 5 ? amount - 4 : ""}
@@ -764,6 +1004,9 @@ function BackgammonBoard({
             disabled={!barSource || busy}
             onClick={() => choose(0)}
             aria-label="Select bar"
+            draggable={barSource && !busy}
+            onDragStart={(e) => dragSource(e, 0)}
+            onDragEnd={() => setSrc(null)}
           >
             {t("bar")} ·{" "}
             <span className="checker checker-0">{v.bar?.[0] || 0}</span>
@@ -774,6 +1017,10 @@ function BackgammonBoard({
             disabled={!offDest || busy}
             onClick={() => choose(25)}
             aria-label="Bear off"
+            onDragOver={(e) => {
+              if (offDest) e.preventDefault();
+            }}
+            onDrop={(e) => dragDestination(e, 25)}
           >
             {t("off")} ·{" "}
             <span className="checker checker-0">{v.off?.[0] || 0}</span>
@@ -794,14 +1041,13 @@ function BackgammonBoard({
             <Dice key={i} n={d} />
           ))}
         </div>
-        <button
-          className="primary"
-          disabled={!roll || busy}
-          onClick={() => roll && move(roll)}
-        >
-          {busy ? <LoaderCircle className="spin" /> : <Dices />}
-          {t("roll")}
-        </button>
+        <RollControl
+          roll={roll}
+          busy={busy}
+          onRoll={move}
+          lang={lang}
+          dice={v.lastRoll?.length ? v.lastRoll : [1, 1]}
+        />
       </div>
       <p className="muted">
         {t("choosePiece")}{" "}
@@ -844,6 +1090,14 @@ function CardsBoard({
     }
     if (actions.length > 1) setJack(c);
   };
+  const dropCard = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const card = e.dataTransfer.getData("application/x-gochat-card");
+    if (card && legal.some((a) => a.kind === "play" && a.card === card))
+      pick(card);
+  };
+  const canPlay = !busy && legal.some((a) => a.kind === "play");
   const suitButtons = (acts: Action[]) => (
     <div className="suit-choices">
       {acts.map((a, i) => (
@@ -872,6 +1126,14 @@ function CardsBoard({
           >
             <i style={{ background: colors[p.seat] }} />
             <b dir="auto">{who(room, p.seat, lang)}</b>
+            <span className="opponent-card-fan" aria-hidden>
+              {Array.from(
+                { length: Math.min(v.counts?.[p.seat] || 0, 5) },
+                (_, i) => (
+                  <i key={i} />
+                ),
+              )}
+            </span>
             <span>
               {v.counts?.[p.seat] || 0} {t("yourCards")}
               {hokm ? " · " + t("team") + " " + ((p.seat % 2) + 1) : ""}
@@ -901,7 +1163,13 @@ function CardsBoard({
               {v.lastHand.tricks.join(" : ")}
             </div>
           )}
-          <div className="card-table">
+          <div
+            className={"card-table tabletop" + (canPlay ? " can-play" : "")}
+            onDragOver={(e) => {
+              if (canPlay) e.preventDefault();
+            }}
+            onDrop={dropCard}
+          >
             <div className="table-tags">
               <span>
                 {t("round")} {v.handNumber || 1}
@@ -915,7 +1183,7 @@ function CardsBoard({
             </div>
             <div className="trick-cards">
               {(v.trick || []).map((p) => (
-                <div key={p.seat}>
+                <div key={p.seat + "-" + p.card} className="trick-played">
                   <Card value={p.card} />
                   <small>{who(room, p.seat, lang)}</small>
                 </div>
@@ -949,7 +1217,15 @@ function CardsBoard({
           )}
         </>
       ) : (
-        <div className="card-table haft-table">
+        <div
+          className={
+            "card-table tabletop haft-table" + (canPlay ? " can-play" : "")
+          }
+          onDragOver={(e) => {
+            if (canPlay) e.preventDefault();
+          }}
+          onDrop={dropCard}
+        >
           <div className="deck-side">
             <button
               type="button"
@@ -965,7 +1241,11 @@ function CardsBoard({
             </small>
           </div>
           <div>
-            {v.top && <Card value={v.top} />}
+            {v.top && (
+              <div key={v.top} className="trick-played">
+                <Card value={v.top} />
+              </div>
+            )}
             <div className="table-tags">
               <span>
                 {t("trump")}: {suits[v.suit || ""]}
@@ -999,12 +1279,23 @@ function CardsBoard({
       <div className="hand-title">
         {t("hand")} <span>{v.hand?.length || 0}</span>
       </div>
+      {canPlay && (
+        <p className="game-action-feed">
+          {lang === "fa"
+            ? "کارت مجاز را به میز بکشید یا لمس کنید."
+            : "Drag a legal card onto the table or tap to play it."}
+        </p>
+      )}
       <div className="card-hand" dir="ltr">
         {(v.hand || []).map((c) => (
           <Card
             key={c}
             value={c}
             onClick={() => pick(c)}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("application/x-gochat-card", c);
+            }}
             disabled={
               busy || !legal.some((a) => a.kind === "play" && a.card === c)
             }
@@ -1442,7 +1733,10 @@ export function GameCenter({
                     </span>
                   </div>
                   {terminal ? (
-                    <div className="game-result">
+                    <div
+                      className="game-result interactive-result"
+                      role="status"
+                    >
                       <Trophy size={30} />
                       <div>
                         <h3>
@@ -1478,6 +1772,8 @@ export function GameCenter({
                     </div>
                   ) : (
                     <div
+                      role="status"
+                      aria-live="polite"
                       className={
                         "game-turn " +
                         (room.view?.turn === room.seat ? "mine" : "")
