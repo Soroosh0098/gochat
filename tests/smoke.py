@@ -1,11 +1,20 @@
 """Run against a fresh disposable GoChat instance; never use a real server."""
 import os
 import base64
+import time
 from playwright.sync_api import sync_playwright, expect
 URL = os.environ.get("GOCHAT_TEST_URL", "http://localhost:8788")
 TOKEN = os.environ["GOCHAT_TEST_SETUP_TOKEN"]
 if not URL.startswith("http://localhost:") and not URL.startswith("http://127.0.0.1:"):
     raise SystemExit("Local test instances only")
+def wait_until(check, timeout=15):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        if check():
+            return
+        time.sleep(0.1)
+    assert check(), "Browser readiness condition did not become true"
+
 with sync_playwright() as pw:
     launch = {"args": ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]}
     if os.environ.get("CHROMIUM_PATH"):
@@ -67,7 +76,7 @@ with sync_playwright() as pw:
     expect(q.get_by_text("سلام از گوچت",exact=True).last).to_be_visible()
     # Simulate the visual viewport shrinking on a phone when browser chrome/keyboard appears.
     q.set_viewport_size({"width":390,"height":480})
-    q.wait_for_function("document.querySelector('.composer').getBoundingClientRect().bottom <= window.visualViewport.height + 2")
+    wait_until(lambda: q.locator(".composer").evaluate("e => e.getBoundingClientRect().bottom <= window.visualViewport.height + 2"))
     q.set_viewport_size({"width":390,"height":844})
     q.get_by_role("textbox",name="Write a message…").fill("Hello back!")
     q.get_by_role("button",name="Send",exact=True).click()
@@ -117,7 +126,7 @@ with sync_playwright() as pw:
     q.locator("input[type=file]").set_input_files({"name":"tiny.png","mimeType":"image/png","buffer":png})
     q.get_by_role("button",name="Send",exact=True).click()
     expect(p.locator(".media-attachment img[alt='tiny.png']")).to_be_visible(timeout=20000)
-    p.wait_for_function("document.querySelector('.media-attachment img[alt=\"tiny.png\"]')?.naturalWidth > 0",timeout=15000)
+    wait_until(lambda: p.locator(".media-attachment img[alt='tiny.png']").evaluate("e => e.naturalWidth > 0"))
     p.get_by_role("button",name="Record voice message",exact=True).click()
     expect(p.get_by_role("button",name="Stop recording",exact=True)).to_be_visible(timeout=10000)
     p.wait_for_timeout(1400)
@@ -125,7 +134,7 @@ with sync_playwright() as pw:
     expect(p.locator(".file-preview audio")).to_be_visible(timeout=10000)
     p.get_by_role("button",name="Send",exact=True).click()
     expect(q.locator(".media-attachment audio")).to_be_visible(timeout=20000)
-    q.wait_for_function("document.querySelector('.media-attachment audio')?.readyState >= 2",timeout=15000)
+    wait_until(lambda: q.locator(".media-attachment audio").evaluate("e => e.readyState >= 2"))
     assert q.locator(".media-attachment audio").evaluate("async e=>{await e.play();await new Promise(r=>setTimeout(r,350));const played=e.currentTime>0;e.pause();return played}")
     assert q.evaluate("document.documentElement.scrollWidth <= innerWidth"), "media overflow"
     # Offline failure persists across a reload and is sent only once after connection recovers.
