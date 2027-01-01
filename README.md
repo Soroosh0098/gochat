@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.1.0).** Core foundation and text messaging are under development; this is not yet a production-ready or end-to-end-encrypted release. The roadmap below describes planned features.
+> **Status: development preview (v0.2.0).** Core messaging is implemented; additional everyday features are under development; this is not yet a production-ready or end-to-end-encrypted release. The roadmap below describes planned features.
 
 ## Product vision
 
@@ -53,12 +53,23 @@ MIT. See [LICENSE](LICENSE).
 
 ## Development preview: build and run
 
-The first implementation includes owner setup, invite-only accounts, password
+The v0.2.0 implementation includes owner setup, invite-only accounts, password
 hashing, cookie sessions, direct and group text messaging, conversation-scoped
 permissions, durable SQLite history, idempotent send retry, WebSocket sync,
-unread counts, and a responsive bilingual light/dark interface. The initial PWA
-includes public-shell caching; push, persistent offline outbox, attachment and
-voice-note flows, richer chat actions, and E2EE remain planned.
+unread counts, read indicators based on recipient read cursors, replies, editing,
+deleting for everyone, six reactions, in-chat message search, group member
+management and a responsive bilingual light/dark interface. Group admins can
+add/remove members; new members can read earlier group history. A single check
+means stored by the server, not delivery to a device; a double check means all
+current other members have marked that message as read. Deleted messages retain
+a tombstone and retry fingerprint, and old backups may retain previous content.
+The initial PWA includes public-shell caching; presence/typing, forwarding, push,
+persistent offline outbox, attachment and voice-note flows, and E2EE remain planned.
+
+Upgrading from v0.1.0 creates additional tables without changing existing
+message IDs, users or sessions. Back up the SQLite database consistently before
+upgrading (stop the service or use SQLite’s backup API; do not copy a live
+WAL database in isolation).
 
 **Local development only** (Go 1.26+ and Node.js 24):
 ```sh

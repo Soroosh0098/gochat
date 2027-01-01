@@ -102,7 +102,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 			fail(w, 503, "unavailable")
 			return
 		}
-		reply(w, 200, map[string]string{"status": "ok", "version": "0.1.0"})
+		reply(w, 200, map[string]string{"status": "ok", "version": "0.2.0"})
 	})
 	m.HandleFunc("GET /api/v1/status", a.status)
 	m.HandleFunc("POST /api/v1/setup", a.setup)
@@ -118,6 +118,9 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("POST /api/v1/chats", a.auth(a.createChat))
 	m.HandleFunc("GET /api/v1/chats/{id}/messages", a.auth(a.messages))
 	m.HandleFunc("POST /api/v1/chats/{id}/messages", a.auth(a.send))
+	m.HandleFunc("POST /api/v1/chats/{id}/messages/{message}/action", a.auth(a.messageAction))
+	m.HandleFunc("GET /api/v1/chats/{id}/members", a.auth(a.chatMembers))
+	m.HandleFunc("POST /api/v1/chats/{id}/members", a.auth(a.changeMembers))
 	m.HandleFunc("POST /api/v1/chats/{id}/read", a.auth(a.markRead))
 	m.HandleFunc("GET /ws", a.auth(a.socket))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "not_found") })

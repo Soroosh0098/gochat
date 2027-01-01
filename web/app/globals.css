@@ -1252,3 +1252,142 @@ svg {
     scroll-behavior: auto !important;
   }
 }
+
+/* Message interactions stay in the flow on touch devices and with keyboard focus. */
+.message-more {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.message-more:hover,
+.message-more:focus-visible {
+  background: rgba(127, 127, 127, 0.16);
+}
+.quoted {
+  display: grid;
+  gap: 3px;
+  border-inline-start: 3px solid currentColor;
+  padding: 5px 9px;
+  margin-bottom: 7px;
+  border-radius: 5px;
+  background: rgba(127, 127, 127, 0.11);
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.81rem;
+}
+.quoted span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+.deleted-message {
+  font-style: italic;
+  opacity: 0.7;
+}
+.reaction-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0;
+}
+.reaction-row button,
+.small-action {
+  border: 1px solid rgba(127, 127, 127, 0.24);
+  border-radius: 8px;
+  padding: 5px 8px;
+  cursor: pointer;
+  background: rgba(127, 127, 127, 0.09);
+  color: inherit;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.reaction-row button[aria-pressed="true"] {
+  border-color: currentColor;
+  background: rgba(127, 127, 127, 0.23);
+}
+.message-actions {
+  border-top: 1px solid rgba(127, 127, 127, 0.18);
+  padding-top: 5px;
+  margin-top: 3px;
+  font-size: 0.8rem;
+}
+.wrap-actions {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.compose-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.compose-context > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: 0.82rem;
+}
+.compose-context span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.8;
+}
+.search-results {
+  overflow: auto;
+  max-height: 45vh;
+  display: grid;
+  gap: 8px;
+}
+.search-result {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+.search-result p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 5px 0;
+}
+.search-result small {
+  opacity: 0.7;
+}
+.chat-head .chat-title {
+  min-width: 0;
+  flex: 1;
+}
+.chat-head .icon {
+  flex-shrink: 0;
+}
+@media (max-width: 600px) {
+  .chat-head .connection span {
+    display: none;
+  }
+  .chat-head .icon {
+    width: 36px;
+    min-width: 36px;
+  }
+  .message-more {
+    min-height: 32px;
+    min-width: 32px;
+  }
+  .wrap-actions .small-action {
+    min-height: 36px;
+  }
+  .compose-context {
+    padding: 7px 12px;
+  }
+}

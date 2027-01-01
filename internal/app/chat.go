@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"sort"
 	"strconv"
@@ -21,20 +24,30 @@ type Person struct {
 	Name     string `json:"name"`
 }
 type Chat struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"`
-	Title     string `json:"title"`
-	Preview   string `json:"preview"`
-	UpdatedAt int64  `json:"updatedAt"`
-	Unread    int    `json:"unread"`
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	Title          string `json:"title"`
+	Preview        string `json:"preview"`
+	PreviewDeleted bool   `json:"previewDeleted"`
+	UpdatedAt      int64  `json:"updatedAt"`
+	Unread         int    `json:"unread"`
+	ReadThrough    int64  `json:"readThrough"`
+	Revision       int64  `json:"revision"`
 }
 type Message struct {
-	ID         int64  `json:"id"`
-	SenderID   string `json:"senderId"`
-	SenderName string `json:"senderName"`
-	Body       string `json:"body"`
-	CreatedAt  int64  `json:"createdAt"`
-	ClientID   string `json:"clientId"`
+	ID           int64      `json:"id"`
+	SenderID     string     `json:"senderId"`
+	SenderName   string     `json:"senderName"`
+	Body         string     `json:"body"`
+	CreatedAt    int64      `json:"createdAt"`
+	ClientID     string     `json:"clientId"`
+	ReplyTo      int64      `json:"replyTo,omitempty"`
+	ReplyBody    string     `json:"replyBody,omitempty"`
+	ReplyName    string     `json:"replyName,omitempty"`
+	ReplyDeleted bool       `json:"replyDeleted,omitempty"`
+	EditedAt     int64      `json:"editedAt,omitempty"`
+	DeletedAt    int64      `json:"deletedAt,omitempty"`
+	Reactions    []Reaction `json:"reactions"`
 }
 
 func (a *App) users(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -68,7 +81,10 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
  COALESCE((SELECT body FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1),''),
  COALESCE((SELECT created_at FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1),c.created_at),
- (SELECT count(*) FROM messages z WHERE z.conversation_id=c.id AND z.id>m.last_read AND z.sender_id<>?)
+ (SELECT count(*) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>m.last_read AND z.sender_id<>? AND COALESCE(d.deleted_at,0)=0),
+ COALESCE((SELECT min(other.last_read) FROM members other WHERE other.conversation_id=c.id AND other.user_id<>m.user_id),0),
+ COALESCE((SELECT revision FROM conversation_revisions WHERE conversation_id=c.id),0),
+ COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),0)
  FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? ORDER BY 5 DESC,c.id LIMIT 200`, u.ID, u.ID, u.ID)
 	if err != nil {
 		a.internal(w, err)
@@ -78,7 +94,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	out := []Chat{}
 	for rows.Next() {
 		var c Chat
-		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread); err != nil {
+		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.Revision, &c.PreviewDeleted); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -188,6 +204,40 @@ func (a *App) member(w http.ResponseWriter, r *http.Request, u User, id string) 
 	}
 	return true
 }
+
+const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.client_id,
+ COALESCE(d.reply_to,0),COALESCE(substr(parent.body,1,160),''),COALESCE(pu.name,''),COALESCE(pd.deleted_at,0),
+ COALESCE(d.edited_at,0),COALESCE(d.deleted_at,0),
+ COALESCE((SELECT json_group_array(json_object('emoji', g.emoji,'count',g.n,'mine',g.mine)) FROM
+   (SELECT emoji,count(*) n,max(CASE WHEN user_id=? THEN 1 ELSE 0 END) mine FROM message_reactions WHERE message_id=m.id GROUP BY emoji ORDER BY emoji) g),'[]')
+ FROM messages m JOIN users u ON u.id=m.sender_id
+ LEFT JOIN message_details d ON d.message_id=m.id
+ LEFT JOIN messages parent ON parent.id=d.reply_to AND parent.conversation_id=m.conversation_id
+ LEFT JOIN users pu ON pu.id=parent.sender_id
+ LEFT JOIN message_details pd ON pd.message_id=parent.id`
+
+type Reaction struct {
+	Emoji string `json:"emoji"`
+	Count int    `json:"count"`
+	Mine  int    `json:"mine"`
+}
+type scanner interface{ Scan(...any) error }
+
+func scanMessage(row scanner) (Message, error) {
+	var m Message
+	var replyDeleted int64
+	var reactions string
+	err := row.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID, &m.ReplyTo, &m.ReplyBody, &m.ReplyName, &replyDeleted, &m.EditedAt, &m.DeletedAt, &reactions)
+	if err != nil {
+		return m, err
+	}
+	m.ReplyDeleted = replyDeleted > 0
+	m.Reactions = []Reaction{}
+	err = json.Unmarshal([]byte(reactions), &m.Reactions)
+	return m, err
+}
+func bodyHash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
 func (a *App) messages(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	id := r.PathValue("id")
 	if !a.member(w, r, u, id) {
@@ -205,15 +255,21 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User, _ string)
 	after := r.URL.Query().Get("after")
 	var rows *sql.Rows
 	var err error
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(q) > 200 {
+		fail(w, 400, "invalid_input")
+		return
+	}
+	scope := " AND EXISTS (SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=?)"
 	if after != "" {
 		n, e := strconv.ParseInt(after, 10, 64)
-		if e != nil || n < 0 || r.URL.Query().Get("before") != "" {
+		if e != nil || n < 0 || r.URL.Query().Get("before") != "" || q != "" {
 			fail(w, 400, "invalid_input")
 			return
 		}
-		rows, err = a.db.QueryContext(r.Context(), `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.client_id FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? AND m.id>? ORDER BY m.id ASC LIMIT 100`, id, n)
+		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id>?"+scope+" ORDER BY m.id ASC LIMIT 100", u.ID, id, n, u.ID)
 	} else {
-		rows, err = a.db.QueryContext(r.Context(), `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.client_id FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? AND m.id<? ORDER BY m.id DESC LIMIT 100`, id, before)
+		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id<?"+scope+" AND (?='' OR (COALESCE(d.deleted_at,0)=0 AND instr(lower(m.body),lower(?))>0)) ORDER BY m.id DESC LIMIT 100", u.ID, id, before, u.ID, q, q)
 	}
 	if err != nil {
 		a.internal(w, err)
@@ -222,9 +278,9 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User, _ string)
 	defer rows.Close()
 	out := []Message{}
 	for rows.Next() {
-		var m Message
-		if err = rows.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID); err != nil {
-			a.internal(w, err)
+		m, e := scanMessage(rows)
+		if e != nil {
+			a.internal(w, e)
 			return
 		}
 		out = append(out, m)
@@ -244,6 +300,7 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User, _ string)
 type sendInput struct {
 	Body     string `json:"body"`
 	ClientID string `json:"clientId"`
+	ReplyTo  int64  `json:"replyTo,omitempty"`
 }
 
 func (a *App) send(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -266,20 +323,64 @@ func (a *App) send(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("INSERT INTO messages(conversation_id,sender_id,client_id,body,created_at) VALUES(?,?,?,?,?) ON CONFLICT(conversation_id,sender_id,client_id) DO NOTHING", id, u.ID, v.ClientID, v.Body, time.Now().UnixMilli()); err != nil {
+	var allowed int
+	if err = tx.QueryRow("SELECT 1 FROM members WHERE conversation_id=? AND user_id=?", id, u.ID).Scan(&allowed); err != nil {
+		if checkRow(err) {
+			fail(w, 404, "not_found")
+		} else {
+			a.internal(w, err)
+		}
+		return
+	}
+	// An idempotent retry may arrive after an edit or deletion. Compare the original hash.
+	var existing int64
+	var original, current string
+	var originalReply int64
+	err = tx.QueryRow(`SELECT m.id,COALESCE(d.original_hash,''),m.body,COALESCE(d.reply_to,0) FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.conversation_id=? AND m.sender_id=? AND m.client_id=?`, id, u.ID, v.ClientID).Scan(&existing, &original, &current, &originalReply)
+	if err == nil {
+		if original == "" {
+			original = bodyHash(current)
+		}
+		if original != bodyHash(v.Body) || originalReply != v.ReplyTo {
+			fail(w, 409, "client_id_conflict")
+			return
+		}
+	} else if checkRow(err) {
+		var parent any
+		if v.ReplyTo != 0 {
+			var ok int
+			err = tx.QueryRow("SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND COALESCE(d.deleted_at,0)=0", v.ReplyTo, id).Scan(&ok)
+			if checkRow(err) {
+				fail(w, 400, "invalid_reply")
+				return
+			}
+			if err != nil {
+				a.internal(w, err)
+				return
+			}
+			parent = v.ReplyTo
+		}
+		result, e := tx.Exec("INSERT INTO messages(conversation_id,sender_id,client_id,body,created_at) VALUES(?,?,?,?,?)", id, u.ID, v.ClientID, v.Body, time.Now().UnixMilli())
+		if e != nil {
+			a.internal(w, e)
+			return
+		}
+		existing, e = result.LastInsertId()
+		if e != nil {
+			a.internal(w, e)
+			return
+		}
+		if _, e = tx.Exec("INSERT INTO message_details(message_id,reply_to,original_hash) VALUES(?,?,?)", existing, parent, bodyHash(v.Body)); e != nil {
+			a.internal(w, e)
+			return
+		}
+	} else {
 		a.internal(w, err)
 		return
 	}
-	var m Message
-	m.SenderID = u.ID
-	m.SenderName = u.Name
-	m.ClientID = v.ClientID
-	if err = tx.QueryRow("SELECT id,body,created_at FROM messages WHERE conversation_id=? AND sender_id=? AND client_id=?", id, u.ID, v.ClientID).Scan(&m.ID, &m.Body, &m.CreatedAt); err != nil {
+	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, existing))
+	if err != nil {
 		a.internal(w, err)
-		return
-	}
-	if m.Body != v.Body {
-		fail(w, 409, "client_id_conflict")
 		return
 	}
 	if err = tx.Commit(); err != nil {
@@ -304,10 +405,13 @@ func (a *App) markRead(w http.ResponseWriter, r *http.Request, u User, _ string)
 		fail(w, 400, "invalid_input")
 		return
 	}
-	_, err := a.db.ExecContext(r.Context(), `UPDATE members SET last_read=max(last_read,COALESCE((SELECT max(id) FROM messages WHERE conversation_id=? AND id<=?),0)) WHERE conversation_id=? AND user_id=?`, id, v.Through, id, u.ID)
+	res, err := a.db.ExecContext(r.Context(), `UPDATE members SET last_read=COALESCE((SELECT max(id) FROM messages WHERE conversation_id=? AND id<=?),0) WHERE conversation_id=? AND user_id=? AND last_read<COALESCE((SELECT max(id) FROM messages WHERE conversation_id=? AND id<=?),0)`, id, v.Through, id, u.ID, id, v.Through)
 	if err != nil {
 		a.internal(w, err)
 		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		a.notifyMembers(r.Context(), id)
 	}
 	reply(w, 200, map[string]bool{"ok": true})
 }

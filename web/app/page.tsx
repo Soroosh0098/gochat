@@ -5,6 +5,12 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  CheckCheck,
+  MoreHorizontal,
+  Reply,
+  Pencil,
+  Trash2,
+  UserPlus,
   ChevronDown,
   CircleAlert,
   Copy,
@@ -34,8 +40,11 @@ type Chat = {
   kind: "direct" | "group";
   title: string;
   preview: string;
+  previewDeleted?: boolean;
   updatedAt: number;
   unread: number;
+  readThrough: number;
+  revision: number;
 };
 type Msg = {
   id: number;
@@ -44,9 +53,23 @@ type Msg = {
   body: string;
   createdAt: number;
   clientId: string;
+  replyTo?: number;
+  replyBody?: string;
+  replyName?: string;
+  replyDeleted?: boolean;
+  editedAt?: number;
+  deletedAt?: number;
+  reactions?: { emoji: string; count: number; mine: number }[];
 };
 type Person = { id: string; username: string; name: string };
-type Pending = { chat: string; clientId: string; body: string };
+type Pending = {
+  chat: string;
+  clientId: string;
+  body: string;
+  replyTo?: number;
+};
+type ChatMember = Person & { role: "admin" | "member" };
+const emojis = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 type Theme = "light" | "dark" | "system";
 type InstallEvent = Event & {
   prompt: () => Promise<void>;
@@ -55,6 +78,30 @@ type InstallEvent = Event & {
 
 const words = {
   en: {
+    reply: "Reply",
+    edit: "Edit message",
+    delete: "Delete message",
+    deleted: "Message deleted",
+    edited: "edited",
+    read: "Read by all recipients",
+    stored: "Saved on server",
+    actions: "Message actions",
+    reactions: "Reactions",
+    confirmDelete: "Delete for everyone?",
+    searchMessages: "Search messages",
+    messageSearchHint: "Search this conversation",
+    members: "Chat members",
+    addMember: "Add member",
+    removeMember: "Remove member",
+    memberHistory: "New members can read earlier group messages.",
+    memberUsername: "Username to add",
+    save: "Save",
+    not_found: "This conversation or message is no longer available.",
+    forbidden: "You don't have permission for this action.",
+    invalid_reply: "The original message is no longer available.",
+    message_deleted: "This message has been deleted.",
+    group_full: "The group already has 50 members.",
+    invalid_member: "Enter a valid username other than your own.",
     brand: "Your space. Your conversations.",
     setup: "Set up GoChat",
     login: "Welcome back",
@@ -141,6 +188,30 @@ const words = {
     unauthorized: "Session expired. Please sign in again.",
   },
   fa: {
+    reply: "پاسخ",
+    edit: "ویرایش پیام",
+    delete: "حذف پیام",
+    deleted: "پیام حذف شده",
+    edited: "ویرایش‌شده",
+    read: "خوانده‌شده توسط همهٔ گیرندگان",
+    stored: "ثبت‌شده روی سرور",
+    actions: "عملیات پیام",
+    reactions: "واکنش‌ها",
+    confirmDelete: "برای همه حذف شود؟",
+    searchMessages: "جست‌وجوی پیام‌ها",
+    messageSearchHint: "جست‌وجو در این گفتگو",
+    members: "اعضای گفتگو",
+    addMember: "افزودن عضو",
+    removeMember: "حذف عضو",
+    memberHistory: "اعضای جدید می‌توانند پیام‌های قبلی گروه را بخوانند.",
+    memberUsername: "نام کاربری عضو جدید",
+    save: "ذخیره",
+    not_found: "این گفتگو یا پیام دیگر در دسترس نیست.",
+    forbidden: "دسترسی لازم برای این عملیات را ندارید.",
+    invalid_reply: "پیام اصلی دیگر در دسترس نیست.",
+    message_deleted: "این پیام حذف شده است.",
+    group_full: "گروه ۵۰ عضو دارد.",
+    invalid_member: "نام کاربری معتبر غیر از خودتان وارد کنید.",
     brand: "فضای شما، گفت‌وگوهای شما",
     setup: "راه‌اندازی گوچت",
     login: "خوش برگشتی",
@@ -330,7 +401,9 @@ export default function Home() {
     [pending, setPending] = useState<Pending[]>([]),
     [sending, setSending] = useState<string[]>([]),
     [connected, setConnected] = useState(false);
-  const [modal, setModal] = useState<"new" | "settings" | null>(null),
+  const [modal, setModal] = useState<
+      "new" | "settings" | "search" | "members" | null
+    >(null),
     [people, setPeople] = useState<Person[]>([]),
     [personSearch, setPersonSearch] = useState(""),
     [chosen, setChosen] = useState<string[]>([]),
@@ -341,6 +414,24 @@ export default function Home() {
     [copied, setCopied] = useState(false),
     [actBusy, setActBusy] = useState(false),
     [installEvent, setInstallEvent] = useState<InstallEvent | null>(null);
+  const [replying, setReplying] = useState<Msg | null>(null),
+    [editing, setEditing] = useState<Msg | null>(null),
+    [editText, setEditText] = useState(""),
+    [actionMenu, setActionMenu] = useState<number | null>(null),
+    [confirmDelete, setConfirmDelete] = useState<number | null>(null),
+    [messageBusy, setMessageBusy] = useState<number | null>(null),
+    [messageQuery, setMessageQuery] = useState(""),
+    [searchResults, setSearchResults] = useState<Msg[]>([]),
+    [searchLoading, setSearchLoading] = useState(false),
+    [searchMore, setSearchMore] = useState(false),
+    [chatMembers, setChatMembers] = useState<ChatMember[]>([]),
+    [addUsername, setAddUsername] = useState(""),
+    [membersLoading, setMembersLoading] = useState(false);
+  const loadedStart = useRef<Record<string, number>>({});
+  const serverRevisions = useRef<Record<string, number>>({}),
+    syncedRevision = useRef<Record<string, number>>({});
+  const messageEpoch = useRef(0);
+  const chatRefreshSeq = useRef(0);
   const timeline = useRef<HTMLDivElement>(null),
     prependAnchor = useRef<{ height: number; top: number } | null>(null),
     end = useRef<HTMLDivElement>(null),
@@ -384,6 +475,19 @@ export default function Home() {
     activeUser.current = null;
     selectedRef.current = "";
     setUser(null);
+    setMessageBusy(null);
+    setSearchLoading(false);
+    setMembersLoading(false);
+    setReplying(null);
+    setEditing(null);
+    setActionMenu(null);
+    setConfirmDelete(null);
+    setChatMembers([]);
+    setSearchResults([]);
+    loadedStart.current = {};
+    serverRevisions.current = {};
+    syncedRevision.current = {};
+    messageEpoch.current++;
     setSelected("");
     setMessages([]);
     setChats([]);
@@ -449,9 +553,33 @@ export default function Home() {
   }
   const refreshChats = useCallback(async () => {
     const gen = generation.current;
+    const requestId = ++chatRefreshSeq.current;
     try {
       const v = await api<Chat[]>("chats");
-      if (gen === generation.current && activeUser.current) setChats(v);
+      if (
+        gen === generation.current &&
+        activeUser.current &&
+        requestId === chatRefreshSeq.current
+      ) {
+        setChats(v);
+        serverRevisions.current = Object.fromEntries(
+          v.map((c) => [c.id, c.revision]),
+        );
+        if (
+          selectedRef.current &&
+          !v.some((c) => c.id === selectedRef.current)
+        ) {
+          selectedRef.current = "";
+          setSelected("");
+          setMessages([]);
+          setReplying(null);
+          setEditing(null);
+          setModal(null);
+          setSearchResults([]);
+          setChatMembers([]);
+          messageEpoch.current++;
+        }
+      }
     } catch (e) {
       if (gen === generation.current && (e as Error).message === "unauthorized")
         reset();
@@ -460,8 +588,11 @@ export default function Home() {
   const fetchMessages = useCallback(
     async (id: string, older?: number) => {
       const gen = generation.current;
+      const epoch = messageEpoch.current;
       try {
         const tracked = cursor.current[id];
+        const revision = serverRevisions.current[id] || 0;
+        const changed = syncedRevision.current[id] !== revision;
         let next: Msg[] = [];
         if (older !== undefined || tracked === undefined) {
           next = await api<Msg[]>(
@@ -470,22 +601,47 @@ export default function Home() {
               "/messages" +
               (older ? "?before=" + older : ""),
           );
-          if (gen !== generation.current || selectedRef.current !== id) return;
+          if (
+            gen !== generation.current ||
+            selectedRef.current !== id ||
+            epoch !== messageEpoch.current
+          )
+            return;
           setHasOlder(next.length === 100);
         } else {
-          let from = tracked;
-          for (let i = 0; i < 20; i++) {
+          // Refresh the loaded history too: mutations keep their original message IDs.
+          let from = changed
+            ? (loadedStart.current[id] || tracked + 1) - 1
+            : tracked;
+          let batches = 0;
+          for (;;) {
             const batch = await api<Msg[]>(
               "chats/" + encodeURIComponent(id) + "/messages?after=" + from,
             );
-            if (gen !== generation.current || selectedRef.current !== id)
+            if (
+              gen !== generation.current ||
+              selectedRef.current !== id ||
+              epoch !== messageEpoch.current
+            )
               return;
             next = next.concat(batch);
             if (batch.length < 100) break;
             from = batch.at(-1)!.id;
+            if (++batches >= 20 && from >= tracked) break;
           }
         }
-        if (gen !== generation.current || selectedRef.current !== id) return;
+        if (
+          gen !== generation.current ||
+          selectedRef.current !== id ||
+          epoch !== messageEpoch.current
+        )
+          return;
+        if (!older) syncedRevision.current[id] = revision;
+        if (next.length)
+          loadedStart.current[id] = Math.min(
+            loadedStart.current[id] || next[0].id,
+            next[0].id,
+          );
         setMessages((prev) => {
           const map = new Map<number, Msg>();
           for (const m of [...prev, ...next]) map.set(m.id, m);
@@ -509,9 +665,21 @@ export default function Home() {
             });
         }
       } catch (e) {
-        if (gen !== generation.current) return;
+        if (gen !== generation.current || epoch !== messageEpoch.current)
+          return;
         if ((e as Error).message === "unauthorized") reset();
-        else if (selectedRef.current === id) setError("serverDown");
+        else if (selectedRef.current === id) {
+          if ((e as Error).message === "not_found") {
+            selectedRef.current = "";
+            setSelected("");
+            setMessages([]);
+            setModal(null);
+            setSearchResults([]);
+            setChatMembers([]);
+            messageEpoch.current++;
+            void refreshChats();
+          } else setError("serverDown");
+        }
       }
     },
     [refreshChats, reset],
@@ -522,14 +690,23 @@ export default function Home() {
       socket: WebSocket | null = null,
       timer: ReturnType<typeof setTimeout>,
       backoff = 500;
+    let queued = false;
     const sync = async () => {
-      if (refreshPending.current || closed) return;
+      if (closed) return;
+      if (refreshPending.current) {
+        queued = true;
+        return;
+      }
       refreshPending.current = true;
       try {
         await refreshChats();
         if (selectedRef.current) await fetchMessages(selectedRef.current);
       } finally {
         refreshPending.current = false;
+        if (queued && !closed) {
+          queued = false;
+          void sync();
+        }
       }
     };
     const connect = () => {
@@ -571,6 +748,13 @@ export default function Home() {
   const choose = useCallback(
     (id: string) => {
       selectedRef.current = id;
+      messageEpoch.current++;
+      delete loadedStart.current[id];
+      delete syncedRevision.current[id];
+      setReplying(null);
+      setEditing(null);
+      setActionMenu(null);
+      setConfirmDelete(null);
       setSelected(id);
       setMessages([]);
       setHasOlder(true);
@@ -604,7 +788,7 @@ export default function Home() {
     try {
       const msg = await api<Msg>(
         "chats/" + encodeURIComponent(item.chat) + "/messages",
-        { body: item.body, clientId: item.clientId },
+        { body: item.body, clientId: item.clientId, replyTo: item.replyTo },
       );
       if (gen !== generation.current) return;
       setPending((v) => v.filter((x) => x.clientId !== item.clientId));
@@ -626,15 +810,165 @@ export default function Home() {
   }
   function send(e?: FormEvent) {
     e?.preventDefault();
+    if (editing) {
+      if (editText.trim())
+        void actOnMessage(editing, "edit", { body: editText.trim() });
+      return;
+    }
     if (!selected || !drafts[selected]?.trim()) return;
     const item = {
       chat: selected,
       body: drafts[selected].trim(),
       clientId: crypto.randomUUID(),
+      replyTo: replying?.id,
     };
+    setReplying(null);
     setDrafts((v) => ({ ...v, [selected]: "" }));
     setPending((v) => [...v, item]);
     void sendPending(item);
+  }
+  async function actOnMessage(m: Msg, action: string, fields: object = {}) {
+    if (!selected || messageBusy !== null) return;
+    const chat = selected,
+      gen = generation.current;
+    setMessageBusy(m.id);
+    setError("");
+    messageEpoch.current++;
+    try {
+      const changed = await api<Msg>(
+        "chats/" + encodeURIComponent(chat) + "/messages/" + m.id + "/action",
+        { action, ...fields },
+      );
+      if (gen !== generation.current || selectedRef.current !== chat) return;
+      messageEpoch.current++;
+      setMessages((v) =>
+        v.map((x) =>
+          x.id === changed.id
+            ? changed
+            : x.replyTo === changed.id
+              ? {
+                  ...x,
+                  replyBody: changed.body.slice(0, 160),
+                  replyDeleted: !!changed.deletedAt,
+                }
+              : x,
+        ),
+      );
+      delete syncedRevision.current[chat];
+      setActionMenu(null);
+      setConfirmDelete(null);
+      setEditing(null);
+      void refreshChats();
+      void fetchMessages(chat);
+    } catch (e) {
+      if (gen === generation.current && selectedRef.current === chat)
+        setError((e as Error).message);
+    } finally {
+      if (gen === generation.current) setMessageBusy(null);
+    }
+  }
+  useEffect(() => {
+    if (modal !== "search" || !selected) return;
+    let cancelled = false;
+    setSearchResults([]);
+    setSearchMore(false);
+    if (!messageQuery.trim()) {
+      setSearchLoading(false);
+      return;
+    }
+    setSearchLoading(true);
+    const timer = setTimeout(() => {
+      api<Msg[]>(
+        "chats/" +
+          encodeURIComponent(selected) +
+          "/messages?q=" +
+          encodeURIComponent(messageQuery.trim()),
+      )
+        .then((v) => {
+          if (!cancelled) {
+            setSearchResults(v);
+            setSearchMore(v.length === 100);
+          }
+        })
+        .catch((e) => {
+          if (!cancelled) setError((e as Error).message);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchLoading(false);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [modal, selected, messageQuery]);
+  const searchRequest = useRef({ chat: selected, q: messageQuery, modal });
+  searchRequest.current = { chat: selected, q: messageQuery, modal };
+  async function loadMoreSearch() {
+    if (!selected || !searchResults.length) return;
+    const chat = selected,
+      q = messageQuery.trim(),
+      gen = generation.current;
+    setSearchLoading(true);
+    try {
+      const v = await api<Msg[]>(
+        "chats/" +
+          encodeURIComponent(chat) +
+          "/messages?q=" +
+          encodeURIComponent(q) +
+          "&before=" +
+          searchResults[0].id,
+      );
+      if (
+        gen === generation.current &&
+        selectedRef.current === chat &&
+        searchRequest.current.q.trim() === q &&
+        searchRequest.current.modal === "search"
+      ) {
+        setSearchResults((old) => [...v, ...old]);
+        setSearchMore(v.length === 100);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSearchLoading(false);
+    }
+  }
+  async function loadMembers(chat: string) {
+    const gen = generation.current;
+    setMembersLoading(true);
+    try {
+      const v = await api<ChatMember[]>(
+        "chats/" + encodeURIComponent(chat) + "/members",
+      );
+      if (gen === generation.current && selectedRef.current === chat)
+        setChatMembers(v);
+    } catch (e) {
+      if (gen === generation.current) setError((e as Error).message);
+    } finally {
+      if (gen === generation.current) setMembersLoading(false);
+    }
+  }
+  useEffect(() => {
+    if (modal === "members" && selected) void loadMembers(selected);
+  }, [modal, selected]);
+  async function changeMember(action: string, username: string) {
+    const chat = selected;
+    setActBusy(true);
+    setError("");
+    try {
+      await api("chats/" + encodeURIComponent(chat) + "/members", {
+        action,
+        username,
+      });
+      setAddUsername("");
+      await loadMembers(chat);
+      void refreshChats();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setActBusy(false);
+    }
   }
   useEffect(() => {
     if (!connected) return;
@@ -750,6 +1084,14 @@ export default function Home() {
       (c.title + " " + c.preview).toLowerCase().includes(search.toLowerCase()),
   );
   const toggleLang = () => setLang(lang === "en" ? "fa" : "en");
+  const modalTitle: Word =
+    modal === "new"
+      ? "newChat"
+      : modal === "search"
+        ? "searchMessages"
+        : modal === "members"
+          ? "members"
+          : "settings";
   const visibleError = error && (
     <div className="error" role="alert">
       <CircleAlert size={18} />
@@ -1043,7 +1385,11 @@ export default function Home() {
                 <Avatar name={c.title} kind={c.kind} />
                 <div className="chat-label">
                   <b dir="auto">{c.title}</b>
-                  <span dir="auto">{c.preview || t("noMessages")}</span>
+                  <span dir="auto">
+                    {c.previewDeleted
+                      ? t("deleted")
+                      : c.preview || t("noMessages")}
+                  </span>
                 </div>
                 <div className="chat-meta">
                   <ClockStamp n={c.updatedAt} lang={lang} />
@@ -1109,6 +1455,32 @@ export default function Home() {
                 <b dir="auto">{active.title}</b>
                 <span>{t(active.kind)}</span>
               </div>
+              <button
+                className="icon"
+                title={t("searchMessages")}
+                aria-label={t("searchMessages")}
+                onClick={() => {
+                  setMessageQuery("");
+                  setSearchResults([]);
+                  setError("");
+                  setModal("search");
+                }}
+              >
+                <Search size={20} />
+              </button>
+              <button
+                className="icon"
+                title={t("members")}
+                aria-label={t("members")}
+                onClick={() => {
+                  setChatMembers([]);
+                  setAddUsername("");
+                  setError("");
+                  setModal("members");
+                }}
+              >
+                <Users size={20} />
+              </button>
               <span className="connection">
                 {connected ? <Wifi size={16} /> : <WifiOff size={16} />}
                 <span>{t(connected ? "online" : "offline")}</span>
@@ -1175,11 +1547,170 @@ export default function Home() {
                               {m.senderName}
                             </b>
                           )}
-                          <p dir="auto">{m.body}</p>
+                          {!m.deletedAt && !!m.replyTo && (
+                            <div className="quoted">
+                              <b dir="auto">{m.replyName}</b>
+                              <span dir="auto">
+                                {m.replyDeleted ? t("deleted") : m.replyBody}
+                              </span>
+                            </div>
+                          )}
+                          <p
+                            dir="auto"
+                            className={m.deletedAt ? "deleted-message" : ""}
+                          >
+                            {m.deletedAt ? t("deleted") : m.body}
+                          </p>
+                          {!m.deletedAt && !!m.reactions?.length && (
+                            <div className="reaction-row">
+                              {m.reactions.map((r) => (
+                                <button
+                                  type="button"
+                                  key={r.emoji}
+                                  aria-pressed={!!r.mine}
+                                  disabled={messageBusy !== null}
+                                  onClick={() =>
+                                    void actOnMessage(m, "react", {
+                                      emoji: r.emoji,
+                                      active: !r.mine,
+                                    })
+                                  }
+                                >
+                                  {r.emoji} {r.count}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                           <div className="message-time">
+                            {!!m.editedAt && !m.deletedAt && (
+                              <span>{t("edited")}</span>
+                            )}
                             <ClockStamp n={m.createdAt} lang={lang} />
-                            {mine && <Check size={14} />}
+                            {mine &&
+                              (active.readThrough >= m.id ? (
+                                <span title={t("read")} aria-label={t("read")}>
+                                  <CheckCheck size={15} />
+                                </span>
+                              ) : (
+                                <span
+                                  title={t("stored")}
+                                  aria-label={t("stored")}
+                                >
+                                  <Check size={14} />
+                                </span>
+                              ))}
+                            {!m.deletedAt && (
+                              <button
+                                className="message-more"
+                                title={t("actions")}
+                                aria-label={t("actions")}
+                                aria-expanded={actionMenu === m.id}
+                                onClick={() => {
+                                  setActionMenu(
+                                    actionMenu === m.id ? null : m.id,
+                                  );
+                                  setConfirmDelete(null);
+                                }}
+                              >
+                                <MoreHorizontal size={17} />
+                              </button>
+                            )}
                           </div>
+                          {!m.deletedAt && actionMenu === m.id && (
+                            <div className="message-actions">
+                              <div
+                                className="reaction-row"
+                                aria-label={t("reactions")}
+                              >
+                                {emojis.map((emoji) => (
+                                  <button
+                                    type="button"
+                                    key={emoji}
+                                    aria-label={emoji}
+                                    aria-pressed={
+                                      !!m.reactions?.find(
+                                        (r) => r.emoji === emoji && r.mine,
+                                      )
+                                    }
+                                    disabled={messageBusy !== null}
+                                    onClick={() =>
+                                      void actOnMessage(m, "react", {
+                                        emoji,
+                                        active: !m.reactions?.find(
+                                          (r) => r.emoji === emoji && r.mine,
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    {emoji}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="row wrap-actions">
+                                <button
+                                  type="button"
+                                  className="small-action"
+                                  onClick={() => {
+                                    setReplying(m);
+                                    setEditing(null);
+                                    setActionMenu(null);
+                                    composer.current?.focus();
+                                  }}
+                                >
+                                  <Reply size={15} />
+                                  {t("reply")}
+                                </button>
+                                {mine && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="small-action"
+                                      onClick={() => {
+                                        setEditing(m);
+                                        setEditText(m.body);
+                                        setReplying(null);
+                                        setActionMenu(null);
+                                        composer.current?.focus();
+                                      }}
+                                    >
+                                      <Pencil size={15} />
+                                      {t("edit")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="small-action"
+                                      disabled={messageBusy !== null}
+                                      onClick={() => setConfirmDelete(m.id)}
+                                    >
+                                      <Trash2 size={15} />
+                                      {t("delete")}
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                              {confirmDelete === m.id && (
+                                <div className="row wrap-actions">
+                                  <span>{t("confirmDelete")}</span>
+                                  <Button
+                                    className="danger"
+                                    busy={messageBusy === m.id}
+                                    onClick={() =>
+                                      void actOnMessage(m, "delete")
+                                    }
+                                  >
+                                    {t("delete")}
+                                  </Button>
+                                  <button
+                                    className="small-action"
+                                    onClick={() => setConfirmDelete(null)}
+                                  >
+                                    {t("cancel")}
+                                  </button>
+                                </div>
+                              )}
+                              {messageBusy === m.id && <Spin />}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -1222,6 +1753,24 @@ export default function Home() {
                 </button>
               </div>
             )}
+            {(editing || replying) && (
+              <div className="compose-context">
+                <div>
+                  <b>{t(editing ? "edit" : "reply")}</b>
+                  <span dir="auto">{(editing || replying)?.body}</span>
+                </div>
+                <button
+                  className="icon"
+                  aria-label={t("cancel")}
+                  onClick={() => {
+                    setEditing(null);
+                    setReplying(null);
+                  }}
+                >
+                  <X size={19} />
+                </button>
+              </div>
+            )}
             <form className="composer" onSubmit={send}>
               <textarea
                 ref={composer}
@@ -1230,9 +1779,11 @@ export default function Home() {
                 dir="auto"
                 aria-label={t("newMessage")}
                 placeholder={t("newMessage")}
-                value={drafts[selected] || ""}
+                value={editing ? editText : drafts[selected] || ""}
                 onChange={(e) =>
-                  setDrafts((v) => ({ ...v, [selected]: e.target.value }))
+                  editing
+                    ? setEditText(e.target.value)
+                    : setDrafts((v) => ({ ...v, [selected]: e.target.value }))
                 }
                 onKeyDown={(e) => {
                   if (
@@ -1248,11 +1799,23 @@ export default function Home() {
               <button
                 type="submit"
                 className="send"
-                disabled={!drafts[selected]?.trim()}
-                title={t("send")}
-                aria-label={t("send")}
+                disabled={
+                  editing
+                    ? !editText.trim() || messageBusy !== null
+                    : !drafts[selected]?.trim()
+                }
+                title={t(editing ? "save" : "send")}
+                aria-label={t(editing ? "save" : "send")}
               >
-                <Send size={21} />
+                {editing ? (
+                  messageBusy !== null ? (
+                    <Spin />
+                  ) : (
+                    <Check size={21} />
+                  )
+                ) : (
+                  <Send size={21} />
+                )}
               </button>
             </form>
           </>
@@ -1271,14 +1834,14 @@ export default function Home() {
           <section
             role="dialog"
             aria-modal="true"
-            aria-label={t(modal === "new" ? "newChat" : "settings")}
+            aria-label={t(modalTitle)}
             className="dialog"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="dialog-head">
               <div>
                 <p className="eyebrow">GOCHAT</p>
-                <h2>{t(modal === "new" ? "newChat" : "settings")}</h2>
+                <h2>{t(modalTitle)}</h2>
               </div>
               <button
                 className="icon"
@@ -1387,6 +1950,123 @@ export default function Home() {
                   {t("createChat")} ({chosen.length})
                 </Button>
               </form>
+            ) : modal === "search" ? (
+              <div className="form">
+                <div className="search">
+                  <Search size={18} />
+                  <input
+                    autoFocus
+                    aria-label={t("messageSearchHint")}
+                    placeholder={t("messageSearchHint")}
+                    value={messageQuery}
+                    maxLength={200}
+                    onChange={(e) => setMessageQuery(e.target.value)}
+                  />
+                </div>
+                {searchLoading && (
+                  <div className="loading center">
+                    <Spin />
+                  </div>
+                )}
+                {searchMore && (
+                  <Button
+                    busy={searchLoading}
+                    className="secondary"
+                    onClick={loadMoreSearch}
+                  >
+                    {t("older")}
+                  </Button>
+                )}
+                <div className="search-results">
+                  {searchResults.map((m) => (
+                    <div key={m.id} className="search-result">
+                      <b dir="auto">{m.senderName}</b>
+                      <p dir="auto">{m.body}</p>
+                      <small>
+                        {new Date(m.createdAt).toLocaleString(
+                          lang === "fa" ? "fa-IR" : "en",
+                        )}
+                      </small>
+                    </div>
+                  ))}
+                  {!searchLoading &&
+                    messageQuery.trim() &&
+                    !searchResults.length && (
+                      <p className="muted">{t("noResults")}</p>
+                    )}
+                </div>
+                {visibleError}
+              </div>
+            ) : modal === "members" ? (
+              <div className="form">
+                {membersLoading ? (
+                  <div className="loading center">
+                    <Spin />
+                  </div>
+                ) : (
+                  <div className="people-list">
+                    {chatMembers.map((m) => (
+                      <div key={m.id} className="person">
+                        <Avatar name={m.name} />
+                        <span>
+                          <b dir="auto">{m.name}</b>
+                          <small dir="ltr">
+                            @{m.username} · {t(m.role)}
+                          </small>
+                        </span>
+                        {active?.kind === "group" &&
+                          chatMembers.find((x) => x.id === user?.id)?.role ===
+                            "admin" &&
+                          m.role === "member" && (
+                            <button
+                              className="icon"
+                              title={t("removeMember")}
+                              aria-label={t("removeMember") + " " + m.name}
+                              disabled={actBusy}
+                              onClick={() => {
+                                if (
+                                  window.confirm(
+                                    t("removeMember") + " " + m.name + "?",
+                                  )
+                                )
+                                  void changeMember("remove", m.username);
+                              }}
+                            >
+                              <Trash2 size={18} />
+                            </button>
+                          )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {active?.kind === "group" &&
+                  chatMembers.find((m) => m.id === user?.id)?.role ===
+                    "admin" && (
+                    <form
+                      className="form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void changeMember("add", addUsername);
+                      }}
+                    >
+                      <p className="muted">{t("memberHistory")}</p>
+                      <label>
+                        {t("memberUsername")}
+                        <input
+                          dir="ltr"
+                          value={addUsername}
+                          onChange={(e) => setAddUsername(e.target.value)}
+                          required
+                        />
+                      </label>
+                      <Button busy={actBusy} disabled={!addUsername.trim()}>
+                        <UserPlus size={18} />
+                        {t("addMember")}
+                      </Button>
+                    </form>
+                  )}
+                {visibleError}
+              </div>
             ) : (
               <div className="settings">
                 <div className="settings-profile">

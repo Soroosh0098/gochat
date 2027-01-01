@@ -1,0 +1,221 @@
+package app
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ string) {
+	id := r.PathValue("id")
+	mid, e := strconv.ParseInt(r.PathValue("message"), 10, 64)
+	if e != nil || mid < 1 {
+		fail(w, 400, "invalid_input")
+		return
+	}
+	var v struct {
+		Action string `json:"action"`
+		Body   string `json:"body,omitempty"`
+		Emoji  string `json:"emoji,omitempty"`
+		Active bool   `json:"active,omitempty"`
+	}
+	if !decode(w, r, &v) {
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	var sender, body string
+	var deleted int64
+	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted)
+	if checkRow(err) {
+		fail(w, 404, "not_found")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	switch v.Action {
+	case "edit", "delete":
+		if sender != u.ID {
+			fail(w, 403, "forbidden")
+			return
+		}
+		if deleted > 0 && v.Action != "delete" {
+			fail(w, 409, "message_deleted")
+			return
+		}
+		if deleted == 0 {
+			if v.Action == "edit" {
+				v.Body = strings.TrimSpace(v.Body)
+				if v.Body == "" || utf8.RuneCountInString(v.Body) > 8000 {
+					fail(w, 400, "invalid_input")
+					return
+				}
+			}
+			if _, err = tx.Exec("INSERT INTO message_details(message_id,original_hash) VALUES(?,?) ON CONFLICT(message_id) DO NOTHING", mid, bodyHash(body)); err != nil {
+				a.internal(w, err)
+				return
+			}
+			if v.Action == "edit" {
+				if _, err = tx.Exec("UPDATE messages SET body=? WHERE id=?", v.Body, mid); err == nil {
+					_, err = tx.Exec("UPDATE message_details SET edited_at=? WHERE message_id=?", time.Now().UnixMilli(), mid)
+				}
+			} else {
+				if _, err = tx.Exec("UPDATE messages SET body='' WHERE id=?", mid); err == nil {
+					_, err = tx.Exec("UPDATE message_details SET deleted_at=? WHERE message_id=?", time.Now().UnixMilli(), mid)
+				}
+				if err == nil {
+					_, err = tx.Exec("DELETE FROM message_reactions WHERE message_id=?", mid)
+				}
+			}
+		}
+	case "react":
+		if deleted > 0 {
+			fail(w, 409, "message_deleted")
+			return
+		}
+		switch v.Emoji {
+		case "👍", "❤️", "😂", "😮", "😢", "🔥":
+		default:
+			fail(w, 400, "invalid_input")
+			return
+		}
+		if v.Active {
+			_, err = tx.Exec("INSERT INTO message_reactions(message_id,user_id,emoji) VALUES(?,?,?) ON CONFLICT DO NOTHING", mid, u.ID, v.Emoji)
+		} else {
+			_, err = tx.Exec("DELETE FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?", mid, u.ID, v.Emoji)
+		}
+	default:
+		fail(w, 400, "invalid_input")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if _, err = tx.Exec("INSERT INTO conversation_revisions(conversation_id,revision) VALUES(?,1) ON CONFLICT(conversation_id) DO UPDATE SET revision=revision+1", id); err != nil {
+		a.internal(w, err)
+		return
+	}
+	msg, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, mid))
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	a.notifyMembers(r.Context(), id)
+	reply(w, 200, msg)
+}
+
+type ChatMember struct {
+	Person
+	Role string `json:"role"`
+}
+
+func (a *App) chatMembers(w http.ResponseWriter, r *http.Request, u User, _ string) {
+	id := r.PathValue("id")
+	if !a.member(w, r, u, id) {
+		return
+	}
+	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND EXISTS(SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=?) ORDER BY m.role,u.username`, id, u.ID)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer rows.Close()
+	res := []ChatMember{}
+	for rows.Next() {
+		var m ChatMember
+		if err = rows.Scan(&m.ID, &m.Username, &m.Name, &m.Role); err != nil {
+			a.internal(w, err)
+			return
+		}
+		res = append(res, m)
+	}
+	if err = rows.Err(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	reply(w, 200, res)
+}
+
+func (a *App) changeMembers(w http.ResponseWriter, r *http.Request, u User, _ string) {
+	id := r.PathValue("id")
+	var v struct {
+		Action   string `json:"action"`
+		Username string `json:"username"`
+	}
+	if !decode(w, r, &v) {
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	var role, kind string
+	err = tx.QueryRow("SELECT m.role,c.kind FROM members m JOIN conversations c ON c.id=m.conversation_id WHERE m.conversation_id=? AND m.user_id=?", id, u.ID).Scan(&role, &kind)
+	if checkRow(err) {
+		fail(w, 404, "not_found")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if role != "admin" || kind != "group" {
+		fail(w, 403, "forbidden")
+		return
+	}
+	var target string
+	err = tx.QueryRow("SELECT id FROM users WHERE username=?", strings.ToLower(strings.TrimSpace(v.Username))).Scan(&target)
+	if checkRow(err) || target == u.ID {
+		fail(w, 400, "invalid_member")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	switch v.Action {
+	case "add":
+		var n int
+		if err = tx.QueryRow("SELECT count(*) FROM members WHERE conversation_id=?", id).Scan(&n); err != nil {
+			a.internal(w, err)
+			return
+		}
+		if n >= 50 {
+			fail(w, 409, "group_full")
+			return
+		}
+		// New members may access group history, but must actually read it before a receipt is recorded.
+		_, err = tx.Exec("INSERT INTO members(conversation_id,user_id,role) VALUES(?,?,'member') ON CONFLICT DO NOTHING", id, target)
+	case "remove":
+		_, err = tx.Exec("DELETE FROM members WHERE conversation_id=? AND user_id=? AND role='member'", id, target)
+	default:
+		fail(w, 400, "invalid_input")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	a.hub.notify(target)
+	a.notifyMembers(r.Context(), id)
+	reply(w, 200, map[string]bool{"ok": true})
+}

@@ -30,3 +30,21 @@ CREATE TABLE IF NOT EXISTS messages (
  UNIQUE(conversation_id,sender_id,client_id)
 );
 CREATE INDEX IF NOT EXISTS message_conversation_idx ON messages(conversation_id,id);
+-- Additive, idempotent migrations. Existing messages retain their IDs and bodies.
+CREATE TABLE IF NOT EXISTS message_details (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ reply_to INTEGER REFERENCES messages(id),
+ original_hash TEXT NOT NULL,
+ edited_at INTEGER NOT NULL DEFAULT 0,
+ deleted_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS message_reactions (
+ message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ emoji TEXT NOT NULL,
+ PRIMARY KEY(message_id,user_id,emoji)
+);
+CREATE TABLE IF NOT EXISTS conversation_revisions (
+ conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL
+);
