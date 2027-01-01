@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.5.0).** Core messaging and opt-in encrypted conversations are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v0.6.0).** Core messaging, opt-in encrypted conversations and six multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Product vision
 
@@ -53,7 +53,7 @@ MIT. See [LICENSE](LICENSE).
 
 ## Development preview: build and run
 
-The v0.5.0 implementation includes owner setup, invite-only accounts, password
+The v0.6.0 implementation includes owner setup, invite-only accounts, password
 hashing, cookie sessions, direct and group text messaging, conversation-scoped
 permissions, durable SQLite history, idempotent send retry, WebSocket sync,
 unread counts, read indicators based on recipient read cursors, replies, editing,
@@ -205,3 +205,32 @@ reactions are disabled for encrypted conversations; replies, deletion and
 read status are supported. Deletion or retention cannot erase previously
 downloaded content or older backups. Back up the server database, but do not
 assume those backups restore local private keys.
+
+## Multiplayer games (v0.6 preview)
+
+The game's controller icon in a conversation opens a six-game catalog. Invite
+other conversation members, choose seats, and start when each invited player
+accepts. All participants can close and reopen the same game later; committed
+moves, invitations, scores and game state are preserved in SQLite, updated
+through the existing real-time notification channel, and protected by
+conversation membership and invitation checks. Only the server determines
+legal moves, turns, dice and shuffled cards. No stakes, payments, betting or
+external services are involved. Game state is server-managed, including in
+encrypted chats; it is not E2EE. Only invited players can access the match;
+there is no spectator mode or public leaderboard in this release.
+
+| Game | Players | Rules |
+| --- | --- | --- |
+| Tic-tac-toe | 2 | Three in a row wins; a full grid without a line draws. |
+| Connect Four | 2 | Drop one disc into a non-full column; four horizontally, vertically or diagonally wins. |
+| Backgammon | 2 | Standard 15 checkers, opening roll-off, legal dice usage including maximum possible moves and higher die when only one can play, bar priority, hits, doubles, bearing off and automatic passes; single game with no doubling cube. |
+| Hokm | 4 | Fixed opposite-seat partnerships (1+3 vs 2+4), hakim picks trump after five cards, follow suit, highest trump/led suit wins, first seven tricks wins the hand; 7–0 kot scores two for hakim team or three for opponents, regular hand scores one, first team to seven points wins. Losing hakim passes clockwise. |
+| Snakes and ladders | 2–4 | Server dice, fixed snakes/ladder board, exact roll to square 100 wins; overshoot stays in place, no extra turn on six. |
+| Haft Khabis | 2–4 | Seven-card hands, match rank or suit, seven stacks +2, ace skips, ten reverses (two players skips), jack chooses suit, drawing (one or accumulated penalty) ends turn; first empty hand wins. Recycle old discards but keep the top. |
+
+Cards are visible only to the requesting player; the server knows hands and
+deck. Games are not part of message-retention policy; the UI lists up to 100
+recent games per player and caps open invitations/matches at 20 per player.
+Resignation ends a two-player match or awards the opposing Hokm team, and
+cancels a multi-player snakes or Haft match. Removed/disabled participants lose
+access and other players may cancel the match.

@@ -101,3 +101,20 @@ CREATE TABLE IF NOT EXISTS message_ciphertexts (
 );
 
 UPDATE message_attachments SET content=NULL WHERE content IS NOT NULL AND EXISTS(SELECT 1 FROM message_details d WHERE d.message_id=message_attachments.message_id AND d.deleted_at>0);
+
+-- Game records are independent of message contents, including when launched from E2EE chats.
+CREATE TABLE IF NOT EXISTS game_rooms (
+ id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL, creator_id TEXT NOT NULL REFERENCES users(id),
+ status TEXT NOT NULL CHECK(status IN ('invited','active','finished','cancelled')),
+ state BLOB, winners TEXT, revision INTEGER NOT NULL DEFAULT 1,
+ created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS game_rooms_chat_idx ON game_rooms(conversation_id,updated_at DESC);
+CREATE TABLE IF NOT EXISTS game_players (
+ game_id TEXT NOT NULL REFERENCES game_rooms(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id),
+ seat INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(game_id,user_id), UNIQUE(game_id,seat)
+);
+CREATE INDEX IF NOT EXISTS game_players_user_idx ON game_players(user_id,game_id);

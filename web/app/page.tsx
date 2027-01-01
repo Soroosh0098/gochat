@@ -1,5 +1,6 @@
 "use client";
 import Admin from "./admin";
+import { GameCenter, GameButton, useGames } from "./games";
 import {
   CryptoPanel,
   SecureContent,
@@ -240,7 +241,8 @@ const words = {
     serverDown:
       "Cannot reach this server. Check your connection and try again.",
     retry: "Try again",
-    privacy: "Self-hosted · ordinary chats server-readable; encrypted chats are opt-in",
+    privacy:
+      "Self-hosted · ordinary chats server-readable; encrypted chats are opt-in",
     you: "You",
     all: "All",
     groups: "Groups",
@@ -393,7 +395,8 @@ const words = {
     error: "خطایی رخ داد",
     serverDown: "اتصال به سرور برقرار نشد. دوباره تلاش کنید.",
     retry: "تلاش مجدد",
-    privacy: "خودمیزبان · گفتگوهای عادی برای سرور خواناست؛ رمزنگاری اختیاری است",
+    privacy:
+      "خودمیزبان · گفتگوهای عادی برای سرور خواناست؛ رمزنگاری اختیاری است",
     you: "شما",
     all: "همه",
     groups: "گروه‌ها",
@@ -528,6 +531,13 @@ export default function Home() {
     [sending, setSending] = useState<string[]>([]),
     [connected, setConnected] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [gamesOpen, setGamesOpen] = useState(false);
+  const games = useGames(user?.id || "");
+  const inviteCount = games.rooms.filter(
+    (r) =>
+      r.status === "invited" &&
+      !r.players.find((p) => p.id === user?.id)?.accepted,
+  ).length;
   const [cryptoPanel, setCryptoPanel] = useState<"own" | "chat" | null>(null),
     [newEncrypted, setNewEncrypted] = useState(false),
     [sealing, setSealing] = useState(false);
@@ -662,6 +672,7 @@ export default function Home() {
     selectedRef.current = "";
     setUser(null);
     setAdminOpen(false);
+    setGamesOpen(false);
     setCryptoPanel(null);
     knownSecure.current.clear();
     sealBusy.current = false;
@@ -1029,7 +1040,10 @@ export default function Home() {
         backoff = 500;
         void sync();
       };
-      socket.onmessage = () => void sync();
+      socket.onmessage = () => {
+        window.dispatchEvent(new Event("gochat-sync"));
+        void sync();
+      };
       socket.onerror = () => socket?.close();
       socket.onclose = () => {
         if (!closed) {
@@ -1824,14 +1838,21 @@ export default function Home() {
             </p>
             <h1>{t("chats")}</h1>
           </div>
-          <button
-            className="square"
-            title={t("newChat")}
-            aria-label={t("newChat")}
-            onClick={openNew}
-          >
-            <Plus size={22} />
-          </button>
+          <div className="row sidebar-actions">
+            <GameButton
+              lang={lang}
+              count={inviteCount}
+              onClick={() => setGamesOpen(true)}
+            />
+            <button
+              className="square"
+              title={t("newChat")}
+              aria-label={t("newChat")}
+              onClick={openNew}
+            >
+              <Plus size={22} />
+            </button>
+          </div>
         </header>
         <div className="search">
           <Search size={18} />
@@ -1994,6 +2015,19 @@ export default function Home() {
               >
                 <Users size={20} />
               </button>
+              <GameButton
+                lang={lang}
+                count={
+                  games.rooms.filter(
+                    (r) =>
+                      r.chat === active.id &&
+                      r.status === "invited" &&
+                      !r.players.find((p) => p.id === user?.id)?.accepted,
+                  ).length
+                }
+                onClick={() => setGamesOpen(true)}
+                chat
+              />
               <span className="connection">
                 {connected ? <Wifi size={16} /> : <WifiOff size={16} />}
                 <span>{t(connected ? "online" : "offline")}</span>
@@ -2495,6 +2529,17 @@ export default function Home() {
           </>
         )}
       </section>
+      {gamesOpen && user && (
+        <GameCenter
+          lang={lang}
+          user={user.id}
+          chat={active}
+          rooms={games.rooms}
+          loading={games.loading}
+          refresh={games.refresh}
+          onClose={() => setGamesOpen(false)}
+        />
+      )}
       {cryptoPanel && user && (
         <CryptoPanel
           lang={lang}

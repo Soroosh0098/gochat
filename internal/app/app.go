@@ -181,6 +181,10 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("GET /api/v1/chats/{id}/devices", a.auth(a.chatCryptoDevices))
 	m.HandleFunc("POST /api/v1/chats/{id}/encrypted", a.auth(a.sendEncrypted))
 	m.HandleFunc("GET /api/v1/chats/{id}/encrypted/{message}", a.auth(a.getEncrypted))
+	m.HandleFunc("GET /api/v1/games", a.auth(a.listGames))
+	m.HandleFunc("POST /api/v1/chats/{id}/games", a.auth(a.createGame))
+	m.HandleFunc("GET /api/v1/games/{game}", a.auth(a.getGame))
+	m.HandleFunc("POST /api/v1/games/{game}/action", a.auth(a.gameAction))
 	m.HandleFunc("GET /ws", a.auth(a.socket))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "not_found") })
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
