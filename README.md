@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.3.0).** Core messaging is implemented; additional everyday features are under development; this is not yet a production-ready or end-to-end-encrypted release. The roadmap below describes planned features.
+> **Status: development preview (v0.4.0).** Core messaging is implemented; additional everyday features are under development; this is not yet a production-ready or end-to-end-encrypted release. The roadmap below describes planned features.
 
 ## Product vision
 
@@ -53,7 +53,7 @@ MIT. See [LICENSE](LICENSE).
 
 ## Development preview: build and run
 
-The v0.3.0 implementation includes owner setup, invite-only accounts, password
+The v0.4.0 implementation includes owner setup, invite-only accounts, password
 hashing, cookie sessions, direct and group text messaging, conversation-scoped
 permissions, durable SQLite history, idempotent send retry, WebSocket sync,
 unread counts, read indicators based on recipient read cursors, replies, editing,
@@ -67,7 +67,7 @@ The PWA includes public-shell caching, per-account IndexedDB draft and pending-s
 
 Attachment data is stored transactionally in the persistent SQLite database for this small-server preview. Limits: 12 MiB per file, 1 GiB per uploader and 4 GiB total live attachment bytes; three simultaneous attachment operations are allowed. The old pages of the database/WAL and backups can retain deleted bytes. The authenticated attachment endpoint never renders active file types inline. Browser voice recording requires an HTTPS origin (or localhost), microphone permission and a supported MediaRecorder audio format. The app does not record without an explicit user action.
 
-Upgrading from v0.1.0 or v0.2.0 creates additional tables without changing existing
+Upgrading from v0.1.0, v0.2.0 or v0.3.0 creates additional tables without changing existing
 message IDs, users or sessions. Back up the SQLite database consistently before
 upgrading (stop the service or use SQLite’s backup API; do not copy a live
 WAL database in isolation).
@@ -102,3 +102,66 @@ used to create a second owner. Secure your backups; do not treat this preview
 as end-to-end encrypted.
 
 Run `make test` to build the static UI and execute the backend checks.
+
+
+## Owner administration and operator maintenance (v0.4)
+
+The owner-only Server administration console shows aggregate server health,
+accounts, active sessions, invitation status, storage policy, verified local
+backups and an audit log. Disable/re-enable members or revoke all of a member's
+sessions without removing their account or historical messages. Only unused
+invitations can be revoked; existing invite secrets are never displayed again.
+The console does not expose private chat message contents.
+
+The attachment size limit remains 12 MiB. The owner can change per-uploader
+and total live attachment-byte quotas (initially 1 GiB and 4 GiB). Lowering
+quotas does not delete existing files. Database files and backups have
+additional storage overhead. Retention is disabled by default and requires
+explicit confirmation to enable. A positive retention policy (7–3650 days)
+clears up to 500 eligible messages each hour, or immediately on a confirmed
+admin action, leaving tombstones, timestamps and idempotency fingerprints.
+It does not erase older backups or guarantee physical erasure of SQLite pages.
+
+The backup console creates up to ten verified local SQLite snapshots in
+`GOCHAT_DATA_DIR/backups/` (mode 0700 directory, 0600 files). Use secure
+operator access to copy them off the server; the web API does not expose
+database dumps. Backup generation is asynchronous and validates SQLite
+integrity, schema and foreign keys before publishing the snapshot. An
+operator may create a separate backup online using the same snapshot method:
+
+```sh
+GOCHAT_DATA_DIR=/var/lib/gochat gochat backup --out /secure/backup/gochat.sqlite
+gochat verify-backup --from /secure/backup/gochat.sqlite
+```
+
+To restore, stop every GoChat process using that data directory and run:
+
+```sh
+GOCHAT_DATA_DIR=/var/lib/gochat gochat restore --from /secure/backup/gochat.sqlite --confirm
+```
+
+The service locks its data directory so restore cannot replace a live database.
+Restore verifies the snapshot, retains a verified pre-restore snapshot, and
+invalidates all restored sessions and unused invitations. Restart GoChat with
+the same persistent data directory after restoring. A backup may contain
+password hashes and all readable messages: keep it private and encrypted at
+rest. Copying a live SQLite database without its WAL is not a valid backup.
+The snapshot destination must support atomic hard-link creation (normal
+Linux server filesystems do). A consistent backup is verified in the tests.
+
+## Independent releases and native deployment
+
+The tagged release workflow builds the exact tagged Next.js export into Linux
+amd64/arm64 and Windows amd64 Go executables, tests the source, and creates a
+**draft prerelease** with checksums for maintainer review. No production SSH
+key or domain is kept in the public repository. Existing CI also exercises
+real browser flows and a Docker build. Start with `deploy/systemd/gochat.service`
+and `deploy/systemd/gochat.env.example` for a native Linux installation, and
+the Caddy example for HTTPS. The systemd template uses DynamicUser and keeps
+data separate from the executable. For an existing compatible v0.4+ native
+service, `deploy/upgrade-linux.sh` verifies a new binary's checksum, takes a
+consistent backup while stopped, replaces only the GoChat executable, checks
+health, and rolls back the executable if startup fails. Supply the actual
+internal health URL and data directory if you customized the unit.
+
+The release remains a preview and is not end-to-end encrypted yet.

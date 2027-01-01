@@ -1,4 +1,5 @@
 "use client";
+import Admin from "./admin";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
 import {
   MediaAttachment,
@@ -118,6 +119,7 @@ const words = {
     storage_unavailable:
       "Local storage unavailable. Pending messages may not survive closing the app.",
     profile: "Edit profile",
+    adminConsole: "Server administration",
     bio: "About me",
     notifications: "Browser notifications",
     notifyHint:
@@ -258,6 +260,7 @@ const words = {
     storage_unavailable:
       "حافظهٔ محلی در دسترس نیست. پیام‌های در صف ممکن است پس از بستن برنامه باقی نمانند.",
     profile: "ویرایش پروفایل",
+    adminConsole: "مدیریت سرور",
     bio: "دربارهٔ من",
     notifications: "اعلان‌های مرورگر",
     notifyHint: "هنگام باز بودن گوچت؛ بدون نمایش محتوای پیام.",
@@ -479,6 +482,8 @@ export default function Home() {
     [pending, setPending] = useState<Pending[]>([]),
     [sending, setSending] = useState<string[]>([]),
     [connected, setConnected] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const closeAdmin = useCallback(() => setAdminOpen(false), []);
   const [modal, setModal] = useState<
       "new" | "settings" | "search" | "members" | null
     >(null),
@@ -593,6 +598,7 @@ export default function Home() {
     activeUser.current = null;
     selectedRef.current = "";
     setUser(null);
+    setAdminOpen(false);
     setMessageBusy(null);
     setSearchLoading(false);
     setMembersLoading(false);
@@ -1639,6 +1645,16 @@ export default function Home() {
           </button>
         </div>
         <div className="rail-bottom">
+          {user?.role === "owner" && (
+            <button
+              className="icon"
+              title={t("adminConsole")}
+              aria-label={t("adminConsole")}
+              onClick={() => setAdminOpen(true)}
+            >
+              <ShieldCheck size={20} />
+            </button>
+          )}
           {themeButton}
           {langButton}
           <button className="icon" title={t("settings")} onClick={openSettings}>
@@ -2267,6 +2283,9 @@ export default function Home() {
           </>
         )}
       </section>
+      {adminOpen && user?.role === "owner" && (
+        <Admin lang={lang} onClose={closeAdmin} onExpired={reset} />
+      )}
       {modal && (
         <div
           className="overlay"
@@ -2530,6 +2549,18 @@ export default function Home() {
                     </p>
                   </div>
                 </div>
+                {user?.role === "owner" && (
+                  <Button
+                    className="secondary"
+                    onClick={() => {
+                      setModal(null);
+                      setAdminOpen(true);
+                    }}
+                  >
+                    <ShieldCheck size={18} />
+                    {t("adminConsole")}
+                  </Button>
+                )}
                 <form className="form profile-form" onSubmit={saveProfile}>
                   <b>{t("profile")}</b>
                   <label>

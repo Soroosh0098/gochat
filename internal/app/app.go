@@ -34,12 +34,20 @@ type Config struct {
 }
 
 type App struct {
-	db       *sql.DB
-	cfg      Config
-	origin   string
-	hub      *hub
-	limits   map[string]bucket
-	limitsMu sync.Mutex
+	db            *sql.DB
+	cfg           Config
+	origin        string
+	hub           *hub
+	limits        map[string]bucket
+	limitsMu      sync.Mutex
+	dataLock      *dataLock
+	bgCancel      context.CancelFunc
+	bgCtx         context.Context
+	bg            sync.WaitGroup
+	backupMu      sync.Mutex
+	backupRunning bool
+	backupError   string
+	maintenanceMu sync.Mutex
 }
 
 type bucket struct {
@@ -61,6 +69,16 @@ func Open(cfg Config) (*App, error) {
 	if err = os.MkdirAll(cfg.DataDir, 0700); err != nil {
 		return nil, err
 	}
+	lock, err := lockData(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	success := false
+	defer func() {
+		if !success {
+			lock.Close()
+		}
+	}()
 	f, err := os.OpenFile(filepath.Join(cfg.DataDir, "gochat.sqlite"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
@@ -90,9 +108,26 @@ func Open(cfg Config) (*App, error) {
 		db.Close()
 		return nil, errors.New("first run requires GOCHAT_SETUP_TOKEN (at least 32 characters)")
 	}
-	return &App{db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket)}, nil
+	a := &App{db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket), dataLock: lock}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.bgCancel = cancel
+	a.bgCtx = ctx
+	a.bg.Add(1)
+	go a.maintenance(ctx)
+	success = true
+	return a, nil
 }
-func (a *App) Close() error { return a.db.Close() }
+func (a *App) Close() error {
+	if a.bgCancel != nil {
+		a.bgCancel()
+	}
+	a.bg.Wait()
+	err := a.db.Close()
+	if a.dataLock != nil {
+		a.dataLock.Close()
+	}
+	return err
+}
 
 func (a *App) Handler(assets fs.FS) http.Handler {
 	m := http.NewServeMux()
@@ -102,7 +137,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 			fail(w, 503, "unavailable")
 			return
 		}
-		reply(w, 200, map[string]string{"status": "ok", "version": "0.3.0"})
+		reply(w, 200, map[string]string{"status": "ok", "version": Version})
 	})
 	m.HandleFunc("GET /api/v1/status", a.status)
 	m.HandleFunc("POST /api/v1/setup", a.setup)
@@ -125,6 +160,17 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("GET /api/v1/chats/{id}/members", a.auth(a.chatMembers))
 	m.HandleFunc("POST /api/v1/chats/{id}/members", a.auth(a.changeMembers))
 	m.HandleFunc("POST /api/v1/chats/{id}/read", a.auth(a.markRead))
+	m.HandleFunc("GET /api/v1/admin/overview", a.admin(a.adminOverview))
+	m.HandleFunc("GET /api/v1/admin/users", a.admin(a.adminUsers))
+	m.HandleFunc("POST /api/v1/admin/users/{user}/action", a.admin(a.adminUserAction))
+	m.HandleFunc("GET /api/v1/admin/invites", a.admin(a.adminInvites))
+	m.HandleFunc("POST /api/v1/admin/invites/{invite}/revoke", a.admin(a.adminRevokeInvite))
+	m.HandleFunc("POST /api/v1/admin/settings", a.admin(a.adminSettings))
+	m.HandleFunc("POST /api/v1/admin/retention", a.admin(a.adminRetention))
+	m.HandleFunc("GET /api/v1/admin/backups", a.admin(a.adminBackups))
+	m.HandleFunc("POST /api/v1/admin/backups", a.admin(a.adminStartBackup))
+	m.HandleFunc("POST /api/v1/admin/backups/{name}/delete", a.admin(a.adminDeleteBackup))
+	m.HandleFunc("GET /api/v1/admin/audit", a.admin(a.adminAudit))
 	m.HandleFunc("GET /ws", a.auth(a.socket))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "not_found") })
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

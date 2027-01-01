@@ -205,7 +205,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-hashSlots }()
 	var u User
 	var hash string
-	err := a.db.QueryRowContext(r.Context(), "SELECT u.id,u.username,u.name,u.role,u.password,COALESCE(p.bio,'') FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.username=?", strings.ToLower(strings.TrimSpace(c.Username))).Scan(&u.ID, &u.Username, &u.Name, &u.Role, &hash, &u.Bio)
+	err := a.db.QueryRowContext(r.Context(), "SELECT u.id,u.username,u.name,u.role,u.password,COALESCE(p.bio,'') FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.username=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=u.id)", strings.ToLower(strings.TrimSpace(c.Username))).Scan(&u.ID, &u.Username, &u.Name, &u.Role, &hash, &u.Bio)
 	if err != nil && !checkRow(err) {
 		a.internal(w, err)
 		return
@@ -228,9 +228,13 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	now := time.Now()
-	_, err = a.db.ExecContext(r.Context(), "INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)", digest(token), u.ID, now.Add(sessionLife).Unix(), now.Unix())
+	res, err := a.db.ExecContext(r.Context(), "INSERT INTO sessions(token_hash,user_id,expires_at,created_at) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM account_state WHERE user_id=?)", digest(token), u.ID, now.Add(sessionLife).Unix(), now.Unix(), u.ID)
 	if err != nil {
 		a.internal(w, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		fail(w, 401, "unauthorized")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookies, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLife.Seconds())})
@@ -248,7 +252,7 @@ func (a *App) auth(next authed) http.HandlerFunc {
 		}
 		h := digest(c.Value)
 		var u User
-		e = a.db.QueryRowContext(r.Context(), "SELECT u.id,u.username,u.name,u.role,COALESCE(p.bio,'') FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN user_profiles p ON p.user_id=u.id WHERE s.token_hash=? AND s.expires_at>?", h, time.Now().Unix()).Scan(&u.ID, &u.Username, &u.Name, &u.Role, &u.Bio)
+		e = a.db.QueryRowContext(r.Context(), "SELECT u.id,u.username,u.name,u.role,COALESCE(p.bio,'') FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN user_profiles p ON p.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=u.id)", h, time.Now().Unix()).Scan(&u.ID, &u.Username, &u.Name, &u.Role, &u.Bio)
 		if errors.Is(e, sql.ErrNoRows) {
 			fail(w, 401, "unauthorized")
 			return
@@ -322,7 +326,25 @@ func (a *App) invite(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		return
 	}
 	expiry := time.Now().Add(48 * time.Hour).Unix()
-	if _, err = a.db.ExecContext(r.Context(), "INSERT INTO invites(token_hash,created_by,expires_at) VALUES(?,?,?)", digest(token), u.ID, expiry); err != nil {
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO invites(token_hash,created_by,expires_at) VALUES(?,?,?)", digest(token), u.ID, expiry); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if _, err = tx.Exec("INSERT INTO invite_labels(token_hash,id) VALUES(?,lower(hex(randomblob(16))))", digest(token)); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err = logAdmin(tx, u.ID, "invite_created", ""); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
 		a.internal(w, err)
 		return
 	}

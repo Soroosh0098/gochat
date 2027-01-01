@@ -192,6 +192,15 @@ func (a *App) changeMembers(w http.ResponseWriter, r *http.Request, u User, _ st
 	}
 	switch v.Action {
 	case "add":
+		var disabled int
+		if e := tx.QueryRow("SELECT count(*) FROM account_state WHERE user_id=?", target).Scan(&disabled); e != nil {
+			a.internal(w, e)
+			return
+		}
+		if disabled > 0 {
+			fail(w, 400, "invalid_member")
+			return
+		}
 		var n int
 		if err = tx.QueryRow("SELECT count(*) FROM members WHERE conversation_id=?", id).Scan(&n); err != nil {
 			a.internal(w, err)

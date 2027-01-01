@@ -61,3 +61,25 @@ CREATE TABLE IF NOT EXISTS user_profiles (
  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  bio TEXT NOT NULL DEFAULT ''
 );
+-- v0.4 owner-only administration. Defaults preserve existing data/behavior.
+CREATE TABLE IF NOT EXISTS account_state (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ disabled_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS server_settings (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ user_quota_mib INTEGER NOT NULL CHECK(user_quota_mib BETWEEN 12 AND 1048576),
+ server_quota_mib INTEGER NOT NULL CHECK(server_quota_mib BETWEEN 12 AND 1048576),
+ retention_days INTEGER NOT NULL CHECK(retention_days=0 OR retention_days BETWEEN 7 AND 3650)
+);
+INSERT OR IGNORE INTO server_settings(id,user_quota_mib,server_quota_mib,retention_days) VALUES(1,1024,4096,0);
+CREATE TABLE IF NOT EXISTS invite_labels (
+ token_hash TEXT PRIMARY KEY REFERENCES invites(token_hash) ON DELETE CASCADE,
+ id TEXT NOT NULL UNIQUE
+);
+INSERT OR IGNORE INTO invite_labels(token_hash,id) SELECT token_hash,lower(hex(randomblob(16))) FROM invites;
+CREATE TABLE IF NOT EXISTS admin_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL,
+ target TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS admin_events_time_idx ON admin_events(id);

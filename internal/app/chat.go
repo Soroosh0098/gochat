@@ -58,7 +58,7 @@ func (a *App) users(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		fail(w, 400, "invalid_input")
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), "SELECT id,username,name FROM users WHERE id<>? AND (instr(lower(username),?)>0 OR instr(name,?)>0) ORDER BY username LIMIT 50", u.ID, q, q)
+	rows, err := a.db.QueryContext(r.Context(), "SELECT id,username,name FROM users WHERE id<>? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=users.id) AND (instr(lower(username),?)>0 OR instr(name,?)>0) ORDER BY username LIMIT 50", u.ID, q, q)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -137,7 +137,7 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 	seen := map[string]bool{u.ID: true}
 	for _, name := range v.Members {
 		var id string
-		err = tx.QueryRow("SELECT id FROM users WHERE username=?", strings.ToLower(strings.TrimSpace(name))).Scan(&id)
+		err = tx.QueryRow("SELECT id FROM users WHERE username=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=users.id)", strings.ToLower(strings.TrimSpace(name))).Scan(&id)
 		if checkRow(err) || seen[id] {
 			fail(w, 400, "invalid_member")
 			return
@@ -337,7 +337,7 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 	}
 	defer tx.Rollback()
 	var allowed int
-	if err = tx.QueryRow("SELECT 1 FROM members WHERE conversation_id=? AND user_id=?", id, u.ID).Scan(&allowed); err != nil {
+	if err = tx.QueryRow("SELECT 1 FROM members WHERE conversation_id=? AND user_id=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=members.user_id)", id, u.ID).Scan(&allowed); err != nil {
 		if checkRow(err) {
 			fail(w, 404, "not_found")
 		} else {
@@ -398,7 +398,12 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 				a.internal(w, e)
 				return
 			}
-			if userBytes+file.Size > userFileQuota || totalBytes+file.Size > serverFileQuota {
+			var userQuota, serverQuota int64
+			if e = tx.QueryRow("SELECT user_quota_mib,server_quota_mib FROM server_settings WHERE id=1").Scan(&userQuota, &serverQuota); e != nil {
+				a.internal(w, e)
+				return
+			}
+			if userBytes+file.Size > userQuota*(1<<20) || totalBytes+file.Size > serverQuota*(1<<20) {
 				fail(w, 413, "storage_quota")
 				return
 			}
@@ -525,7 +530,7 @@ func (a *App) socket(w http.ResponseWriter, r *http.Request, u User, hash string
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
 	active := func() bool {
-		yes, err := exists(ctx, a.db, "SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>?", hash, u.ID, time.Now().Unix())
+		yes, err := exists(ctx, a.db, "SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=sessions.user_id)", hash, u.ID, time.Now().Unix())
 		return err == nil && yes
 	}
 	emit := func() bool {
