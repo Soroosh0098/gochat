@@ -1,0 +1,1498 @@
+"use client";
+import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
+import {
+  ArrowDownToLine,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Copy,
+  Globe2,
+  KeyRound,
+  LoaderCircle,
+  LockKeyhole,
+  LogOut,
+  MessageCircle,
+  MessageSquarePlus,
+  Moon,
+  Plus,
+  Search,
+  Send,
+  Settings2,
+  ShieldCheck,
+  Sun,
+  Users,
+  Wifi,
+  WifiOff,
+  X,
+} from "lucide-react";
+
+type User = { id: string; username: string; name: string; role: string };
+type Chat = {
+  id: string;
+  kind: "direct" | "group";
+  title: string;
+  preview: string;
+  updatedAt: number;
+  unread: number;
+};
+type Msg = {
+  id: number;
+  senderId: string;
+  senderName: string;
+  body: string;
+  createdAt: number;
+  clientId: string;
+};
+type Person = { id: string; username: string; name: string };
+type Pending = { chat: string; clientId: string; body: string };
+type Theme = "light" | "dark" | "system";
+type InstallEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: string }>;
+};
+
+const words = {
+  en: {
+    brand: "Your space. Your conversations.",
+    setup: "Set up GoChat",
+    login: "Welcome back",
+    register: "Join GoChat",
+    setupHint: "Create the first administrator for this server.",
+    loginHint: "Sign in to your private workspace.",
+    registerHint: "Use the invitation provided by your administrator.",
+    username: "Username",
+    name: "Display name",
+    password: "Password",
+    setupToken: "Setup token",
+    inviteToken: "Invitation token",
+    create: "Create account",
+    signin: "Sign in",
+    join: "Have an invitation?",
+    back: "Back to sign in",
+    passwordHint: "At least 12 characters",
+    chats: "Messages",
+    search: "Search chats",
+    newChat: "New chat",
+    emptyTitle: "Make space for connection",
+    emptyText:
+      "Start a private conversation or create a group with your people.",
+    newFirst: "Start a conversation",
+    noChats: "No conversations yet",
+    noResults: "No matching conversations",
+    newMessage: "Write a message…",
+    send: "Send",
+    online: "Connected",
+    offline: "Reconnecting",
+    group: "Group",
+    direct: "Private chat",
+    people: "People",
+    groupName: "Group name",
+    choose: "Choose people",
+    searchPeople: "Find by name or username",
+    createChat: "Create conversation",
+    cancel: "Cancel",
+    settings: "Settings",
+    invite: "Create invitation",
+    inviteInfo: "Single-use · expires in 48 hours",
+    copy: "Copy",
+    copied: "Copied",
+    logout: "Sign out",
+    devices: "Other sessions",
+    revoke: "Sign out other devices",
+    install: "Install GoChat",
+    theme: "Appearance",
+    language: "Language",
+    noMessages: "Say hello!",
+    older: "Load earlier messages",
+    waiting: "Sending",
+    failed: "Not sent. Tap to retry.",
+    error: "Something went wrong",
+    serverDown:
+      "Cannot reach this server. Check your connection and try again.",
+    retry: "Try again",
+    privacy: "Self-hosted · server-readable messages in this preview",
+    you: "You",
+    all: "All",
+    groups: "Groups",
+    private: "Private",
+    connection: "Connection",
+    settingsHint: "Make GoChat yours.",
+    admin: "Administrator",
+    member: "Member",
+    light: "Light",
+    dark: "Dark",
+    system: "System",
+    fresh: "Just now",
+    min: "min ago",
+    today: "Today",
+    inviteError: "Could not create an invitation",
+    tokenCopied: "Invitation copied",
+    none: "No users found",
+    loading: "Loading",
+    invalid_credentials: "Username or password is incorrect.",
+    invalid_setup: "Check the setup token and account details.",
+    invalid_invite: "Invitation is invalid or expired.",
+    username_taken: "That username is already in use.",
+    try_again: "Too many attempts. Try again shortly.",
+    invalid_input: "Please check the entered information.",
+    already_configured: "This server is already configured.",
+    unauthorized: "Session expired. Please sign in again.",
+  },
+  fa: {
+    brand: "فضای شما، گفت‌وگوهای شما",
+    setup: "راه‌اندازی گوچت",
+    login: "خوش برگشتی",
+    register: "عضویت در گوچت",
+    setupHint: "اولین مدیر این سرور را بسازید.",
+    loginHint: "وارد فضای گفت‌وگوی خود شوید.",
+    registerHint: "از دعوت‌نامه‌ای که مدیر به شما داده استفاده کنید.",
+    username: "نام کاربری",
+    name: "نام نمایشی",
+    password: "گذرواژه",
+    setupToken: "کد راه‌اندازی",
+    inviteToken: "کد دعوت",
+    create: "ساخت حساب",
+    signin: "ورود",
+    join: "دعوت‌نامه دارید؟",
+    back: "بازگشت به ورود",
+    passwordHint: "حداقل ۱۲ کاراکتر",
+    chats: "پیام‌ها",
+    search: "جست‌وجوی گفتگوها",
+    newChat: "گفتگوی جدید",
+    emptyTitle: "فضایی برای ارتباط",
+    emptyText: "یک گفتگوی خصوصی شروع کنید یا با دوستانتان گروه بسازید.",
+    newFirst: "شروع گفتگو",
+    noChats: "هنوز گفتگویی ندارید",
+    noResults: "گفتگوی منطبق یافت نشد",
+    newMessage: "پیام بنویسید…",
+    send: "ارسال",
+    online: "متصل",
+    offline: "در حال اتصال مجدد",
+    group: "گروه",
+    direct: "گفتگوی خصوصی",
+    people: "افراد",
+    groupName: "نام گروه",
+    choose: "انتخاب افراد",
+    searchPeople: "جست‌وجوی نام یا نام کاربری",
+    createChat: "ایجاد گفتگو",
+    cancel: "انصراف",
+    settings: "تنظیمات",
+    invite: "ساخت دعوت‌نامه",
+    inviteInfo: "یک‌بار مصرف · اعتبار ۴۸ ساعت",
+    copy: "کپی",
+    copied: "کپی شد",
+    logout: "خروج",
+    devices: "نشست‌های دیگر",
+    revoke: "خروج از سایر دستگاه‌ها",
+    install: "نصب گوچت",
+    theme: "ظاهر",
+    language: "زبان",
+    noMessages: "سلام کنید!",
+    older: "پیام‌های قبلی",
+    waiting: "در حال ارسال",
+    failed: "ارسال نشد. برای تلاش مجدد بزنید.",
+    error: "خطایی رخ داد",
+    serverDown: "اتصال به سرور برقرار نشد. دوباره تلاش کنید.",
+    retry: "تلاش مجدد",
+    privacy: "خودمیزبان · محتوای پیام در نسخه آزمایشی برای سرور خواناست",
+    you: "شما",
+    all: "همه",
+    groups: "گروه‌ها",
+    private: "خصوصی",
+    connection: "اتصال",
+    settingsHint: "گوچت را شخصی‌سازی کنید.",
+    admin: "مدیر",
+    member: "عضو",
+    light: "روشن",
+    dark: "تاریک",
+    system: "سیستم",
+    fresh: "همین حالا",
+    min: "دقیقه پیش",
+    today: "امروز",
+    inviteError: "ساخت دعوت‌نامه ناموفق بود",
+    tokenCopied: "دعوت‌نامه کپی شد",
+    none: "کاربری یافت نشد",
+    loading: "در حال بارگذاری",
+    invalid_credentials: "نام کاربری یا گذرواژه اشتباه است.",
+    invalid_setup: "کد راه‌اندازی و مشخصات حساب را بررسی کنید.",
+    invalid_invite: "دعوت‌نامه نامعتبر یا منقضی است.",
+    username_taken: "این نام کاربری قبلاً استفاده شده است.",
+    try_again: "تعداد تلاش‌ها زیاد است. کمی بعد دوباره امتحان کنید.",
+    invalid_input: "اطلاعات واردشده را بررسی کنید.",
+    already_configured: "این سرور از قبل راه‌اندازی شده است.",
+    unauthorized: "نشست منقضی شده. دوباره وارد شوید.",
+  },
+} as const;
+type Lang = keyof typeof words;
+type Word = keyof typeof words.en;
+
+async function api<T>(route: string, body?: object): Promise<T> {
+  const res = await fetch("/api/v1/" + route, {
+    credentials: "same-origin",
+    cache: "no-store",
+    ...(body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+  });
+  const data = await res.json().catch(() => ({ error: "error" }));
+  if (!res.ok) throw new Error(data.error || "error");
+  return data as T;
+}
+const initials = (s: string) =>
+  s
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((x) => Array.from(x)[0] || "")
+    .join("")
+    .toUpperCase();
+function Avatar({ name, kind }: { name: string; kind?: string }) {
+  const hue = Array.from(name).reduce((a, c) => a + c.codePointAt(0)!, 0) % 360;
+  return (
+    <span className="avatar" style={{ "--hue": hue } as React.CSSProperties}>
+      {kind === "group" ? <Users size={20} /> : initials(name) || "?"}
+    </span>
+  );
+}
+function Brand() {
+  return (
+    <div className="brand">
+      <div className="mark">
+        <MessageCircle size={23} strokeWidth={2.6} />
+      </div>
+      <b>
+        Go<span>Chat</span>
+      </b>
+    </div>
+  );
+}
+function Spin() {
+  return <LoaderCircle className="spin" size={18} />;
+}
+function Button({
+  children,
+  busy = false,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean }) {
+  return (
+    <button
+      {...props}
+      disabled={busy || props.disabled}
+      className={props.className || "primary"}
+    >
+      {busy ? <Spin /> : null}
+      {children}
+    </button>
+  );
+}
+function ClockStamp({ n, lang }: { n: number; lang: Lang }) {
+  return (
+    <span>
+      {new Intl.DateTimeFormat(lang === "fa" ? "fa-IR" : "en", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date(n))}
+    </span>
+  );
+}
+
+export default function Home() {
+  const [lang, setLang] = useState<Lang>("en"),
+    [theme, setTheme] = useState<Theme>("system");
+  const t = (key: Word) => words[lang][key];
+  const [user, setUser] = useState<User | null>(null),
+    [screen, setScreen] = useState<
+      "loading" | "setup" | "login" | "register" | "chat" | "error"
+    >("loading");
+  const [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [form, setForm] = useState({
+      username: "",
+      name: "",
+      password: "",
+      token: "",
+    });
+  const [chats, setChats] = useState<Chat[]>([]),
+    [selected, setSelected] = useState(""),
+    [messages, setMessages] = useState<Msg[]>([]),
+    [loadingMessages, setLoadingMessages] = useState(false),
+    [loadingOlder, setLoadingOlder] = useState(false),
+    [hasOlder, setHasOlder] = useState(false);
+  const [search, setSearch] = useState(""),
+    [filter, setFilter] = useState<"all" | "group" | "direct">("all"),
+    [drafts, setDrafts] = useState<Record<string, string>>({}),
+    [pending, setPending] = useState<Pending[]>([]),
+    [sending, setSending] = useState<string[]>([]),
+    [connected, setConnected] = useState(false);
+  const [modal, setModal] = useState<"new" | "settings" | null>(null),
+    [people, setPeople] = useState<Person[]>([]),
+    [personSearch, setPersonSearch] = useState(""),
+    [chosen, setChosen] = useState<string[]>([]),
+    [kind, setKind] = useState<"direct" | "group">("direct"),
+    [groupName, setGroupName] = useState(""),
+    [loadingPeople, setLoadingPeople] = useState(false),
+    [invite, setInvite] = useState(""),
+    [copied, setCopied] = useState(false),
+    [actBusy, setActBusy] = useState(false),
+    [installEvent, setInstallEvent] = useState<InstallEvent | null>(null);
+  const timeline = useRef<HTMLDivElement>(null),
+    prependAnchor = useRef<{ height: number; top: number } | null>(null),
+    end = useRef<HTMLDivElement>(null),
+    composer = useRef<HTMLTextAreaElement>(null),
+    selectedRef = useRef(""),
+    activeUser = useRef<User | null>(null),
+    generation = useRef(0),
+    lastRead = useRef<Record<string, number>>({}),
+    cursor = useRef<Record<string, number>>({}),
+    sendBusy = useRef(new Set<string>()),
+    refreshPending = useRef(false);
+  const active = chats.find((c) => c.id === selected);
+  function errorText(s: string) {
+    return s && s in words[lang] ? t(s as Word) : t("error");
+  }
+  useEffect(() => {
+    const l = localStorage.getItem("gochat-lang");
+    if (l === "fa" || l === "en") setLang(l);
+    const th = localStorage.getItem("gochat-theme");
+    if (th === "light" || th === "dark" || th === "system") setTheme(th);
+    if ("serviceWorker" in navigator && window.isSecureContext)
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    const install = (e: Event) => {
+      e.preventDefault();
+      setInstallEvent(e as InstallEvent);
+    };
+    window.addEventListener("beforeinstallprompt", install);
+    return () => window.removeEventListener("beforeinstallprompt", install);
+  }, []);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
+    localStorage.setItem("gochat-lang", lang);
+  }, [lang]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("gochat-theme", theme);
+  }, [theme]);
+  const reset = useCallback(() => {
+    generation.current++;
+    activeUser.current = null;
+    selectedRef.current = "";
+    setUser(null);
+    setSelected("");
+    setMessages([]);
+    setChats([]);
+    setDrafts({});
+    setPending([]);
+    setSending([]);
+    setModal(null);
+    setInvite("");
+    setConnected(false);
+    setError("");
+    lastRead.current = {};
+    cursor.current = {};
+    sendBusy.current.clear();
+    setScreen("login");
+  }, []);
+  const onAuth = useCallback((u: User) => {
+    generation.current++;
+    activeUser.current = u;
+    setUser(u);
+    setScreen("chat");
+    setForm({ username: "", name: "", password: "", token: "" });
+    setError("");
+  }, []);
+  const boot = useCallback(async () => {
+    setScreen("loading");
+    setError("");
+    try {
+      const status = await api<{ needsSetup: boolean }>("status");
+      if (status.needsSetup) {
+        setScreen("setup");
+        return;
+      }
+      try {
+        onAuth(await api<User>("me"));
+      } catch (e) {
+        if ((e as Error).message === "unauthorized") setScreen("login");
+        else throw e;
+      }
+    } catch {
+      setScreen("error");
+    }
+  }, [onAuth]);
+  useEffect(() => {
+    void boot();
+  }, [boot]);
+  async function submitAuth(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const path =
+        screen === "setup"
+          ? "setup"
+          : screen === "register"
+            ? "register"
+            : "login";
+      onAuth(await api<User>(path, form));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const refreshChats = useCallback(async () => {
+    const gen = generation.current;
+    try {
+      const v = await api<Chat[]>("chats");
+      if (gen === generation.current && activeUser.current) setChats(v);
+    } catch (e) {
+      if (gen === generation.current && (e as Error).message === "unauthorized")
+        reset();
+    }
+  }, [reset]);
+  const fetchMessages = useCallback(
+    async (id: string, older?: number) => {
+      const gen = generation.current;
+      try {
+        const tracked = cursor.current[id];
+        let next: Msg[] = [];
+        if (older !== undefined || tracked === undefined) {
+          next = await api<Msg[]>(
+            "chats/" +
+              encodeURIComponent(id) +
+              "/messages" +
+              (older ? "?before=" + older : ""),
+          );
+          if (gen !== generation.current || selectedRef.current !== id) return;
+          setHasOlder(next.length === 100);
+        } else {
+          let from = tracked;
+          for (let i = 0; i < 20; i++) {
+            const batch = await api<Msg[]>(
+              "chats/" + encodeURIComponent(id) + "/messages?after=" + from,
+            );
+            if (gen !== generation.current || selectedRef.current !== id)
+              return;
+            next = next.concat(batch);
+            if (batch.length < 100) break;
+            from = batch.at(-1)!.id;
+          }
+        }
+        if (gen !== generation.current || selectedRef.current !== id) return;
+        setMessages((prev) => {
+          const map = new Map<number, Msg>();
+          for (const m of [...prev, ...next]) map.set(m.id, m);
+          return Array.from(map.values()).sort((a, b) => a.id - b.id);
+        });
+        const max = next.at(-1)?.id || 0;
+        if (!older) cursor.current[id] = Math.max(cursor.current[id] || 0, max);
+        if (
+          !older &&
+          Math.max(max, cursor.current[id] || 0) >
+            (lastRead.current[id] || 0) &&
+          document.visibilityState === "visible"
+        ) {
+          lastRead.current[id] = Math.max(max, cursor.current[id] || 0);
+          api("chats/" + encodeURIComponent(id) + "/read", {
+            through: lastRead.current[id],
+          })
+            .then(refreshChats)
+            .catch(() => {
+              delete lastRead.current[id];
+            });
+        }
+      } catch (e) {
+        if (gen !== generation.current) return;
+        if ((e as Error).message === "unauthorized") reset();
+        else if (selectedRef.current === id) setError("serverDown");
+      }
+    },
+    [refreshChats, reset],
+  );
+  useEffect(() => {
+    if (!user) return;
+    let closed = false,
+      socket: WebSocket | null = null,
+      timer: ReturnType<typeof setTimeout>,
+      backoff = 500;
+    const sync = async () => {
+      if (refreshPending.current || closed) return;
+      refreshPending.current = true;
+      try {
+        await refreshChats();
+        if (selectedRef.current) await fetchMessages(selectedRef.current);
+      } finally {
+        refreshPending.current = false;
+      }
+    };
+    const connect = () => {
+      if (closed) return;
+      socket = new WebSocket(
+        (location.protocol === "https:" ? "wss://" : "ws://") +
+          location.host +
+          "/ws",
+      );
+      socket.onopen = () => {
+        setConnected(true);
+        backoff = 500;
+        void sync();
+      };
+      socket.onmessage = () => void sync();
+      socket.onerror = () => socket?.close();
+      socket.onclose = () => {
+        if (!closed) {
+          setConnected(false);
+          timer = setTimeout(connect, backoff);
+          backoff = Math.min(backoff * 2, 15000);
+        }
+      };
+    };
+    connect();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void sync();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const poll = setInterval(() => void sync(), 15000);
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisible);
+      socket?.close();
+    };
+  }, [user, refreshChats, fetchMessages]);
+  const choose = useCallback(
+    (id: string) => {
+      selectedRef.current = id;
+      setSelected(id);
+      setMessages([]);
+      setHasOlder(true);
+      delete lastRead.current[id];
+      delete cursor.current[id];
+      setError("");
+      setLoadingMessages(true);
+      fetchMessages(id).finally(() => {
+        if (selectedRef.current === id) setLoadingMessages(false);
+      });
+    },
+    [fetchMessages],
+  );
+  useEffect(() => {
+    if (loadingOlder) return;
+    const anchor = prependAnchor.current;
+    if (anchor && timeline.current) {
+      timeline.current.scrollTop =
+        anchor.top + timeline.current.scrollHeight - anchor.height;
+      prependAnchor.current = null;
+      return;
+    }
+    if (messages.length)
+      end.current?.scrollIntoView({ block: "end", behavior: "instant" });
+  }, [messages.length, loadingOlder]);
+  async function sendPending(item: Pending) {
+    if (sendBusy.current.has(item.clientId)) return;
+    const gen = generation.current;
+    sendBusy.current.add(item.clientId);
+    setSending((v) => [...v, item.clientId]);
+    try {
+      const msg = await api<Msg>(
+        "chats/" + encodeURIComponent(item.chat) + "/messages",
+        { body: item.body, clientId: item.clientId },
+      );
+      if (gen !== generation.current) return;
+      setPending((v) => v.filter((x) => x.clientId !== item.clientId));
+      if (selectedRef.current === item.chat)
+        setMessages((v) =>
+          v.some((m) => m.id === msg.id)
+            ? v
+            : [...v, msg].sort((a, b) => a.id - b.id),
+        );
+      void refreshChats();
+    } catch (e) {
+      if (gen !== generation.current) return;
+      if ((e as Error).message === "unauthorized") reset();
+    } finally {
+      sendBusy.current.delete(item.clientId);
+      if (gen === generation.current)
+        setSending((v) => v.filter((x) => x !== item.clientId));
+    }
+  }
+  function send(e?: FormEvent) {
+    e?.preventDefault();
+    if (!selected || !drafts[selected]?.trim()) return;
+    const item = {
+      chat: selected,
+      body: drafts[selected].trim(),
+      clientId: crypto.randomUUID(),
+    };
+    setDrafts((v) => ({ ...v, [selected]: "" }));
+    setPending((v) => [...v, item]);
+    void sendPending(item);
+  }
+  useEffect(() => {
+    if (!connected) return;
+    for (const p of pending)
+      if (!sendBusy.current.has(p.clientId))
+        void sendPending(
+          p,
+        ); /* Retry when connectivity is restored, not every React render. */ // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected]);
+  useEffect(() => {
+    if (modal !== "new") return;
+    let stop = false;
+    setLoadingPeople(true);
+    const timer = setTimeout(() => {
+      api<Person[]>("users?q=" + encodeURIComponent(personSearch))
+        .then((v) => {
+          if (!stop) setPeople(v);
+        })
+        .catch(() => {
+          if (!stop) setError("serverDown");
+        })
+        .finally(() => {
+          if (!stop) setLoadingPeople(false);
+        });
+    }, 180);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [modal, personSearch]);
+  useEffect(() => {
+    if (!modal) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setModal(null);
+        setError("");
+      }
+    };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [modal]);
+  function openNew() {
+    setModal("new");
+    setKind("direct");
+    setPersonSearch("");
+    setChosen([]);
+    setGroupName("");
+    setError("");
+  }
+  function openSettings() {
+    setModal("settings");
+    setError("");
+    setInvite("");
+    setCopied(false);
+  }
+  async function createChat(e: FormEvent) {
+    e.preventDefault();
+    setActBusy(true);
+    setError("");
+    try {
+      const result = await api<{ id: string }>("chats", {
+        kind,
+        title: groupName,
+        members: chosen,
+      });
+      await refreshChats();
+      choose(result.id);
+      setModal(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setActBusy(false);
+    }
+  }
+  async function newInvite() {
+    setActBusy(true);
+    setError("");
+    try {
+      const v = await api<{ token: string }>("invites", {});
+      setInvite(v.token);
+      setCopied(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setActBusy(false);
+    }
+  }
+  async function signout() {
+    setActBusy(true);
+    try {
+      await api("logout", {});
+      reset();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setActBusy(false);
+    }
+  }
+  async function revoke() {
+    setActBusy(true);
+    try {
+      await api("sessions/revoke-others", {});
+      setCopied(true);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setActBusy(false);
+    }
+  }
+  const shown = chats.filter(
+    (c) =>
+      (filter === "all" || c.kind === filter) &&
+      (c.title + " " + c.preview).toLowerCase().includes(search.toLowerCase()),
+  );
+  const toggleLang = () => setLang(lang === "en" ? "fa" : "en");
+  const visibleError = error && (
+    <div className="error" role="alert">
+      <CircleAlert size={18} />
+      {errorText(error)}
+    </div>
+  );
+  const langButton = (
+    <button
+      className="icon"
+      title={t("language")}
+      aria-label={t("language")}
+      onClick={toggleLang}
+    >
+      <Globe2 size={19} />
+      <span className="lang-label">{lang === "en" ? "FA" : "EN"}</span>
+    </button>
+  );
+  const themeButton = (
+    <button
+      className="icon"
+      title={t("theme")}
+      aria-label={t("theme")}
+      onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+    >
+      {theme === "dark" ? <Sun size={20} /> : <Moon size={20} />}
+    </button>
+  );
+  if (screen !== "chat")
+    return (
+      <main className="auth-page">
+        <header className="auth-header">
+          <Brand />
+          <div className="row">
+            {langButton}
+            {themeButton}
+          </div>
+        </header>
+        <div className="auth-grid">
+          <section className="auth-art">
+            <div className="art-glow" />
+            <div className="art-card art-one">
+              <Avatar name="GoChat" />
+              <div>
+                <div className="skeleton-line wide" />
+                <div className="skeleton-line" />
+              </div>
+              <span className="art-dot" />
+            </div>
+            <div className="art-card art-two">
+              <MessageCircle size={24} />
+              <div className="skeleton-line wide" />
+            </div>
+            <div className="art-card art-three">
+              <ShieldCheck size={24} />
+              <span>Self-hosted, by design.</span>
+            </div>
+            <div className="art-content">
+              <span className="eyebrow">
+                <span className="status-dot" /> OPEN SOURCE MESSAGING
+              </span>
+              <h1>{t("brand")}</h1>
+              <p>
+                {lang === "en"
+                  ? "A calm place for the people who matter. Hosted on your own terms."
+                  : "فضایی آرام برای آدم‌های مهم زندگی‌تان، روی سرور خودتان."}
+              </p>
+            </div>
+          </section>
+          <section className="auth-panel">
+            <div className="auth-box">
+              {screen === "loading" ? (
+                <div className="loading center">
+                  <Spin />
+                  {t("loading")}
+                </div>
+              ) : screen === "error" ? (
+                <>
+                  <div className="form-icon">
+                    <WifiOff />
+                  </div>
+                  <h2>{t("serverDown")}</h2>
+                  <Button onClick={boot}>{t("retry")}</Button>
+                </>
+              ) : (
+                <>
+                  <div className="form-icon">
+                    {screen === "setup" ? (
+                      <ShieldCheck />
+                    ) : screen === "register" ? (
+                      <KeyRound />
+                    ) : (
+                      <MessageCircle />
+                    )}
+                  </div>
+                  <h2>{t(screen)}</h2>
+                  <p className="muted">
+                    {t(
+                      screen === "setup"
+                        ? "setupHint"
+                        : screen === "register"
+                          ? "registerHint"
+                          : "loginHint",
+                    )}
+                  </p>
+                  <form className="form" onSubmit={submitAuth}>
+                    {screen !== "login" && (
+                      <label>
+                        {t("name")}
+                        <input
+                          autoComplete="name"
+                          required
+                          maxLength={80}
+                          value={form.name}
+                          onChange={(e) =>
+                            setForm({ ...form, name: e.target.value })
+                          }
+                        />
+                      </label>
+                    )}
+                    <label>
+                      {t("username")}
+                      <input
+                        autoComplete="username"
+                        dir="ltr"
+                        required
+                        value={form.username}
+                        onChange={(e) =>
+                          setForm({ ...form, username: e.target.value })
+                        }
+                        placeholder="soroosh"
+                      />
+                    </label>
+                    <label>
+                      {t("password")}
+                      <input
+                        type="password"
+                        dir="ltr"
+                        autoComplete={
+                          screen === "login"
+                            ? "current-password"
+                            : "new-password"
+                        }
+                        required
+                        minLength={screen === "login" ? 1 : 12}
+                        maxLength={256}
+                        placeholder={
+                          screen === "login"
+                            ? "••••••••••••"
+                            : t("passwordHint")
+                        }
+                        value={form.password}
+                        onChange={(e) =>
+                          setForm({ ...form, password: e.target.value })
+                        }
+                      />
+                    </label>
+                    {screen !== "login" && (
+                      <label>
+                        {t(screen === "setup" ? "setupToken" : "inviteToken")}
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          dir="ltr"
+                          required
+                          value={form.token}
+                          onChange={(e) =>
+                            setForm({ ...form, token: e.target.value })
+                          }
+                        />
+                      </label>
+                    )}
+                    {visibleError}
+                    <Button busy={busy} type="submit">
+                      {t(screen === "login" ? "signin" : "create")}
+                      {!busy && <ArrowRight size={17} />}
+                    </Button>
+                  </form>
+                  {screen !== "setup" && (
+                    <button
+                      className="text-button"
+                      onClick={() => {
+                        setScreen(screen === "login" ? "register" : "login");
+                        setError("");
+                        setForm({
+                          username: "",
+                          name: "",
+                          password: "",
+                          token: "",
+                        });
+                      }}
+                    >
+                      {t(screen === "login" ? "join" : "back")}
+                    </button>
+                  )}
+                </>
+              )}
+              <p className="privacy">
+                <LockKeyhole size={13} />
+                {t("privacy")}
+              </p>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  return (
+    <main className={"workspace " + (selected ? "chat-open" : "")}>
+      <aside className="rail">
+        <Brand />
+        <div className="rail-actions">
+          <button
+            title={t("chats")}
+            className="icon active-icon"
+            onClick={() => {
+              selectedRef.current = "";
+              setSelected("");
+            }}
+          >
+            <MessageCircle />
+          </button>
+          <button title={t("newChat")} className="icon" onClick={openNew}>
+            <MessageSquarePlus />
+          </button>
+        </div>
+        <div className="rail-bottom">
+          {themeButton}
+          {langButton}
+          <button className="icon" title={t("settings")} onClick={openSettings}>
+            <Settings2 />
+          </button>
+          <button
+            className="profile-button"
+            title={t("settings")}
+            onClick={openSettings}
+          >
+            <Avatar name={user?.name || "GoChat"} />
+          </button>
+        </div>
+      </aside>
+      <aside className="sidebar">
+        <header className="sidebar-head">
+          <div>
+            <p className="eyebrow">
+              {lang === "en" ? "WORKSPACE" : "فضای گفتگو"}
+            </p>
+            <h1>{t("chats")}</h1>
+          </div>
+          <button
+            className="square"
+            title={t("newChat")}
+            aria-label={t("newChat")}
+            onClick={openNew}
+          >
+            <Plus size={22} />
+          </button>
+        </header>
+        <div className="search">
+          <Search size={18} />
+          <input
+            aria-label={t("search")}
+            placeholder={t("search")}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <div className="filters">
+          {(
+            [
+              ["all", "all"],
+              ["direct", "private"],
+              ["group", "groups"],
+            ] as const
+          ).map(([v, k]) => (
+            <button
+              key={v}
+              className={filter === v ? "chosen" : ""}
+              onClick={() => setFilter(v)}
+            >
+              {t(k)}
+            </button>
+          ))}
+        </div>
+        <div className="chat-list">
+          {shown.length ? (
+            shown.map((c) => (
+              <button
+                key={c.id}
+                className={"chat-row " + (c.id === selected ? "selected" : "")}
+                onClick={() => choose(c.id)}
+              >
+                <Avatar name={c.title} kind={c.kind} />
+                <div className="chat-label">
+                  <b dir="auto">{c.title}</b>
+                  <span dir="auto">{c.preview || t("noMessages")}</span>
+                </div>
+                <div className="chat-meta">
+                  <ClockStamp n={c.updatedAt} lang={lang} />
+                  {c.unread > 0 && (
+                    <span className="unread">
+                      {c.unread > 99 ? "99+" : c.unread}
+                    </span>
+                  )}
+                </div>
+              </button>
+            ))
+          ) : (
+            <div className="list-empty">
+              <MessageCircle size={25} />
+              <p>{t(search ? "noResults" : "noChats")}</p>
+            </div>
+          )}
+        </div>
+        <footer className="side-foot">
+          <span className={"status-dot " + (connected ? "" : "offline")} />
+          {t(connected ? "online" : "offline")}
+          <button
+            className="icon mobile-settings"
+            onClick={openSettings}
+            title={t("settings")}
+          >
+            <Settings2 size={18} />
+          </button>
+        </footer>
+      </aside>
+      <section className="chat-pane">
+        {!active ? (
+          <div className="empty">
+            <div className="empty-orbit">
+              <div className="empty-icon">
+                <MessageCircle size={56} strokeWidth={1.5} />
+              </div>
+              <span className="orbit-dot" />
+              <span className="orbit-small" />
+            </div>
+            <h2>{t("emptyTitle")}</h2>
+            <p>{t("emptyText")}</p>
+            <Button onClick={openNew}>
+              <MessageSquarePlus size={18} />
+              {t("newFirst")}
+            </Button>
+          </div>
+        ) : (
+          <>
+            <header className="chat-head">
+              <button
+                className="icon back"
+                aria-label="Back"
+                onClick={() => {
+                  selectedRef.current = "";
+                  setSelected("");
+                }}
+              >
+                {lang === "fa" ? <ArrowRight /> : <ArrowLeft />}
+              </button>
+              <Avatar name={active.title} kind={active.kind} />
+              <div className="chat-title">
+                <b dir="auto">{active.title}</b>
+                <span>{t(active.kind)}</span>
+              </div>
+              <span className="connection">
+                {connected ? <Wifi size={16} /> : <WifiOff size={16} />}
+                <span>{t(connected ? "online" : "offline")}</span>
+              </span>
+            </header>
+            <div ref={timeline} className="message-scroll" aria-live="polite">
+              {loadingMessages ? (
+                <div className="loading center">
+                  <Spin />
+                  {t("loading")}
+                </div>
+              ) : (
+                <>
+                  {hasOlder && messages.length >= 100 && (
+                    <Button
+                      className="older"
+                      busy={loadingOlder}
+                      onClick={async () => {
+                        if (timeline.current)
+                          prependAnchor.current = {
+                            height: timeline.current.scrollHeight,
+                            top: timeline.current.scrollTop,
+                          };
+                        setLoadingOlder(true);
+                        await fetchMessages(selected, messages[0].id);
+                        setLoadingOlder(false);
+                      }}
+                    >
+                      {t("older")}
+                    </Button>
+                  )}
+                  {!messages.length &&
+                    !pending.some((p) => p.chat === selected) && (
+                      <div className="chat-empty">
+                        <span>
+                          <MessageCircle size={24} />
+                        </span>
+                        {t("noMessages")}
+                      </div>
+                    )}
+                  {messages.map((m, i) => {
+                    const mine = m.senderId === user?.id;
+                    const prior = messages[i - 1];
+                    const repeat =
+                      prior?.senderId === m.senderId &&
+                      m.createdAt - prior.createdAt < 120000;
+                    return (
+                      <div
+                        key={m.id}
+                        className={
+                          "message " +
+                          (mine ? "mine" : "theirs") +
+                          (repeat ? " repeat" : "")
+                        }
+                      >
+                        {!mine && !repeat ? (
+                          <Avatar name={m.senderName} />
+                        ) : !mine ? (
+                          <span className="avatar-spacer" />
+                        ) : null}
+                        <div className="bubble">
+                          {!mine && !repeat && active.kind === "group" && (
+                            <b className="sender" dir="auto">
+                              {m.senderName}
+                            </b>
+                          )}
+                          <p dir="auto">{m.body}</p>
+                          <div className="message-time">
+                            <ClockStamp n={m.createdAt} lang={lang} />
+                            {mine && <Check size={14} />}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {pending
+                    .filter(
+                      (p) =>
+                        p.chat === selected &&
+                        !messages.some((m) => m.clientId === p.clientId),
+                    )
+                    .map((p) => (
+                      <div key={p.clientId} className="message mine pending">
+                        <div className="bubble">
+                          <p dir="auto">{p.body}</p>
+                          {sending.includes(p.clientId) ? (
+                            <small>
+                              <Spin />
+                              {t("waiting")}
+                            </small>
+                          ) : (
+                            <button
+                              className="retry"
+                              onClick={() => void sendPending(p)}
+                            >
+                              {t("failed")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  <div ref={end} />
+                </>
+              )}
+            </div>
+            {error && !modal && (
+              <div className="composer-error">
+                {visibleError}
+                <button className="icon" onClick={() => setError("")}>
+                  <X size={15} />
+                </button>
+              </div>
+            )}
+            <form className="composer" onSubmit={send}>
+              <textarea
+                ref={composer}
+                rows={1}
+                maxLength={8000}
+                dir="auto"
+                aria-label={t("newMessage")}
+                placeholder={t("newMessage")}
+                value={drafts[selected] || ""}
+                onChange={(e) =>
+                  setDrafts((v) => ({ ...v, [selected]: e.target.value }))
+                }
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
+              />
+              <button
+                type="submit"
+                className="send"
+                disabled={!drafts[selected]?.trim()}
+                title={t("send")}
+                aria-label={t("send")}
+              >
+                <Send size={21} />
+              </button>
+            </form>
+          </>
+        )}
+      </section>
+      {modal && (
+        <div
+          className="overlay"
+          onClick={() => {
+            if (!actBusy) {
+              setModal(null);
+              setError("");
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={t(modal === "new" ? "newChat" : "settings")}
+            className="dialog"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="dialog-head">
+              <div>
+                <p className="eyebrow">GOCHAT</p>
+                <h2>{t(modal === "new" ? "newChat" : "settings")}</h2>
+              </div>
+              <button
+                className="icon"
+                title={t("cancel")}
+                onClick={() => {
+                  setModal(null);
+                  setError("");
+                }}
+              >
+                <X />
+              </button>
+            </div>
+            {modal === "new" ? (
+              <form className="form" onSubmit={createChat}>
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={kind === "direct" ? "chosen" : ""}
+                    onClick={() => {
+                      setKind("direct");
+                      setChosen([]);
+                    }}
+                  >
+                    <MessageCircle size={18} />
+                    {t("direct")}
+                  </button>
+                  <button
+                    type="button"
+                    className={kind === "group" ? "chosen" : ""}
+                    onClick={() => {
+                      setKind("group");
+                      setChosen([]);
+                    }}
+                  >
+                    <Users size={18} />
+                    {t("group")}
+                  </button>
+                </div>
+                {kind === "group" && (
+                  <label>
+                    {t("groupName")}
+                    <input
+                      value={groupName}
+                      required
+                      maxLength={80}
+                      onChange={(e) => setGroupName(e.target.value)}
+                    />
+                  </label>
+                )}
+                <div className="search">
+                  <Search size={18} />
+                  <input
+                    aria-label={t("searchPeople")}
+                    value={personSearch}
+                    onChange={(e) => setPersonSearch(e.target.value)}
+                    placeholder={t("searchPeople")}
+                  />
+                </div>
+                <div className="people-list">
+                  {loadingPeople ? (
+                    <div className="loading center">
+                      <Spin />
+                    </div>
+                  ) : people.length ? (
+                    people.map((p) => (
+                      <button
+                        type="button"
+                        key={p.id}
+                        className={
+                          "person " +
+                          (chosen.includes(p.username) ? "person-selected" : "")
+                        }
+                        onClick={() =>
+                          setChosen((v) =>
+                            kind === "direct"
+                              ? [p.username]
+                              : v.includes(p.username)
+                                ? v.filter((x) => x !== p.username)
+                                : [...v, p.username],
+                          )
+                        }
+                      >
+                        <Avatar name={p.name} />
+                        <span>
+                          <b dir="auto">{p.name}</b>
+                          <small dir="ltr">@{p.username}</small>
+                        </span>
+                        {chosen.includes(p.username) ? (
+                          <Check size={20} />
+                        ) : (
+                          <Plus size={17} />
+                        )}
+                      </button>
+                    ))
+                  ) : (
+                    <p className="muted center">{t("none")}</p>
+                  )}
+                </div>
+                {visibleError}
+                <Button
+                  busy={actBusy}
+                  disabled={
+                    !chosen.length || (kind === "group" && !groupName.trim())
+                  }
+                >
+                  {t("createChat")} ({chosen.length})
+                </Button>
+              </form>
+            ) : (
+              <div className="settings">
+                <div className="settings-profile">
+                  <Avatar name={user?.name || "GoChat"} />
+                  <div>
+                    <b dir="auto">{user?.name}</b>
+                    <p dir="ltr">
+                      @{user?.username} ·{" "}
+                      {t(user?.role === "owner" ? "admin" : "member")}
+                    </p>
+                  </div>
+                </div>
+                <div className="setting-item">
+                  <span>{t("theme")}</span>
+                  <select
+                    value={theme}
+                    onChange={(e) => setTheme(e.target.value as Theme)}
+                  >
+                    {(["light", "dark", "system"] as const).map((v) => (
+                      <option key={v} value={v}>
+                        {t(v)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="setting-item">
+                  <span>{t("language")}</span>
+                  <select
+                    value={lang}
+                    onChange={(e) => setLang(e.target.value as Lang)}
+                  >
+                    <option value="en">English</option>
+                    <option value="fa">فارسی</option>
+                  </select>
+                </div>
+                {installEvent && (
+                  <Button
+                    className="secondary"
+                    onClick={async () => {
+                      await installEvent.prompt();
+                      await installEvent.userChoice;
+                      setInstallEvent(null);
+                    }}
+                  >
+                    <ArrowDownToLine size={17} />
+                    {t("install")}
+                  </Button>
+                )}
+                {user?.role === "owner" && (
+                  <div className="setting-section">
+                    <div>
+                      <b>{t("invite")}</b>
+                      <small>{t("inviteInfo")}</small>
+                    </div>
+                    <Button
+                      className="secondary"
+                      busy={actBusy}
+                      onClick={newInvite}
+                    >
+                      <Plus size={17} />
+                      {t("invite")}
+                    </Button>
+                    {invite && (
+                      <div className="token">
+                        <input
+                          aria-label={t("inviteToken")}
+                          readOnly
+                          value={invite}
+                          dir="ltr"
+                        />
+                        <button
+                          className="icon"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(invite);
+                              setCopied(true);
+                            } catch {
+                              setError("error");
+                            }
+                          }}
+                          title={t("copy")}
+                        >
+                          {copied ? <Check size={18} /> : <Copy size={18} />}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <Button className="secondary" busy={actBusy} onClick={revoke}>
+                  <ShieldCheck size={17} />
+                  {t("revoke")}
+                </Button>
+                <Button className="danger" busy={actBusy} onClick={signout}>
+                  <LogOut size={17} />
+                  {t("logout")}
+                </Button>
+                {visibleError}
+                <p className="privacy">
+                  <LockKeyhole size={13} />
+                  {t("privacy")}
+                </p>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </main>
+  );
+}

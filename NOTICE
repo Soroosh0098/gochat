@@ -1,0 +1,4 @@
+GoChat uses the Inter and Vazirmatn fonts, distributed under the SIL Open Font
+License 1.1. The original license notices are preserved under licenses/.
+Go and JavaScript dependency license texts are available with their pinned
+upstream source packages; see go.mod, go.sum and web/package-lock.json.

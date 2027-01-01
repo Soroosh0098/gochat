@@ -1,0 +1,32 @@
+CREATE TABLE IF NOT EXISTS users (
+ id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ name TEXT NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','member')),
+ created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+ token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS invites (
+ token_hash TEXT PRIMARY KEY, created_by TEXT NOT NULL REFERENCES users(id),
+ expires_at INTEGER NOT NULL, used_by TEXT REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS conversations (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('direct','group')), title TEXT NOT NULL DEFAULT '',
+ direct_key TEXT UNIQUE, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS members (
+ conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ role TEXT NOT NULL CHECK(role IN ('admin','member')), last_read INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(conversation_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS members_user_idx ON members(user_id);
+CREATE TABLE IF NOT EXISTS messages (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ sender_id TEXT NOT NULL REFERENCES users(id), client_id TEXT NOT NULL,
+ body TEXT NOT NULL, created_at INTEGER NOT NULL,
+ UNIQUE(conversation_id,sender_id,client_id)
+);
+CREATE INDEX IF NOT EXISTS message_conversation_idx ON messages(conversation_id,id);

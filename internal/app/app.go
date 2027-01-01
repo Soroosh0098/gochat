@@ -1,0 +1,237 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schema string
+
+type Config struct {
+	DataDir       string
+	Origin        string
+	SetupToken    string
+	SecureCookies bool
+}
+
+type App struct {
+	db       *sql.DB
+	cfg      Config
+	origin   string
+	hub      *hub
+	limits   map[string]bucket
+	limitsMu sync.Mutex
+}
+
+type bucket struct {
+	attempts int
+	reset    time.Time
+}
+
+func Open(cfg Config) (*App, error) {
+	u, err := url.Parse(cfg.Origin)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("GOCHAT_ORIGIN must be an absolute origin without path")
+	}
+	if !cfg.SecureCookies && (u.Scheme != "http" || (u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" && u.Hostname() != "::1")) {
+		return nil, errors.New("insecure cookies are only allowed for a loopback HTTP development origin")
+	}
+	if cfg.SecureCookies && u.Scheme != "https" {
+		return nil, errors.New("HTTPS origin required")
+	}
+	if err = os.MkdirAll(cfg.DataDir, 0700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(cfg.DataDir, "gochat.sqlite"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	filename := f.Name()
+	f.Close()
+	if err = os.Chmod(filename, 0600); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", filename)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{"PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL", "PRAGMA busy_timeout=5000", schema} {
+		if _, err = db.Exec(q); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	var count int
+	if err = db.QueryRow("SELECT count(*) FROM users").Scan(&count); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if count == 0 && len(cfg.SetupToken) < 32 {
+		db.Close()
+		return nil, errors.New("first run requires GOCHAT_SETUP_TOKEN (at least 32 characters)")
+	}
+	return &App{db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket)}, nil
+}
+func (a *App) Close() error { return a.db.Close() }
+
+func (a *App) Handler(assets fs.FS) http.Handler {
+	m := http.NewServeMux()
+	hashes := inlineScriptHashes(assets)
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if a.db.PingContext(r.Context()) != nil {
+			fail(w, 503, "unavailable")
+			return
+		}
+		reply(w, 200, map[string]string{"status": "ok", "version": "0.1.0"})
+	})
+	m.HandleFunc("GET /api/v1/status", a.status)
+	m.HandleFunc("POST /api/v1/setup", a.setup)
+	m.HandleFunc("POST /api/v1/login", a.login)
+	m.HandleFunc("POST /api/v1/register", a.register)
+	m.HandleFunc("GET /api/v1/me", a.auth(a.me))
+	m.HandleFunc("POST /api/v1/logout", a.auth(a.logout))
+	m.HandleFunc("GET /api/v1/sessions", a.auth(a.sessions))
+	m.HandleFunc("POST /api/v1/sessions/revoke-others", a.auth(a.revokeOthers))
+	m.HandleFunc("POST /api/v1/invites", a.auth(a.invite))
+	m.HandleFunc("GET /api/v1/users", a.auth(a.users))
+	m.HandleFunc("GET /api/v1/chats", a.auth(a.chats))
+	m.HandleFunc("POST /api/v1/chats", a.auth(a.createChat))
+	m.HandleFunc("GET /api/v1/chats/{id}/messages", a.auth(a.messages))
+	m.HandleFunc("POST /api/v1/chats/{id}/messages", a.auth(a.send))
+	m.HandleFunc("POST /api/v1/chats/{id}/read", a.auth(a.markRead))
+	m.HandleFunc("GET /ws", a.auth(a.socket))
+	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "not_found") })
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" && r.Method != "HEAD" {
+			fail(w, 405, "method_not_allowed")
+			return
+		}
+		if assets == nil {
+			http.NotFound(w, r)
+			return
+		}
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if name == "" || name == "." {
+			name = "index.html"
+		}
+		if stat, err := fs.Stat(assets, name); err == nil && stat.IsDir() {
+			name = path.Join(name, "index.html")
+		}
+		if strings.HasPrefix(name, "_next/static/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		http.ServeFileFS(w, r, assets, name)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		// Permit only the exact inline scripts from the embedded export.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'"+hashes+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' "+a.origin+" "+strings.Replace(a.origin, "http", "ws", 1)+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; worker-src 'self'")
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws" {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" {
+			if r.Header.Get("Origin") != a.origin {
+				fail(w, 403, "invalid_origin")
+				return
+			}
+		}
+		m.ServeHTTP(w, r)
+	})
+}
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func fail(w http.ResponseWriter, status int, code string) {
+	reply(w, status, map[string]string{"error": code})
+}
+func (a *App) internal(w http.ResponseWriter, err error) {
+	slog.Error("request failed", "error", err)
+	fail(w, 500, "server_error")
+}
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		fail(w, 415, "json_required")
+		return false
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		fail(w, 400, "invalid_input")
+		return false
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		fail(w, 400, "invalid_input")
+		return false
+	}
+	return true
+}
+func (a *App) limit(r *http.Request, action string, max int, period time.Duration) bool {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	key := action + ":" + ip
+	now := time.Now()
+	a.limitsMu.Lock()
+	defer a.limitsMu.Unlock()
+	if len(a.limits) > 4096 {
+		for k, b := range a.limits {
+			if now.After(b.reset) {
+				delete(a.limits, k)
+			}
+		}
+		if len(a.limits) > 4096 {
+			return false
+		}
+	}
+	b := a.limits[key]
+	if now.After(b.reset) {
+		b = bucket{reset: now.Add(period)}
+	}
+	if b.attempts >= max {
+		return false
+	}
+	b.attempts++
+	a.limits[key] = b
+	return true
+}
+func checkRow(err error) bool { return errors.Is(err, sql.ErrNoRows) }
+func exists(ctx context.Context, db *sql.DB, q string, args ...any) (bool, error) {
+	var v int
+	err := db.QueryRowContext(ctx, q, args...).Scan(&v)
+	if checkRow(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+func sqlConflict(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unique constraint")
+}
+func wrap(op string, err error) error { return fmt.Errorf("%s: %w", op, err) }
