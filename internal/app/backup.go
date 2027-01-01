@@ -49,9 +49,15 @@ func sqlitePath(name string, readOnly bool) (string, error) {
 		p = "/" + p
 	}
 	u := url.URL{Scheme: "file", Path: p}
+	// modernc applies DSN pragmas to every newly opened physical connection.
+	// A canceled context may cause database/sql to replace even a single connection.
+	q := url.Values{}
+	q.Add("_pragma", "foreign_keys(1)")
+	q.Add("_pragma", "busy_timeout(10000)")
 	if readOnly {
-		u.RawQuery = "mode=ro"
+		q.Set("mode", "ro")
 	}
+	u.RawQuery = q.Encode()
 	return u.String(), nil
 }
 func connectFile(name string, readOnly bool) (*sql.DB, error) {

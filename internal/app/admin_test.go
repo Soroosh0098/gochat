@@ -216,3 +216,34 @@ func TestSnapshotAndRestore(t *testing.T) {
 		t.Fatal(fmt.Sprintf("restore messages %+v", msgs))
 	}
 }
+
+func TestForeignKeysSurviveConnectionReplacement(t *testing.T) {
+	a, h, owner, _, _, _ := adminFixture(t)
+	a.db.SetMaxIdleConns(0)
+	for i := 0; i < 5; i++ {
+		var enabled int
+		if e := a.db.QueryRow("PRAGMA foreign_keys").Scan(&enabled); e != nil || enabled != 1 {
+			t.Fatalf("foreign keys disabled after reconnect: %d %v", enabled, e)
+		}
+	}
+	r := do(t, h, "POST", "/api/v1/invites", map[string]string{}, owner, testOrigin)
+	want(t, r, 201)
+	active := read[[]AdminInvite](t, do(t, h, "GET", "/api/v1/admin/invites", nil, owner, ""))
+	var id string
+	for _, v := range active {
+		if v.Status == "active" {
+			id = v.ID
+		}
+	}
+	if id == "" {
+		t.Fatal("invite absent")
+	}
+	want(t, do(t, h, "POST", "/api/v1/admin/invites/"+id+"/revoke", map[string]string{}, owner, testOrigin), 200)
+	var n int
+	if e := a.db.QueryRow("SELECT count(*) FROM invite_labels WHERE id=?", id).Scan(&n); e != nil || n != 0 {
+		t.Fatal("cascade not applied", n, e)
+	}
+	if e := Snapshot(context.Background(), dbPath(a.cfg.DataDir), filepath.Join(t.TempDir(), "verified-after-reconnect.sqlite")); e != nil {
+		t.Fatal(e)
+	}
+}

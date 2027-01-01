@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS invite_labels (
  token_hash TEXT PRIMARY KEY REFERENCES invites(token_hash) ON DELETE CASCADE,
  id TEXT NOT NULL UNIQUE
 );
+DELETE FROM invite_labels WHERE NOT EXISTS(SELECT 1 FROM invites i WHERE i.token_hash=invite_labels.token_hash);
 INSERT OR IGNORE INTO invite_labels(token_hash,id) SELECT token_hash,lower(hex(randomblob(16))) FROM invites;
 CREATE TABLE IF NOT EXISTS admin_events (
  id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL,

@@ -88,7 +88,11 @@ func Open(cfg Config) (*App, error) {
 	if err = os.Chmod(filename, 0600); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filename)
+	dsn, err := sqlitePath(filename, false)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
