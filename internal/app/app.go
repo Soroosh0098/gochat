@@ -102,7 +102,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 			fail(w, 503, "unavailable")
 			return
 		}
-		reply(w, 200, map[string]string{"status": "ok", "version": "0.2.0"})
+		reply(w, 200, map[string]string{"status": "ok", "version": "0.3.0"})
 	})
 	m.HandleFunc("GET /api/v1/status", a.status)
 	m.HandleFunc("POST /api/v1/setup", a.setup)
@@ -118,6 +118,9 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("POST /api/v1/chats", a.auth(a.createChat))
 	m.HandleFunc("GET /api/v1/chats/{id}/messages", a.auth(a.messages))
 	m.HandleFunc("POST /api/v1/chats/{id}/messages", a.auth(a.send))
+	m.HandleFunc("POST /api/v1/chats/{id}/files", a.auth(a.sendFile))
+	m.HandleFunc("GET /api/v1/chats/{id}/attachments/{file}", a.auth(a.getAttachment))
+	m.HandleFunc("POST /api/v1/me/profile", a.auth(a.updateProfile))
 	m.HandleFunc("POST /api/v1/chats/{id}/messages/{message}/action", a.auth(a.messageAction))
 	m.HandleFunc("GET /api/v1/chats/{id}/members", a.auth(a.chatMembers))
 	m.HandleFunc("POST /api/v1/chats/{id}/members", a.auth(a.changeMembers))
@@ -151,9 +154,9 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
 		// Permit only the exact inline scripts from the embedded export.
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'"+hashes+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' "+a.origin+" "+strings.Replace(a.origin, "http", "ws", 1)+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; worker-src 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'"+hashes+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self' "+a.origin+" "+strings.Replace(a.origin, "http", "ws", 1)+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; worker-src 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws" {
 			w.Header().Set("Cache-Control", "no-store")
 		}

@@ -29,25 +29,27 @@ type Chat struct {
 	Title          string `json:"title"`
 	Preview        string `json:"preview"`
 	PreviewDeleted bool   `json:"previewDeleted"`
+	PreviewKind    string `json:"previewKind,omitempty"`
 	UpdatedAt      int64  `json:"updatedAt"`
 	Unread         int    `json:"unread"`
 	ReadThrough    int64  `json:"readThrough"`
 	Revision       int64  `json:"revision"`
 }
 type Message struct {
-	ID           int64      `json:"id"`
-	SenderID     string     `json:"senderId"`
-	SenderName   string     `json:"senderName"`
-	Body         string     `json:"body"`
-	CreatedAt    int64      `json:"createdAt"`
-	ClientID     string     `json:"clientId"`
-	ReplyTo      int64      `json:"replyTo,omitempty"`
-	ReplyBody    string     `json:"replyBody,omitempty"`
-	ReplyName    string     `json:"replyName,omitempty"`
-	ReplyDeleted bool       `json:"replyDeleted,omitempty"`
-	EditedAt     int64      `json:"editedAt,omitempty"`
-	DeletedAt    int64      `json:"deletedAt,omitempty"`
-	Reactions    []Reaction `json:"reactions"`
+	ID           int64       `json:"id"`
+	SenderID     string      `json:"senderId"`
+	SenderName   string      `json:"senderName"`
+	Body         string      `json:"body"`
+	CreatedAt    int64       `json:"createdAt"`
+	ClientID     string      `json:"clientId"`
+	ReplyTo      int64       `json:"replyTo,omitempty"`
+	ReplyBody    string      `json:"replyBody,omitempty"`
+	ReplyName    string      `json:"replyName,omitempty"`
+	ReplyDeleted bool        `json:"replyDeleted,omitempty"`
+	EditedAt     int64       `json:"editedAt,omitempty"`
+	DeletedAt    int64       `json:"deletedAt,omitempty"`
+	Reactions    []Reaction  `json:"reactions"`
+	Attachment   *Attachment `json:"attachment,omitempty"`
 }
 
 func (a *App) users(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -79,12 +81,13 @@ func (a *App) users(w http.ResponseWriter, r *http.Request, u User, _ string) {
 }
 func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
- COALESCE((SELECT body FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1),''),
+ COALESCE((SELECT CASE WHEN x.body<>'' THEN x.body WHEN f.content IS NOT NULL THEN f.filename ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),''),
  COALESCE((SELECT created_at FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1),c.created_at),
  (SELECT count(*) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>m.last_read AND z.sender_id<>? AND COALESCE(d.deleted_at,0)=0),
  COALESCE((SELECT min(other.last_read) FROM members other WHERE other.conversation_id=c.id AND other.user_id<>m.user_id),0),
  COALESCE((SELECT revision FROM conversation_revisions WHERE conversation_id=c.id),0),
- COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),0)
+ COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),0),
+ COALESCE((SELECT CASE WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),'')
  FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? ORDER BY 5 DESC,c.id LIMIT 200`, u.ID, u.ID, u.ID)
 	if err != nil {
 		a.internal(w, err)
@@ -94,7 +97,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	out := []Chat{}
 	for rows.Next() {
 		var c Chat
-		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.Revision, &c.PreviewDeleted); err != nil {
+		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -206,15 +209,18 @@ func (a *App) member(w http.ResponseWriter, r *http.Request, u User, id string) 
 }
 
 const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.client_id,
- COALESCE(d.reply_to,0),COALESCE(substr(parent.body,1,160),''),COALESCE(pu.name,''),COALESCE(pd.deleted_at,0),
+ COALESCE(d.reply_to,0),COALESCE(substr(CASE WHEN parent.body<>'' THEN parent.body WHEN pf.content IS NOT NULL THEN pf.filename ELSE '' END,1,160),''),COALESCE(pu.name,''),COALESCE(pd.deleted_at,0),
  COALESCE(d.edited_at,0),COALESCE(d.deleted_at,0),
  COALESCE((SELECT json_group_array(json_object('emoji', g.emoji,'count',g.n,'mine',g.mine)) FROM
-   (SELECT emoji,count(*) n,max(CASE WHEN user_id=? THEN 1 ELSE 0 END) mine FROM message_reactions WHERE message_id=m.id GROUP BY emoji ORDER BY emoji) g),'[]')
+   (SELECT emoji,count(*) n,max(CASE WHEN user_id=? THEN 1 ELSE 0 END) mine FROM message_reactions WHERE message_id=m.id GROUP BY emoji ORDER BY emoji) g),'[]'),
+ CASE WHEN f.content IS NOT NULL AND COALESCE(d.deleted_at,0)=0 THEN json_object('id',f.id,'name',f.filename,'mime',f.mime,'kind',f.kind,'size',f.size) ELSE '' END
  FROM messages m JOIN users u ON u.id=m.sender_id
  LEFT JOIN message_details d ON d.message_id=m.id
  LEFT JOIN messages parent ON parent.id=d.reply_to AND parent.conversation_id=m.conversation_id
  LEFT JOIN users pu ON pu.id=parent.sender_id
- LEFT JOIN message_details pd ON pd.message_id=parent.id`
+ LEFT JOIN message_details pd ON pd.message_id=parent.id
+ LEFT JOIN message_attachments f ON f.message_id=m.id
+ LEFT JOIN message_attachments pf ON pf.message_id=parent.id`
 
 type Reaction struct {
 	Emoji string `json:"emoji"`
@@ -226,14 +232,17 @@ type scanner interface{ Scan(...any) error }
 func scanMessage(row scanner) (Message, error) {
 	var m Message
 	var replyDeleted int64
-	var reactions string
-	err := row.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID, &m.ReplyTo, &m.ReplyBody, &m.ReplyName, &replyDeleted, &m.EditedAt, &m.DeletedAt, &reactions)
+	var reactions, attachment string
+	err := row.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID, &m.ReplyTo, &m.ReplyBody, &m.ReplyName, &replyDeleted, &m.EditedAt, &m.DeletedAt, &reactions, &attachment)
 	if err != nil {
 		return m, err
 	}
 	m.ReplyDeleted = replyDeleted > 0
 	m.Reactions = []Reaction{}
 	err = json.Unmarshal([]byte(reactions), &m.Reactions)
+	if err == nil && attachment != "" {
+		err = json.Unmarshal([]byte(attachment), &m.Attachment)
+	}
 	return m, err
 }
 func bodyHash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
@@ -269,7 +278,7 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User, _ string)
 		}
 		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id>?"+scope+" ORDER BY m.id ASC LIMIT 100", u.ID, id, n, u.ID)
 	} else {
-		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id<?"+scope+" AND (?='' OR (COALESCE(d.deleted_at,0)=0 AND instr(lower(m.body),lower(?))>0)) ORDER BY m.id DESC LIMIT 100", u.ID, id, before, u.ID, q, q)
+		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id<?"+scope+" AND (?='' OR (COALESCE(d.deleted_at,0)=0 AND (instr(lower(m.body),lower(?))>0 OR (f.content IS NOT NULL AND instr(lower(f.filename),lower(?))>0)))) ORDER BY m.id DESC LIMIT 100", u.ID, id, before, u.ID, q, q, q)
 	}
 	if err != nil {
 		a.internal(w, err)
@@ -312,8 +321,12 @@ func (a *App) send(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	if !decode(w, r, &v) {
 		return
 	}
+	a.persistMessage(w, r, u, id, v, nil)
+}
+
+func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id string, v sendInput, file *uploadedFile) {
 	v.Body = strings.TrimSpace(v.Body)
-	if v.Body == "" || utf8.RuneCountInString(v.Body) > 8000 || len(v.ClientID) < 16 || len(v.ClientID) > 80 {
+	if (v.Body == "" && file == nil) || utf8.RuneCountInString(v.Body) > 8000 || len(v.ClientID) < 16 || len(v.ClientID) > 80 {
 		fail(w, 400, "invalid_input")
 		return
 	}
@@ -334,14 +347,15 @@ func (a *App) send(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	}
 	// An idempotent retry may arrive after an edit or deletion. Compare the original hash.
 	var existing int64
-	var original, current string
+	var original, current, previousFileHash, previousFileName, previousFileKind string
 	var originalReply int64
-	err = tx.QueryRow(`SELECT m.id,COALESCE(d.original_hash,''),m.body,COALESCE(d.reply_to,0) FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.conversation_id=? AND m.sender_id=? AND m.client_id=?`, id, u.ID, v.ClientID).Scan(&existing, &original, &current, &originalReply)
+	err = tx.QueryRow(`SELECT m.id,COALESCE(d.original_hash,''),m.body,COALESCE(d.reply_to,0),COALESCE(f.digest,''),COALESCE(f.filename,''),COALESCE(f.kind,'') FROM messages m LEFT JOIN message_details d ON d.message_id=m.id LEFT JOIN message_attachments f ON f.message_id=m.id WHERE m.conversation_id=? AND m.sender_id=? AND m.client_id=?`, id, u.ID, v.ClientID).Scan(&existing, &original, &current, &originalReply, &previousFileHash, &previousFileName, &previousFileKind)
 	if err == nil {
 		if original == "" {
 			original = bodyHash(current)
 		}
-		if original != bodyHash(v.Body) || originalReply != v.ReplyTo {
+		fileConflict := (file == nil && previousFileHash != "") || (file != nil && (file.hash != previousFileHash || file.Name != previousFileName || file.Kind != previousFileKind))
+		if original != bodyHash(v.Body) || originalReply != v.ReplyTo || fileConflict {
 			fail(w, 409, "client_id_conflict")
 			return
 		}
@@ -374,6 +388,31 @@ func (a *App) send(w http.ResponseWriter, r *http.Request, u User, _ string) {
 			a.internal(w, e)
 			return
 		}
+		if file != nil {
+			var userBytes, totalBytes int64
+			if e = tx.QueryRow("SELECT COALESCE(sum(f.size),0) FROM message_attachments f JOIN messages m ON m.id=f.message_id WHERE f.content IS NOT NULL AND m.sender_id=?", u.ID).Scan(&userBytes); e != nil {
+				a.internal(w, e)
+				return
+			}
+			if e = tx.QueryRow("SELECT COALESCE(sum(size),0) FROM message_attachments WHERE content IS NOT NULL").Scan(&totalBytes); e != nil {
+				a.internal(w, e)
+				return
+			}
+			if userBytes+file.Size > userFileQuota || totalBytes+file.Size > serverFileQuota {
+				fail(w, 413, "storage_quota")
+				return
+			}
+			fileID, e := randomToken(18)
+			if e != nil {
+				a.internal(w, e)
+				return
+			}
+			if _, e = tx.Exec("INSERT INTO message_attachments(id,message_id,filename,mime,kind,size,digest,content) VALUES(?,?,?,?,?,?,?,?)", fileID, existing, file.Name, file.Mime, file.Kind, file.Size, file.hash, file.content); e != nil {
+				a.internal(w, e)
+				return
+			}
+		}
+
 	} else {
 		a.internal(w, err)
 		return

@@ -49,3 +49,16 @@ self.addEventListener("fetch", (e) => {
     );
   }
 });
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clients) => {
+        const same = clients.find(
+          (c) => new URL(c.url).origin === self.location.origin,
+        );
+        return same ? same.focus() : self.clients.openWindow("/");
+      }),
+  );
+});

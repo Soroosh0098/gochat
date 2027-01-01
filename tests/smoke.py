@@ -1,12 +1,13 @@
 """Run against a fresh disposable GoChat instance; never use a real server."""
 import os
+import base64
 from playwright.sync_api import sync_playwright, expect
 URL = os.environ.get("GOCHAT_TEST_URL", "http://localhost:8788")
 TOKEN = os.environ["GOCHAT_TEST_SETUP_TOKEN"]
 if not URL.startswith("http://localhost:") and not URL.startswith("http://127.0.0.1:"):
     raise SystemExit("Local test instances only")
 with sync_playwright() as pw:
-    launch = {"args": ["--no-sandbox"]}
+    launch = {"args": ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]}
     if os.environ.get("CHROMIUM_PATH"):
         launch["executable_path"] = os.environ["CHROMIUM_PATH"]
     browser = pw.chromium.launch(**launch)
@@ -86,6 +87,67 @@ with sync_playwright() as pw:
     p.get_by_role("button", name="Chat members", exact=True).click()
     expect(p.get_by_role("dialog").get_by_text("Test Member",exact=True)).to_be_visible()
     p.get_by_role("button", name="Cancel", exact=True).click()
+    # Attachment uploads are authenticated and rendered on both desktop and mobile.
+    p.locator("input[type=file]").set_input_files({"name":"notes.txt","mimeType":"text/plain","buffer":b"gochat test file"})
+    expect(p.locator(".file-preview")).to_contain_text("notes.txt")
+    p.get_by_role("button",name="Send",exact=True).click()
+    expect(q.locator(".file-card").filter(has_text="notes.txt")).to_be_visible(timeout=20000)
+    href=q.locator(".file-card").filter(has_text="notes.txt").get_attribute("href")
+    res=q.request.get(URL+href)
+    assert res.status==200 and res.body()==b"gochat test file"
+    png=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mP8z/C/HwAFgAI/2aRB4AAAAABJRU5ErkJggg==")
+    q.locator("input[type=file]").set_input_files({"name":"tiny.png","mimeType":"image/png","buffer":png})
+    q.get_by_role("button",name="Send",exact=True).click()
+    expect(p.locator(".media-attachment img[alt='tiny.png']")).to_be_visible(timeout=20000)
+    p.wait_for_function("document.querySelector('.media-attachment img[alt=\"tiny.png\"]')?.naturalWidth > 0",timeout=15000)
+    p.get_by_role("button",name="Record voice message",exact=True).click()
+    expect(p.get_by_role("button",name="Stop recording",exact=True)).to_be_visible(timeout=10000)
+    p.wait_for_timeout(1400)
+    p.get_by_role("button",name="Stop recording",exact=True).click()
+    expect(p.locator(".file-preview audio")).to_be_visible(timeout=10000)
+    p.get_by_role("button",name="Send",exact=True).click()
+    expect(q.locator(".media-attachment audio")).to_be_visible(timeout=20000)
+    q.wait_for_function("document.querySelector('.media-attachment audio')?.readyState >= 2",timeout=15000)
+    assert q.locator(".media-attachment audio").evaluate("async e=>{await e.play();await new Promise(r=>setTimeout(r,350));const played=e.currentTime>0;e.pause();return played}")
+    assert q.evaluate("document.documentElement.scrollWidth <= innerWidth"), "media overflow"
+    # Offline failure persists across a reload and is sent only once after connection recovers.
+    import re
+    def fail_send(route):
+        if route.request.method=="POST": route.abort()
+        else: route.continue_()
+    p.route(re.compile(r"/api/v1/chats/[^/]+/messages$"),fail_send)
+    p.get_by_role("textbox",name="Write a message…").fill("Persisted unsent message")
+    p.get_by_role("button",name="Send",exact=True).click()
+    expect(p.locator(".pending").filter(has_text="Persisted unsent message")).to_be_visible()
+    expect(p.locator(".pending").filter(has_text="Persisted unsent message").get_by_role("button",name="Discard local retry")).to_be_visible()
+    p.reload()
+    p.get_by_role("button",name=re.compile("Test Member")).click()
+    expect(p.locator(".pending").filter(has_text="Persisted unsent message")).to_be_visible(timeout=15000)
+    p.unroute(re.compile(r"/api/v1/chats/[^/]+/messages$"),fail_send)
+    p.reload()
+    p.get_by_role("button",name=re.compile("Test Member")).click()
+    expect(q.locator(".message").filter(has_text="Persisted unsent message")).to_have_count(1,timeout=20000)
+    # Draft survives reload without being sent.
+    p.get_by_role("textbox",name="Write a message…").fill("Saved local draft")
+    p.wait_for_timeout(200)
+    p.reload()
+    p.get_by_role("button",name=re.compile("Test Member")).click()
+    expect(p.get_by_role("textbox",name="Write a message…")).to_have_value("Saved local draft")
+    p.get_by_role("textbox",name="Write a message…").fill("")
+    # Pending file bytes are preserved in IndexedDB and sent after reconnection.
+    p.route(re.compile(r"/api/v1/chats/[^/]+/files$"),fail_send)
+    p.locator("input[type=file]").set_input_files({"name":"offline-file.txt","mimeType":"text/plain","buffer":b"durable offline file"})
+    p.get_by_role("button",name="Send",exact=True).click()
+    expect(p.locator(".pending").filter(has_text="offline-file.txt").get_by_role("button",name="Discard local retry")).to_be_visible(timeout=10000)
+    p.reload()
+    p.get_by_role("button",name=re.compile("Test Member")).click()
+    expect(p.locator(".pending").filter(has_text="offline-file.txt")).to_be_visible(timeout=15000)
+    p.unroute(re.compile(r"/api/v1/chats/[^/]+/files$"),fail_send)
+    p.reload()
+    p.get_by_role("button",name=re.compile("Test Member")).click()
+    expect(q.locator(".file-card").filter(has_text="offline-file.txt")).to_have_count(1,timeout=20000)
+    offline_href=q.locator(".file-card").filter(has_text="offline-file.txt").get_attribute("href")
+    assert q.request.get(URL+offline_href).body()==b"durable offline file"
     # Refresh the actual Go-served build; durable history must survive.
     p.reload()
     p.get_by_role("button",name=__import__("re").compile("Test Member")).click()
@@ -96,6 +158,18 @@ with sync_playwright() as pw:
         assert page.evaluate("Boolean(navigator.serviceWorker) && window.isSecureContext"), "PWA origin"
     q.get_by_role("button",name="Back",exact=True).click()
     q.get_by_role("button",name="Settings",exact=True).click()
+    q.get_by_role("textbox",name="Display name").fill("Test Member")
+    q.get_by_role("textbox",name="About me").fill("A private test profile")
+    q.get_by_role("button",name="Save",exact=True).click()
+    expect(q.get_by_role("button",name="Save",exact=True)).to_be_disabled()
+    p.get_by_role("button",name="Chat members",exact=True).click()
+    expect(p.get_by_role("dialog").get_by_text("A private test profile",exact=True)).to_be_visible()
+    p.get_by_role("button",name="Cancel",exact=True).click()
+    member.grant_permissions(["notifications"],origin=URL)
+    q.get_by_role("button",name="Enable",exact=True).click()
+    expect(q.get_by_role("button",name="Disable",exact=True)).to_be_visible()
+    q.get_by_role("button",name="Disable",exact=True).click()
+    expect(q.get_by_role("button",name="Enable",exact=True)).to_be_visible()
     q.get_by_role("combobox").nth(1).select_option("fa")
     q.get_by_role("combobox").nth(0).select_option("dark")
     assert q.locator("html").get_attribute("dir")=="rtl"
@@ -148,6 +222,12 @@ with sync_playwright() as pw:
     expect(p.get_by_role("button", name="Try again")).to_be_visible(timeout=15000)
     assert not p.get_by_text("Hello back!", exact=True).count(), "private data cached in offline shell"
     owner.set_offline(False)
+    # Sign out cleans all pending/draft state for this authenticated user.
+    q.get_by_role("button",name="تنظیمات",exact=True).click()
+    uid=q.request.get(URL+"/api/v1/me").json()["id"]
+    q.get_by_role("button",name="خروج",exact=True).click()
+    expect(q.get_by_role("heading",name="خوش برگشتی")).to_be_visible()
+    assert q.evaluate("""uid => new Promise(resolve=>{const r=indexedDB.open('gochat-private-v1',1);r.onsuccess=()=>{const d=r.result;const x=d.transaction('account').objectStore('account').get(uid);x.onsuccess=()=>{resolve(x.result===undefined);d.close()};};})""",uid), "local state remained after signout"
     assert not errors, errors
-    print("PASS: owner setup, invitation, two browser sessions, live messaging, replies, edits, deletion, reactions, read state, search, members, history reload, Persian/RTL, theme and desktop/mobile overflow")
+    print("PASS: owner setup, invitation, three browser sessions, text, file/image, voice recording, offline retry/drafts, profile, replies, edits, deletion, reactions, read state, search, group members, history reload, Persian/RTL, theme and desktop/mobile overflow")
     browser.close()

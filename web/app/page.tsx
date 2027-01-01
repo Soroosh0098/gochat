@@ -1,6 +1,22 @@
 "use client";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
 import {
+  MediaAttachment,
+  FilePreview,
+  VoiceRecorder,
+  uploadFile,
+  maxFileSize,
+  humanSize,
+  type Attachment,
+} from "./attachments";
+import {
+  loadLocal,
+  saveLocal,
+  clearLocal,
+  clearAllLocal,
+  type Pending,
+} from "./local-state";
+import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
@@ -23,6 +39,8 @@ import {
   MessageSquarePlus,
   Moon,
   Plus,
+  Paperclip,
+  Bell,
   Search,
   Send,
   Settings2,
@@ -34,13 +52,20 @@ import {
   X,
 } from "lucide-react";
 
-type User = { id: string; username: string; name: string; role: string };
+type User = {
+  id: string;
+  username: string;
+  name: string;
+  role: string;
+  bio?: string;
+};
 type Chat = {
   id: string;
   kind: "direct" | "group";
   title: string;
   preview: string;
   previewDeleted?: boolean;
+  previewKind?: string;
   updatedAt: number;
   unread: number;
   readThrough: number;
@@ -60,15 +85,10 @@ type Msg = {
   editedAt?: number;
   deletedAt?: number;
   reactions?: { emoji: string; count: number; mine: number }[];
+  attachment?: Attachment;
 };
 type Person = { id: string; username: string; name: string };
-type Pending = {
-  chat: string;
-  clientId: string;
-  body: string;
-  replyTo?: number;
-};
-type ChatMember = Person & { role: "admin" | "member" };
+type ChatMember = Person & { role: "admin" | "member"; bio?: string };
 const emojis = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 type Theme = "light" | "dark" | "system";
 type InstallEvent = Event & {
@@ -78,6 +98,35 @@ type InstallEvent = Event & {
 
 const words = {
   en: {
+    outbox_full: "Too many pending messages. Retry or discard some first.",
+    profileSaved: "Profile saved",
+    attach: "Attach a file (up to 12 MB)",
+    download: "Download",
+    voice: "Record voice message",
+    voiceNote: "Voice message",
+    stop: "Stop recording",
+    recording: "Recording",
+    file_too_large: "Files must be 12 MB or smaller.",
+    storage_quota: "Attachment storage quota reached.",
+    unsupported_audio: "This recording format is not supported.",
+    voice_unavailable:
+      "Microphone or voice recording is unavailable. Check your browser permissions.",
+    queued: "Queued offline. Will retry when connected.",
+    discard: "Discard local retry",
+    uploading: "Uploading",
+    savingLocal: "Saving to outbox",
+    storage_unavailable:
+      "Local storage unavailable. Pending messages may not survive closing the app.",
+    profile: "Edit profile",
+    bio: "About me",
+    notifications: "Browser notifications",
+    notifyHint:
+      "While GoChat is open. Notifications never show message contents.",
+    enable: "Enable",
+    disable: "Disable",
+    notifyDenied: "Notifications are blocked or unavailable in this browser.",
+    newMessages: "You have new GoChat messages.",
+
     reply: "Reply",
     edit: "Edit message",
     delete: "Delete message",
@@ -188,6 +237,35 @@ const words = {
     unauthorized: "Session expired. Please sign in again.",
   },
   fa: {
+    outbox_full:
+      "پیام‌های زیادی در صف انتظار است؛ ابتدا برخی را ارسال یا حذف کنید.",
+    profileSaved: "پروفایل ذخیره شد",
+    attach: "پیوست فایل (حداکثر ۱۲ مگابایت)",
+    download: "دانلود",
+    voice: "ضبط پیام صوتی",
+    voiceNote: "پیام صوتی",
+    stop: "پایان ضبط",
+    recording: "در حال ضبط",
+    file_too_large: "حجم فایل باید حداکثر ۱۲ مگابایت باشد.",
+    storage_quota: "سهمیهٔ ذخیره‌سازی فایل پر شده است.",
+    unsupported_audio: "فرمت ضبط صوت پشتیبانی نمی‌شود.",
+    voice_unavailable:
+      "میکروفن یا ضبط صدا در دسترس نیست. مجوز مرورگر را بررسی کنید.",
+    queued: "در صف آفلاین؛ پس از اتصال دوباره تلاش می‌شود.",
+    discard: "حذف از صف ارسال محلی",
+    uploading: "در حال بارگذاری",
+    savingLocal: "ذخیره در صف ارسال",
+    storage_unavailable:
+      "حافظهٔ محلی در دسترس نیست. پیام‌های در صف ممکن است پس از بستن برنامه باقی نمانند.",
+    profile: "ویرایش پروفایل",
+    bio: "دربارهٔ من",
+    notifications: "اعلان‌های مرورگر",
+    notifyHint: "هنگام باز بودن گوچت؛ بدون نمایش محتوای پیام.",
+    enable: "فعال‌کردن",
+    disable: "غیرفعال‌کردن",
+    notifyDenied: "اعلان‌ها در این مرورگر مسدود یا غیرفعال هستند.",
+    newMessages: "پیام جدیدی در گوچت دارید.",
+
     reply: "پاسخ",
     edit: "ویرایش پیام",
     delete: "حذف پیام",
@@ -427,6 +505,28 @@ export default function Home() {
     [chatMembers, setChatMembers] = useState<ChatMember[]>([]),
     [addUsername, setAddUsername] = useState(""),
     [membersLoading, setMembersLoading] = useState(false);
+  const [pickedFile, setPickedFile] = useState<{
+      file: File;
+      kind: "file" | "voice";
+    } | null>(null),
+    [recording, setRecording] = useState(false),
+    [uploadProgress, setUploadProgress] = useState<Record<string, number>>({}),
+    [pendingErrors, setPendingErrors] = useState<Record<string, string>>({}),
+    [storing, setStoring] = useState<string[]>([]),
+    [loadedLocal, setLoadedLocal] = useState(""),
+    [storageFailed, setStorageFailed] = useState(false),
+    [profileSaved, setProfileSaved] = useState(false),
+    [profileName, setProfileName] = useState(""),
+    [profileBio, setProfileBio] = useState(""),
+    [notifyEnabled, setNotifyEnabled] = useState(false);
+  const localOwner = useRef(""),
+    fileInput = useRef<HTMLInputElement>(null),
+    uploadControllers = useRef(new Map<string, AbortController>()),
+    unreadSnapshot = useRef<Record<string, number> | null>(null),
+    notifyRef = useRef(false),
+    languageRef = useRef<Lang>("en");
+  notifyRef.current = notifyEnabled;
+  languageRef.current = lang;
   const loadedStart = useRef<Record<string, number>>({});
   const serverRevisions = useRef<Record<string, number>>({}),
     syncedRevision = useRef<Record<string, number>>({});
@@ -442,6 +542,7 @@ export default function Home() {
     lastRead = useRef<Record<string, number>>({}),
     cursor = useRef<Record<string, number>>({}),
     sendBusy = useRef(new Set<string>()),
+    storingRef = useRef(new Set<string>()),
     refreshPending = useRef(false);
   const active = chats.find((c) => c.id === selected);
   function errorText(s: string) {
@@ -471,6 +572,23 @@ export default function Home() {
     localStorage.setItem("gochat-theme", theme);
   }, [theme]);
   const reset = useCallback(() => {
+    const previous = activeUser.current?.id;
+    if (previous) void clearLocal(previous).catch(() => {});
+    for (const controller of uploadControllers.current.values())
+      controller.abort();
+    uploadControllers.current.clear();
+    localOwner.current = "";
+    unreadSnapshot.current = null;
+    setLoadedLocal("");
+    setStorageFailed(false);
+    setPendingErrors({});
+    storingRef.current.clear();
+    setStoring([]);
+    setUploadProgress({});
+    setPickedFile(null);
+    setRecording(false);
+    setNotifyEnabled(false);
+    notifyRef.current = false;
     generation.current++;
     activeUser.current = null;
     selectedRef.current = "";
@@ -506,25 +624,107 @@ export default function Home() {
   const onAuth = useCallback((u: User) => {
     generation.current++;
     activeUser.current = u;
+    unreadSnapshot.current = null;
     setUser(u);
     setScreen("chat");
     setForm({ username: "", name: "", password: "", token: "" });
     setError("");
   }, []);
+  useEffect(() => {
+    if (!user?.id) return;
+    const id = user.id;
+    let stopped = false;
+    localOwner.current = id;
+    setLoadedLocal("");
+    setStorageFailed(false);
+    try {
+      setNotifyEnabled(localStorage.getItem("gochat-notify:" + id) === "1");
+    } catch {}
+    loadLocal(id)
+      .then((v) => {
+        if (!stopped && localOwner.current === id) {
+          setDrafts(v.drafts);
+          setPending(v.pending);
+        }
+      })
+      .catch(() => {
+        if (!stopped) setStorageFailed(true);
+      })
+      .finally(() => {
+        if (!stopped && localOwner.current === id) setLoadedLocal(id);
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [user?.id]);
+  useEffect(() => {
+    if (!user?.id || loadedLocal !== user.id || localOwner.current !== user.id)
+      return;
+    void saveLocal(user.id, { drafts, pending }).catch(() =>
+      setStorageFailed(true),
+    );
+  }, [user?.id, loadedLocal, drafts, pending]);
+  async function toggleNotifications() {
+    if (!user) return;
+    if (notifyEnabled) {
+      setNotifyEnabled(false);
+      localStorage.removeItem("gochat-notify:" + user.id);
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      setError("notifyDenied");
+      return;
+    }
+    try {
+      const p = await Notification.requestPermission();
+      if (p !== "granted") {
+        setError("notifyDenied");
+        return;
+      }
+      localStorage.setItem("gochat-notify:" + user.id, "1");
+      setNotifyEnabled(true);
+    } catch {
+      setError("notifyDenied");
+    }
+  }
+  async function saveProfile(e: FormEvent) {
+    e.preventDefault();
+    setActBusy(true);
+    setError("");
+    const gen = generation.current;
+    try {
+      const next = await api<User>("me/profile", {
+        name: profileName,
+        bio: profileBio,
+      });
+      if (gen !== generation.current) return;
+      activeUser.current = next;
+      setUser(next);
+      setProfileSaved(true);
+      void refreshChats();
+    } catch (e) {
+      if (gen === generation.current) setError((e as Error).message);
+    } finally {
+      if (gen === generation.current) setActBusy(false);
+    }
+  }
   const boot = useCallback(async () => {
     setScreen("loading");
     setError("");
     try {
       const status = await api<{ needsSetup: boolean }>("status");
       if (status.needsSetup) {
+        void clearAllLocal().catch(() => {});
         setScreen("setup");
         return;
       }
       try {
         onAuth(await api<User>("me"));
       } catch (e) {
-        if ((e as Error).message === "unauthorized") setScreen("login");
-        else throw e;
+        if ((e as Error).message === "unauthorized") {
+          void clearAllLocal().catch(() => {});
+          setScreen("login");
+        } else throw e;
       }
     } catch {
       setScreen("error");
@@ -562,6 +762,40 @@ export default function Home() {
         requestId === chatRefreshSeq.current
       ) {
         setChats(v);
+        const oldUnread = unreadSnapshot.current;
+        unreadSnapshot.current = Object.fromEntries(
+          v.map((c) => [c.id, c.unread]),
+        );
+        if (
+          oldUnread &&
+          notifyRef.current &&
+          typeof Notification !== "undefined" &&
+          Notification.permission === "granted" &&
+          document.visibilityState === "hidden" &&
+          v.some((c) => c.unread > (oldUnread[c.id] || 0))
+        ) {
+          const text = words[languageRef.current].newMessages;
+          void navigator.serviceWorker
+            ?.getRegistration()
+            .then((reg) => {
+              if (reg)
+                void reg
+                  .showNotification("GoChat", {
+                    body: text,
+                    tag: "gochat-unread",
+                    icon: "/icon-192.png",
+                  })
+                  .catch(() => {});
+              else
+                try {
+                  new Notification("GoChat", {
+                    body: text,
+                    tag: "gochat-unread",
+                  });
+                } catch {}
+            })
+            .catch(() => {});
+        }
         serverRevisions.current = Object.fromEntries(
           v.map((c) => [c.id, c.revision]),
         );
@@ -748,6 +982,8 @@ export default function Home() {
   const choose = useCallback(
     (id: string) => {
       selectedRef.current = id;
+      setPickedFile(null);
+      setRecording(false);
       messageEpoch.current++;
       delete loadedStart.current[id];
       delete syncedRevision.current[id];
@@ -781,15 +1017,32 @@ export default function Home() {
       end.current?.scrollIntoView({ block: "end", behavior: "instant" });
   }, [messages.length, loadingOlder]);
   async function sendPending(item: Pending) {
-    if (sendBusy.current.has(item.clientId)) return;
+    if (
+      sendBusy.current.has(item.clientId) ||
+      storingRef.current.has(item.clientId)
+    )
+      return;
     const gen = generation.current;
     sendBusy.current.add(item.clientId);
     setSending((v) => [...v, item.clientId]);
+    setPendingErrors((v) => ({ ...v, [item.clientId]: "" }));
+    const controller = new AbortController();
+    if (item.file) uploadControllers.current.set(item.clientId, controller);
     try {
-      const msg = await api<Msg>(
-        "chats/" + encodeURIComponent(item.chat) + "/messages",
-        { body: item.body, clientId: item.clientId, replyTo: item.replyTo },
-      );
+      const msg = item.file
+        ? await uploadFile<Msg>(
+            item.chat,
+            { ...item, file: item.file },
+            (n) => {
+              if (gen === generation.current)
+                setUploadProgress((v) => ({ ...v, [item.clientId]: n }));
+            },
+            controller.signal,
+          )
+        : await api<Msg>(
+            "chats/" + encodeURIComponent(item.chat) + "/messages",
+            { body: item.body, clientId: item.clientId, replyTo: item.replyTo },
+          );
       if (gen !== generation.current) return;
       setPending((v) => v.filter((x) => x.clientId !== item.clientId));
       if (selectedRef.current === item.chat)
@@ -802,30 +1055,82 @@ export default function Home() {
     } catch (e) {
       if (gen !== generation.current) return;
       if ((e as Error).message === "unauthorized") reset();
+      else
+        setPendingErrors((v) => ({
+          ...v,
+          [item.clientId]: (e as Error).message,
+        }));
     } finally {
+      uploadControllers.current.delete(item.clientId);
       sendBusy.current.delete(item.clientId);
-      if (gen === generation.current)
+      if (gen === generation.current) {
         setSending((v) => v.filter((x) => x !== item.clientId));
+        setUploadProgress((v) => {
+          const next = { ...v };
+          delete next[item.clientId];
+          return next;
+        });
+      }
     }
   }
   function send(e?: FormEvent) {
     e?.preventDefault();
     if (editing) {
-      if (editText.trim())
+      if (editText.trim() || editing.attachment)
         void actOnMessage(editing, "edit", { body: editText.trim() });
       return;
     }
-    if (!selected || !drafts[selected]?.trim()) return;
-    const item = {
+    if (
+      !selected ||
+      recording ||
+      loadedLocal !== user?.id ||
+      (!drafts[selected]?.trim() && !pickedFile)
+    )
+      return;
+    if (
+      pending.length >= 100 ||
+      (pickedFile && pending.filter((p) => p.file).length >= 6)
+    ) {
+      setError("outbox_full");
+      return;
+    }
+    const item: Pending = {
       chat: selected,
-      body: drafts[selected].trim(),
+      body: (drafts[selected] || "").trim(),
       clientId: crypto.randomUUID(),
       replyTo: replying?.id,
+      file: pickedFile?.file,
+      kind: pickedFile?.kind,
     };
+    storingRef.current.add(item.clientId);
+    setStoring((v) => [...v, item.clientId]);
     setReplying(null);
-    setDrafts((v) => ({ ...v, [selected]: "" }));
-    setPending((v) => [...v, item]);
-    void sendPending(item);
+    setPickedFile(null);
+    const nextDrafts = { ...drafts, [selected]: "" },
+      nextPending = [...pending, item];
+    setDrafts(nextDrafts);
+    setPending(nextPending);
+    const id = user?.id;
+    if (id)
+      void saveLocal(id, { drafts: nextDrafts, pending: nextPending })
+        .catch(() => setStorageFailed(true))
+        .finally(() => {
+          storingRef.current.delete(item.clientId);
+          if (activeUser.current?.id === id) {
+            setStoring((v) => v.filter((x) => x !== item.clientId));
+            if (navigator.onLine) void sendPending(item);
+          }
+        });
+  }
+  function pickFile(f: File, kind: "file" | "voice" = "file") {
+    if (!selectedRef.current || editing) return;
+    if (!f.size || f.size > maxFileSize) {
+      setError(f.size ? "file_too_large" : "invalid_input");
+      return;
+    }
+    setError("");
+    setPickedFile({ file: f, kind });
+    composer.current?.focus();
   }
   async function actOnMessage(m: Msg, action: string, fields: object = {}) {
     if (!selected || messageBusy !== null) return;
@@ -848,7 +1153,11 @@ export default function Home() {
             : x.replyTo === changed.id
               ? {
                   ...x,
-                  replyBody: changed.body.slice(0, 160),
+                  replyBody: (
+                    changed.body ||
+                    changed.attachment?.name ||
+                    ""
+                  ).slice(0, 160),
                   replyDeleted: !!changed.deletedAt,
                 }
               : x,
@@ -971,13 +1280,21 @@ export default function Home() {
     }
   }
   useEffect(() => {
-    if (!connected) return;
-    for (const p of pending)
-      if (!sendBusy.current.has(p.clientId))
-        void sendPending(
-          p,
-        ); /* Retry when connectivity is restored, not every React render. */ // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected]);
+    if (!connected || !loadedLocal || loadedLocal !== user?.id) return;
+    const owner = loadedLocal,
+      queued = [...pending];
+    let cancelled = false;
+    void (async () => {
+      for (const p of queued) {
+        if (cancelled || activeUser.current?.id !== owner) break;
+        if (!sendBusy.current.has(p.clientId)) await sendPending(p);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [connected, loadedLocal]); // Retry after hydration and reconnect, not on every keystroke.
+
   useEffect(() => {
     if (modal !== "new") return;
     let stop = false;
@@ -1019,6 +1336,9 @@ export default function Home() {
     setError("");
   }
   function openSettings() {
+    setProfileSaved(false);
+    setProfileName(user?.name || "");
+    setProfileBio(user?.bio || "");
     setModal("settings");
     setError("");
     setInvite("");
@@ -1060,6 +1380,8 @@ export default function Home() {
     setActBusy(true);
     try {
       await api("logout", {});
+      const id = activeUser.current?.id;
+      if (id) await clearLocal(id).catch(() => {});
       reset();
     } catch (e) {
       setError((e as Error).message);
@@ -1388,7 +1710,9 @@ export default function Home() {
                   <span dir="auto">
                     {c.previewDeleted
                       ? t("deleted")
-                      : c.preview || t("noMessages")}
+                      : c.previewKind === "voice"
+                        ? t("voiceNote")
+                        : c.preview || t("noMessages")}
                   </span>
                 </div>
                 <div className="chat-meta">
@@ -1561,6 +1885,13 @@ export default function Home() {
                           >
                             {m.deletedAt ? t("deleted") : m.body}
                           </p>
+                          {!m.deletedAt && m.attachment && (
+                            <MediaAttachment
+                              chat={selected}
+                              file={m.attachment}
+                              download={t("download")}
+                            />
+                          )}
                           {!m.deletedAt && !!m.reactions?.length && (
                             <div className="reaction-row">
                               {m.reactions.map((r) => (
@@ -1725,18 +2056,54 @@ export default function Home() {
                       <div key={p.clientId} className="message mine pending">
                         <div className="bubble">
                           <p dir="auto">{p.body}</p>
-                          {sending.includes(p.clientId) ? (
+                          {p.file && (
+                            <div className="pending-file">
+                              <Paperclip size={16} />
+                              <span dir="auto">
+                                {p.file.name} · {humanSize(p.file.size)}
+                              </span>
+                            </div>
+                          )}
+                          {storing.includes(p.clientId) ? (
                             <small>
                               <Spin />
-                              {t("waiting")}
+                              {t("savingLocal")}
+                            </small>
+                          ) : sending.includes(p.clientId) ? (
+                            <small>
+                              <Spin />
+                              {p.file
+                                ? t("uploading") +
+                                  " " +
+                                  (uploadProgress[p.clientId] || 0) +
+                                  "%"
+                                : t("waiting")}
                             </small>
                           ) : (
-                            <button
-                              className="retry"
-                              onClick={() => void sendPending(p)}
-                            >
-                              {t("failed")}
-                            </button>
+                            <div className="row wrap-actions">
+                              <button
+                                className="retry"
+                                onClick={() => void sendPending(p)}
+                              >
+                                {!connected
+                                  ? t("queued")
+                                  : pendingErrors[p.clientId]
+                                    ? errorText(pendingErrors[p.clientId]) +
+                                      " · " +
+                                      t("retry")
+                                    : t("failed")}
+                              </button>
+                              <button
+                                className="small-action"
+                                onClick={() =>
+                                  setPending((v) =>
+                                    v.filter((x) => x.clientId !== p.clientId),
+                                  )
+                                }
+                              >
+                                {t("discard")}
+                              </button>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -1757,7 +2124,10 @@ export default function Home() {
               <div className="compose-context">
                 <div>
                   <b>{t(editing ? "edit" : "reply")}</b>
-                  <span dir="auto">{(editing || replying)?.body}</span>
+                  <span dir="auto">
+                    {(editing || replying)?.body ||
+                      (editing || replying)?.attachment?.name}
+                  </span>
                 </div>
                 <button
                   className="icon"
@@ -1771,7 +2141,73 @@ export default function Home() {
                 </button>
               </div>
             )}
-            <form className="composer" onSubmit={send}>
+            {storageFailed && (
+              <div className="local-warning" role="status">
+                {t("storage_unavailable")}
+              </div>
+            )}
+            {pickedFile && !editing && (
+              <FilePreview
+                file={pickedFile.file}
+                voice={pickedFile.kind === "voice"}
+                cancel={t("cancel")}
+                onCancel={() => setPickedFile(null)}
+              />
+            )}
+            <form
+              className="composer"
+              onSubmit={send}
+              onDragOver={(e) => {
+                if (!editing && !recording) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (!editing && !recording) {
+                  e.preventDefault();
+                  const f = e.dataTransfer.files[0];
+                  if (f) pickFile(f);
+                }
+              }}
+            >
+              {!editing && (
+                <>
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    className="hidden-input"
+                    tabIndex={-1}
+                    aria-label={t("attach")}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) pickFile(f);
+                      e.target.value = "";
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="icon attach-button"
+                    disabled={recording || loadedLocal !== user?.id}
+                    title={t("attach")}
+                    aria-label={t("attach")}
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    <Paperclip size={22} />
+                  </button>
+                  <VoiceRecorder
+                    key={selected}
+                    disabled={!!pickedFile || loadedLocal !== user?.id}
+                    onRecording={setRecording}
+                    onFile={(f) => pickFile(f, "voice")}
+                    onError={setError}
+                    labels={{
+                      voice: t("voice"),
+                      stop: t("stop"),
+                      cancel: t("cancel"),
+                      recording: t("recording"),
+                    }}
+                  />
+                </>
+              )}
+
               <textarea
                 ref={composer}
                 rows={1}
@@ -1779,6 +2215,13 @@ export default function Home() {
                 dir="auto"
                 aria-label={t("newMessage")}
                 placeholder={t("newMessage")}
+                disabled={recording || loadedLocal !== user?.id}
+                onPaste={(e) => {
+                  if (!editing && !recording && e.clipboardData.files[0]) {
+                    e.preventDefault();
+                    pickFile(e.clipboardData.files[0]);
+                  }
+                }}
                 value={editing ? editText : drafts[selected] || ""}
                 onChange={(e) =>
                   editing
@@ -1801,8 +2244,11 @@ export default function Home() {
                 className="send"
                 disabled={
                   editing
-                    ? !editText.trim() || messageBusy !== null
-                    : !drafts[selected]?.trim()
+                    ? (!editText.trim() && !editing.attachment) ||
+                      messageBusy !== null
+                    : recording ||
+                      loadedLocal !== user?.id ||
+                      (!drafts[selected]?.trim() && !pickedFile)
                 }
                 title={t(editing ? "save" : "send")}
                 aria-label={t(editing ? "save" : "send")}
@@ -1981,7 +2427,7 @@ export default function Home() {
                   {searchResults.map((m) => (
                     <div key={m.id} className="search-result">
                       <b dir="auto">{m.senderName}</b>
-                      <p dir="auto">{m.body}</p>
+                      <p dir="auto">{m.body || m.attachment?.name}</p>
                       <small>
                         {new Date(m.createdAt).toLocaleString(
                           lang === "fa" ? "fa-IR" : "en",
@@ -2013,6 +2459,11 @@ export default function Home() {
                           <small dir="ltr">
                             @{m.username} · {t(m.role)}
                           </small>
+                          {m.bio && (
+                            <small className="member-bio" dir="auto">
+                              {m.bio}
+                            </small>
+                          )}
                         </span>
                         {active?.kind === "group" &&
                           chatMembers.find((x) => x.id === user?.id)?.role ===
@@ -2078,6 +2529,61 @@ export default function Home() {
                       {t(user?.role === "owner" ? "admin" : "member")}
                     </p>
                   </div>
+                </div>
+                <form className="form profile-form" onSubmit={saveProfile}>
+                  <b>{t("profile")}</b>
+                  <label>
+                    {t("name")}
+                    <input
+                      value={profileName}
+                      maxLength={80}
+                      required
+                      onChange={(e) => {
+                        setProfileName(e.target.value);
+                        setProfileSaved(false);
+                      }}
+                    />
+                  </label>
+                  <label>
+                    {t("bio")}
+                    <textarea
+                      value={profileBio}
+                      rows={2}
+                      maxLength={240}
+                      onChange={(e) => {
+                        setProfileBio(e.target.value);
+                        setProfileSaved(false);
+                      }}
+                    />
+                  </label>
+                  <Button
+                    className="secondary"
+                    busy={actBusy}
+                    disabled={
+                      !profileName.trim() ||
+                      (profileName.trim() === user?.name &&
+                        profileBio.trim() === (user?.bio || ""))
+                    }
+                  >
+                    <Pencil size={16} />
+                    {t("save")}
+                  </Button>
+                  {profileSaved && (
+                    <small role="status" className="profile-saved">
+                      <Check size={15} />
+                      {t("profileSaved")}
+                    </small>
+                  )}
+                </form>
+                <div className="setting-section">
+                  <div>
+                    <b>{t("notifications")}</b>
+                    <small>{t("notifyHint")}</small>
+                  </div>
+                  <Button className="secondary" onClick={toggleNotifications}>
+                    <Bell size={17} />
+                    {t(notifyEnabled ? "disable" : "enable")}
+                  </Button>
                 </div>
                 <div className="setting-item">
                   <span>{t("theme")}</span>

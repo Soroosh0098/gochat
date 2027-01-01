@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.2.0).** Core messaging is implemented; additional everyday features are under development; this is not yet a production-ready or end-to-end-encrypted release. The roadmap below describes planned features.
+> **Status: development preview (v0.3.0).** Core messaging is implemented; additional everyday features are under development; this is not yet a production-ready or end-to-end-encrypted release. The roadmap below describes planned features.
 
 ## Product vision
 
@@ -53,7 +53,7 @@ MIT. See [LICENSE](LICENSE).
 
 ## Development preview: build and run
 
-The v0.2.0 implementation includes owner setup, invite-only accounts, password
+The v0.3.0 implementation includes owner setup, invite-only accounts, password
 hashing, cookie sessions, direct and group text messaging, conversation-scoped
 permissions, durable SQLite history, idempotent send retry, WebSocket sync,
 unread counts, read indicators based on recipient read cursors, replies, editing,
@@ -63,10 +63,11 @@ add/remove members; new members can read earlier group history. A single check
 means stored by the server, not delivery to a device; a double check means all
 current other members have marked that message as read. Deleted messages retain
 a tombstone and retry fingerprint, and old backups may retain previous content.
-The initial PWA includes public-shell caching; presence/typing, forwarding, push,
-persistent offline outbox, attachment and voice-note flows, and E2EE remain planned.
+The PWA includes public-shell caching, per-account IndexedDB draft and pending-send persistence, authenticated file/image messages (12 MiB each), voice notes recorded locally before explicit sending, recipient-scoped downloads, upload progress, editable name/bio, and opt-in content-free browser notifications while the app is open. The local outbox remains on the device until sent or explicitly discarded, and is cleared on sign-out/session expiration; fetched chat history and attachments are not cached by the service worker. Presence/typing, forwarding, push while the app is closed, higher-volume/resumable uploads and E2EE remain planned.
 
-Upgrading from v0.1.0 creates additional tables without changing existing
+Attachment data is stored transactionally in the persistent SQLite database for this small-server preview. Limits: 12 MiB per file, 1 GiB per uploader and 4 GiB total live attachment bytes; three simultaneous attachment operations are allowed. The old pages of the database/WAL and backups can retain deleted bytes. The authenticated attachment endpoint never renders active file types inline. Browser voice recording requires an HTTPS origin (or localhost), microphone permission and a supported MediaRecorder audio format. The app does not record without an explicit user action.
+
+Upgrading from v0.1.0 or v0.2.0 creates additional tables without changing existing
 message IDs, users or sessions. Back up the SQLite database consistently before
 upgrading (stop the service or use SQLite’s backup API; do not copy a live
 WAL database in isolation).

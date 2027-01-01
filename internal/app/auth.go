@@ -27,6 +27,7 @@ type User struct {
 	Username string `json:"username"`
 	Name     string `json:"name"`
 	Role     string `json:"role"`
+	Bio      string `json:"bio"`
 }
 type credentials struct {
 	Username string `json:"username"`
@@ -183,7 +184,7 @@ func (a *App) createAccount(w http.ResponseWriter, r *http.Request, c credential
 		a.internal(w, err)
 		return
 	}
-	a.startSession(w, r, User{id, c.Username, c.Name, role})
+	a.startSession(w, r, User{ID: id, Username: c.Username, Name: c.Name, Role: role})
 }
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	if !a.limit(r, "login", 12, time.Minute) {
@@ -204,7 +205,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-hashSlots }()
 	var u User
 	var hash string
-	err := a.db.QueryRowContext(r.Context(), "SELECT id,username,name,role,password FROM users WHERE username=?", strings.ToLower(strings.TrimSpace(c.Username))).Scan(&u.ID, &u.Username, &u.Name, &u.Role, &hash)
+	err := a.db.QueryRowContext(r.Context(), "SELECT u.id,u.username,u.name,u.role,u.password,COALESCE(p.bio,'') FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.username=?", strings.ToLower(strings.TrimSpace(c.Username))).Scan(&u.ID, &u.Username, &u.Name, &u.Role, &hash, &u.Bio)
 	if err != nil && !checkRow(err) {
 		a.internal(w, err)
 		return
@@ -247,7 +248,7 @@ func (a *App) auth(next authed) http.HandlerFunc {
 		}
 		h := digest(c.Value)
 		var u User
-		e = a.db.QueryRowContext(r.Context(), "SELECT u.id,u.username,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?", h, time.Now().Unix()).Scan(&u.ID, &u.Username, &u.Name, &u.Role)
+		e = a.db.QueryRowContext(r.Context(), "SELECT u.id,u.username,u.name,u.role,COALESCE(p.bio,'') FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN user_profiles p ON p.user_id=u.id WHERE s.token_hash=? AND s.expires_at>?", h, time.Now().Unix()).Scan(&u.ID, &u.Username, &u.Name, &u.Role, &u.Bio)
 		if errors.Is(e, sql.ErrNoRows) {
 			fail(w, 401, "unauthorized")
 			return

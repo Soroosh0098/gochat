@@ -32,7 +32,8 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 	defer tx.Rollback()
 	var sender, body string
 	var deleted int64
-	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted)
+	var hasFile bool
+	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0),EXISTS(SELECT 1 FROM message_attachments f WHERE f.message_id=m.id AND f.content IS NOT NULL) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted, &hasFile)
 	if checkRow(err) {
 		fail(w, 404, "not_found")
 		return
@@ -54,7 +55,7 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 		if deleted == 0 {
 			if v.Action == "edit" {
 				v.Body = strings.TrimSpace(v.Body)
-				if v.Body == "" || utf8.RuneCountInString(v.Body) > 8000 {
+				if (v.Body == "" && !hasFile) || utf8.RuneCountInString(v.Body) > 8000 {
 					fail(w, 400, "invalid_input")
 					return
 				}
@@ -120,6 +121,7 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 type ChatMember struct {
 	Person
 	Role string `json:"role"`
+	Bio  string `json:"bio"`
 }
 
 func (a *App) chatMembers(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -127,7 +129,7 @@ func (a *App) chatMembers(w http.ResponseWriter, r *http.Request, u User, _ stri
 	if !a.member(w, r, u, id) {
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND EXISTS(SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=?) ORDER BY m.role,u.username`, id, u.ID)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,COALESCE(p.bio,'') FROM members m JOIN users u ON u.id=m.user_id LEFT JOIN user_profiles p ON p.user_id=u.id WHERE m.conversation_id=? AND EXISTS(SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=?) ORDER BY m.role,u.username`, id, u.ID)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -136,7 +138,7 @@ func (a *App) chatMembers(w http.ResponseWriter, r *http.Request, u User, _ stri
 	res := []ChatMember{}
 	for rows.Next() {
 		var m ChatMember
-		if err = rows.Scan(&m.ID, &m.Username, &m.Name, &m.Role); err != nil {
+		if err = rows.Scan(&m.ID, &m.Username, &m.Name, &m.Role, &m.Bio); err != nil {
 			a.internal(w, err)
 			return
 		}

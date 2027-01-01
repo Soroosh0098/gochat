@@ -28,7 +28,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer a.Close()
-	s := &http.Server{Addr: env("GOCHAT_ADDR", "127.0.0.1:8080"), Handler: a.Handler(web.Assets()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	s := &http.Server{Addr: env("GOCHAT_ADDR", "127.0.0.1:8080"), Handler: a.Handler(web.Assets()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 120 * time.Second, WriteTimeout: 150 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	stop, done := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer done()
 	go func() {

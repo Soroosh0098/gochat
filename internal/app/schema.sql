@@ -48,3 +48,16 @@ CREATE TABLE IF NOT EXISTS conversation_revisions (
  conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
  revision INTEGER NOT NULL
 );
+-- v0.3: small, bounded attachment payloads live in the durable SQLite database.
+-- The message, attachment and retry fingerprint commit atomically.
+CREATE TABLE IF NOT EXISTS message_attachments (
+ id TEXT PRIMARY KEY,
+ message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+ filename TEXT NOT NULL, mime TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('file','image','voice')),
+ size INTEGER NOT NULL CHECK(size>0 AND size<=12582912), digest TEXT NOT NULL,
+ content BLOB
+);
+CREATE TABLE IF NOT EXISTS user_profiles (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ bio TEXT NOT NULL DEFAULT ''
+);
