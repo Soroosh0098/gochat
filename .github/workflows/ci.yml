@@ -138,6 +138,32 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/calls_smoke.py
+      - name: Smoke test embedded TURN-only WebRTC with real inbound RTP
+        run: |
+          export GOCHAT_ORIGIN=http://localhost:8797
+          export GOCHAT_ADDR=127.0.0.1:8797
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          export GOCHAT_TEST_URL="$GOCHAT_ORIGIN"
+          export GOCHAT_RELAY_IP="$(hostname -I | awk '{print $1}')"
+          test -n "$GOCHAT_RELAY_IP"
+          export GOCHAT_RELAY_PORT=3478
+          export GOCHAT_CALLS_SCREENSHOT=/tmp/gochat-call-relay
+          export GOCHAT_CALLS_FORCE_RELAY=1
+          unset GOCHAT_ICE_SERVERS GOCHAT_TURN_SECRET GOCHAT_CALLS_SIGNALING_ONLY
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/calls_smoke.py
+      - name: Archive verified relayed-call screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: gochat-relayed-call-screenshots
+          path: /tmp/gochat-call-relay-*.png
+          if-no-files-found: error
       - name: Smoke test responsive chat workspace and realtime scroll anchoring
         run: |
           export GOCHAT_ORIGIN=http://localhost:8788

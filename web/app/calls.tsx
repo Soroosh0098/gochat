@@ -54,6 +54,7 @@ type Remote = {
   id: string;
   stream: MediaStream;
   state: RTCPeerConnectionState;
+  route?: "direct" | "relay";
 };
 type Peer = {
   pc: RTCPeerConnection;
@@ -71,6 +72,7 @@ type Peer = {
   requests: number;
   restartRequests: number;
   hasRelay: boolean;
+  route?: "direct" | "relay";
   closed: boolean;
   timeout?: ReturnType<typeof setTimeout>;
   timedOut?: boolean;
@@ -362,6 +364,7 @@ class Runtime {
     return Array.from(this.peers, ([id, p]) => ({
       id,
       stream: p.stream,
+      route: p.route,
       state:
         p.timedOut && p.pc.connectionState !== "connected"
           ? "failed"
@@ -534,6 +537,23 @@ class Runtime {
     if (!p.closed) await this.localDescription(id, p, offer);
     this.scheduleRecovery(id, p, ICE_TIMEOUT, true);
   }
+  // Read only the route type, never candidate IPs, credentials or SDP.
+  // Some browsers omit selected pair statistics; leave the label generic.
+  async updateRoute(p: Peer) {
+    if (p.closed || p.pc.connectionState !== "connected") return;
+    try {
+      const stats = await p.pc.getStats();
+      const rows = [...stats.values()];
+      const transport = rows.find((r) => r.type === "transport" && r.selectedCandidatePairId);
+      const pair = transport ? stats.get(transport.selectedCandidatePairId) :
+        rows.find((r) => r.type === "candidate-pair" && r.state === "succeeded" && (r.nominated || r.selected));
+      const local = pair && stats.get(pair.localCandidateId);
+      const remote = pair && stats.get(pair.remoteCandidateId);
+      if (p.closed || p.pc.connectionState !== "connected" || !local?.candidateType || !remote?.candidateType) return;
+      const route = local.candidateType === "relay" || remote.candidateType === "relay" ? "relay" : "direct";
+      if (p.route !== route) { p.route = route; this.onMedia(); }
+    } catch { /* Optional, local-only diagnostic. */ }
+  }
   async makePeer(id: string, iceServers: RTCIceServer[]) {
     const call = this.id;
     if (!call || this.peers.has(id)) return;
@@ -564,11 +584,13 @@ class Runtime {
     this.scheduleRecovery(id, p);
     pc.onconnectionstatechange = () => {
       if (p.closed) return;
+      if (pc.connectionState !== "connected") p.route = undefined;
       if (pc.connectionState === "connected") {
         if (p.timeout) clearTimeout(p.timeout);
         p.timeout = undefined;
         p.timedOut = false;
         p.reconnecting = false;
+        void this.updateRoute(p);
         if (
           [...this.peers.values()].every(
             (peer) => peer.pc.connectionState === "connected",
@@ -596,6 +618,7 @@ class Runtime {
         p.timeout = undefined;
         p.timedOut = false;
         p.reconnecting = false;
+        void this.updateRoute(p);
         if (
           [...this.peers.values()].every(
             (peer) => peer.pc.connectionState === "connected",
@@ -1324,12 +1347,14 @@ function CallTile({
   stream,
   local,
   state,
+  route,
   lang,
 }: {
   name: string;
   stream?: MediaStream | null;
   local?: boolean;
   state?: string;
+  route?: "direct" | "relay";
   lang: Lang;
 }) {
   const ref = useRef<HTMLVideoElement>(null),
@@ -1355,7 +1380,7 @@ function CallTile({
   const status = local
     ? tx(lang, "You", "شما")
     : state === "connected"
-      ? tx(lang, "Connected", "متصل")
+      ? route === "relay" ? tx(lang, "Connected · relay", "متصل · رله") : route === "direct" ? tx(lang, "Connected · direct", "متصل · مستقیم") : tx(lang, "Connected", "متصل")
       : state === "failed"
         ? tx(lang, "Connection failed", "اتصال ناموفق")
         : state === "disconnected"
@@ -1583,6 +1608,7 @@ export function CallPanel({
               name={p.name}
               stream={m?.stream}
               state={m?.state}
+              route={m?.route}
               lang={lang}
             />
           );

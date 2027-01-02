@@ -6,3 +6,6 @@ The @noble/hashes SHA-256 implementation is distributed under the MIT license;
 its copyright and license text are preserved in licenses/Noble-hashes-MIT.txt.
 QR generation uses qrcode.react / QR Code Generator (ISC / MIT); local decoding
 uses jsQR (Apache-2.0). Their original license notices are preserved under licenses/.
+The optional closed call relay uses Pion TURN, STUN, DTLS, Logging, Transport
+and Randutil (MIT), anet (BSD-3-Clause), and Go x/time (BSD-3-Clause).
+Their license texts are preserved under licenses/.
