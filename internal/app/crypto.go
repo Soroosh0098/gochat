@@ -585,6 +585,7 @@ func (a *App) getEncrypted(w http.ResponseWriter, r *http.Request, u User, _ str
 	case cryptoSlots <- struct{}{}:
 		defer func() { <-cryptoSlots }()
 	default:
+		w.Header().Set("Retry-After", "1")
 		fail(w, 429, "try_again")
 		return
 	}

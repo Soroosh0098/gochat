@@ -89,6 +89,23 @@ function pause(ms:number,signal?:AbortSignal):Promise<void>{
   });
 }
 
+// Ciphertext reads may briefly contend for the server's bounded crypto slots
+// across devices. Retry GET only (never a write or failed authentication),
+// with a finite backoff; cancellation on room/account/trust change still wins.
+export async function fetchEncryptedJSON<T>(url:string,signal?:AbortSignal):Promise<T>{
+  for(let attempt=0;;attempt++){
+    const response=await fetch(url,{credentials:"same-origin",cache:"no-store",signal});
+    const data=await response.json().catch(()=>({error:"error"}));
+    if(response.ok)return data as T;
+    if(response.status!==429||attempt>=3||signal?.aborted)throw Error(data.error||"error");
+    const header=response.headers.get("Retry-After");
+    const seconds=header===null?0:Number(header);
+    const minimum=Number.isFinite(seconds)?Math.max(0,seconds*1000):Math.max(0,Date.parse(header||"")-Date.now());
+    if(Number.isFinite(minimum)&&minimum>8000)throw Error(data.error||"try_again");
+    await pause(Math.max(500*2**attempt,Number.isFinite(minimum)?minimum:0)+Math.floor(Math.random()*250),signal);
+  }
+}
+
 // Ciphertext downloads retry interrupted ranges in memory, then the existing
 // JOSE verification/decryption checks the complete envelope before exposing it.
 export async function fetchResumableBytes(url:string,size:number,signal?:AbortSignal,progress?:(n:number,total:number)=>void,existing?:ResumableDownload){

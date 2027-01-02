@@ -264,7 +264,9 @@ jobs:
           for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/game_social_smoke.py
       - name: Test PWA update and version awareness
-        run: /tmp/gochat-venv/bin/python tests/pwa_update_smoke.py
+        run: |
+          /tmp/gochat-venv/bin/python tests/pwa_update_smoke.py
+          /tmp/gochat-venv/bin/python tests/pwa_authenticated_update_smoke.py
       - name: Smoke test multiplayer games
         shell: bash
         run: |

@@ -1,7 +1,7 @@
 "use client";
 import { uploadResumable } from "./resumable";
 import { type RecoveryEnvelope, recoveryPrivateJWK, sealRecovery, importRecoveryPairs, openRecovery, strongRecoveryPassphrase } from "./key-recovery";
-import { fetchResumableBytes, type ResumableDownload } from "./download";
+import { fetchEncryptedJSON, fetchResumableBytes, type ResumableDownload } from "./download";
 import {
   CompactSign,
   compactVerify,
@@ -502,7 +502,7 @@ export async function decryptMessage(
   const path = "chats/" + encodeURIComponent(chat) + "/encrypted/" + meta.id;
   const envelope = meta.encryptedBytes && meta.encryptedBytes>96*1024
     ? JSON.parse(td.decode(await fetchResumableBytes("/api/v1/"+path,meta.encryptedBytes,signal,progress,transfer))) as GeneralJWE
-    : await api<GeneralJWE>(path,undefined,signal);
+    : await fetchEncryptedJSON<GeneralJWE>("/api/v1/"+path,signal);
   if(!Array.isArray(envelope.recipients)||envelope.recipients.length<1||envelope.recipients.length>200)
     throw new Error("crypto_invalid");
   const ids=envelope.recipients.map(r=>r?.header?.kid);

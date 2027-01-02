@@ -177,9 +177,22 @@ with sync_playwright() as pw:
     fresh_marker="First contact two active devices"
     send(fresh,fresh_marker)
     q.get_by_role("button",name="Back",exact=True).click()
+    # Three profiles can read the same new chat at once. Simulate an actual
+    # transient crypto-slot 429 once; the reader must recover automatically
+    # without a manual Open button or any weakened server security limit.
+    busy_read=[]
+    def transient_busy(route):
+        if not busy_read:
+            busy_read.append(True)
+            route.fulfill(status=429,headers={"Retry-After":"1"},json={"error":"try_again"})
+        else:
+            route.continue_()
+    r.route("**/api/v1/chats/"+new_id+"/encrypted/*",transient_busy)
     row(q,"Fresh Peer",True).click();row(r,"Fresh Peer",True).click()
     expect(secure_body(q,fresh_marker)).to_be_visible(timeout=20000)
     expect(secure_body(r,fresh_marker)).to_be_visible(timeout=20000)
+    assert busy_read, "did not test automatic retry"
+    r.unroute_all(behavior="wait")
     assert len(api(fresh,f"chats/{new_id}/messages"))==1
     # Existing direct created under strict policy still opens its own room.
     # The explicit action creates a separate automatic one, retaining old policy.
@@ -210,7 +223,7 @@ with sync_playwright() as pw:
     send(p,"Must not send after changed key")
     expect(p.get_by_role("dialog",name="Verify chat devices")).to_be_visible(timeout=15000)
     assert len(posts)==count
-    p.unroute(regex,change_key)
+    p.unroute_all(behavior="wait")
     d=p.get_by_role("dialog",name="Verify chat devices")
     d.get_by_role("button",name="Refresh",exact=True).click()
     old=d.locator(".crypto-device").filter(has_text="First Peer").filter(has_not_text="Second Browser")

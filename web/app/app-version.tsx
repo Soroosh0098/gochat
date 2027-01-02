@@ -5,13 +5,14 @@ import { version as APP_VERSION } from "../package.json";
 import "./app-version.css";
 
 type Status = "checking" | "current" | "update" | "unknown";
+export type UpdatePhase = "prepare" | "commit";
 export type AppVersion = {
   status: Status;
   server: string;
   busy: boolean;
   failed: boolean;
   check: () => Promise<void>;
-  update: (beforeReload: () => Promise<boolean>) => Promise<void>;
+  update: (beforeReload: (phase: UpdatePhase) => Promise<boolean>) => Promise<void>;
 };
 
 async function serverVersion(signal: AbortSignal) {
@@ -106,7 +107,7 @@ export function useAppVersion(): AppVersion {
     };
   }, [check]);
 
-  const update = useCallback(async (beforeReload: () => Promise<boolean>) => {
+  const update = useCallback(async (beforeReload: (phase: UpdatePhase) => Promise<boolean>) => {
     if (updating.current || !alive.current) return;
     updating.current = true;
     setBusy(true);
@@ -117,7 +118,7 @@ export function useAppVersion(): AppVersion {
       const target = await serverVersion(controller.signal);
       if (!alive.current) return;
       setServer(target);
-      if (!await beforeReload()) throw new Error("unsaved");
+      if (!await beforeReload("prepare")) return;
       let reg = registration.current;
       if (!reg && "serviceWorker" in navigator && window.isSecureContext)
         reg = await navigator.serviceWorker.getRegistration() || null;
@@ -153,7 +154,7 @@ export function useAppVersion(): AppVersion {
       const last = new AbortController();
       const lastTimeout = setTimeout(() => last.abort(), 5000);
       try { await serverVersion(last.signal); } finally { clearTimeout(lastTimeout); }
-      if (!await beforeReload()) throw new Error("unsaved");
+      if (!await beforeReload("commit")) return;
       window.location.reload();
     } catch {
       if (alive.current) setFailed(true);
@@ -183,8 +184,8 @@ const words = {
     failed: "به‌روزرسانی انجام نشد. اتصال یا ذخیرهٔ پیش‌نویس را بررسی کنید و دوباره تلاش کنید.",
   },
 };
-export function AppVersionPanel({ lang, app, blocked, beforeReload, compact = false }: {
-  lang: "en" | "fa"; app: AppVersion; blocked: boolean; beforeReload: () => Promise<boolean>; compact?: boolean;
+export function AppVersionPanel({ lang, app, blocked, draftNotice, beforeReload, compact = false }: {
+  lang: "en" | "fa"; app: AppVersion; blocked: string; draftNotice?: string; beforeReload: (phase: UpdatePhase) => Promise<boolean>; compact?: boolean;
 }) {
   const t = words[lang];
   if (compact && app.status !== "update") return null;
@@ -200,11 +201,12 @@ export function AppVersionPanel({ lang, app, blocked, beforeReload, compact = fa
       {app.server && <span>{t.server}: <b dir="ltr">v{app.server}</b></span>}
     </div>
     <div className="app-version-actions">
-      {app.status === "update" && <button className="app-update-action" disabled={blocked || app.busy}
+      {app.status === "update" && <button className="app-update-action" disabled={!!blocked || app.busy}
         onClick={() => void app.update(beforeReload)}>{app.busy ? <LoaderCircle className="spin" size={16}/> : <ArrowDownToLine size={16}/>} {t.apply}</button>}
       {!compact && <button className="app-version-check" disabled={app.busy || app.status === "checking"} onClick={() => void app.check()}><RefreshCw size={15}/>{t.check}</button>}
     </div>
-    {app.status === "update" && blocked && <small>{t.wait}</small>}
+    {app.status === "update" && blocked && <small role="status">{blocked}</small>}
+    {app.status === "update" && !blocked && draftNotice && <small>{draftNotice}</small>}
     {app.failed && <small role="alert">{t.failed}</small>}
   </section>;
 }

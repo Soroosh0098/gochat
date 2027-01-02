@@ -7,7 +7,7 @@ import {SafetyPanel,BlockedUsers,type SafetyTarget} from "./safety-panel";
 import {ChatPreferencesPanel,ScheduledMessagesPanel,PollComposer,PollCard,type Poll,type ChatPreferences} from "./messaging-more";
 import "./presence.css";
 import { cancelResumable } from "./resumable";
-import { useAppVersion, AppVersionPanel, AppVersionLabel } from "./app-version";
+import { useAppVersion, AppVersionPanel, AppVersionLabel, type UpdatePhase } from "./app-version";
 import { NotificationOptIn, NotificationStatus, browserNotificationState, rememberNotificationChoice } from "./notification-opt-in";
 import { SettingsWorkspace, ContactShare, type SettingsSection } from "./settings-workspace";
 import ContactQRInput from "./contact-qr";
@@ -1020,19 +1020,56 @@ export default function Home() {
     Object.fromEntries(
       Object.entries(v).filter(([id]) => !knownSecure.current.has(id)),
     );
-  const updateBlocked = Boolean(calls.room || calls.busy || modal==="scheduleMessage"||modal==="createPoll"||modal==="chatPreferences"||busy || (modal==="forward"&&!!forwardSource?.clear) || actBusy || recording || sealing || sending.length || storing.length || pickedFile || editing ||
-    Object.entries(drafts).some(([id, value]) => value.trim() && knownSecure.current.has(id)));
-  const updateSnapshot = useRef({ blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending });
-  updateSnapshot.current = { blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending };
-  async function beforeUpdateReload() {
-    const current = updateSnapshot.current;
-    if (current.blocked) return false;
-    if (current.userID) {
-      if (current.loadedLocal !== current.userID) return false;
-      try { await saveDrafts(current.userID, current.drafts); }
-      catch { return false; }
+  // Updating can never silently lose an in-memory encrypted draft. Such
+  // drafts may belong to a different, currently hidden conversation. The
+  // user can explicitly confirm discarding them without persisting plaintext.
+  // In-flight work and unsaved management forms still block a reload.
+  const updateBlocked = calls.room || calls.busy
+    ? (lang==="fa"?"ابتدا تماس را پایان دهید.":"End the active call before updating.")
+    : recording || sealing || sending.length || storing.length || pickedFile?.optimizing
+      ? (lang==="fa"?"منتظر پایان ضبط، رمزنگاری، ارسال یا ذخیره بمانید.":"Wait for recording, encryption, sending or saving to finish.")
+      : busy || actBusy || messageBusy!==null
+        ? (lang==="fa"?"منتظر پایان عملیات جاری بمانید.":"Wait for the current operation to finish.")
+        : modal==="scheduleMessage" || modal==="createPoll" || modal==="chatPreferences" || modal==="forward"
+          ? (lang==="fa"?"ابتدا فرم باز را ببندید.":"Close the open form before updating.")
+          : user?.id && loadedLocal!==user.id
+            ? (lang==="fa"?"منتظر بارگذاری داده‌های محلی بمانید.":"Wait for local data to load.")
+            : "";
+  const privateDrafts=Object.entries(drafts).filter(([id,value])=>value.trim()&&knownSecure.current.has(id)).sort(([a],[b])=>a.localeCompare(b));
+  const draftNotice=privateDrafts.length||pickedFile||editing
+    ? (lang==="fa"?"پیش‌نویس‌های رمزنگاری‌شده یا فایل‌های ارسال‌نشده فقط با تأیید شما هنگام به‌روزرسانی حذف می‌شوند.":"Unsent encrypted drafts or selected files are lost on reload only if you confirm.")
+    : "";
+  const updateSnapshot = useRef({ blocked:updateBlocked, userID:user?.id||"", loadedLocal, drafts:persistDrafts(drafts), privateDrafts, pending, pickedFile, editing:editing?.id||0, editText:editing?editText:"" });
+  updateSnapshot.current={blocked:updateBlocked,userID:user?.id||"",loadedLocal,drafts:persistDrafts(drafts),privateDrafts,pending,pickedFile,editing:editing?.id||0,editText:editing?editText:""};
+  const updateConsent=useRef<typeof updateSnapshot.current|null>(null);
+  const sameTransient=(a:typeof updateSnapshot.current,b:typeof updateSnapshot.current)=>
+    a.userID===b.userID && a.pickedFile===b.pickedFile && a.editing===b.editing && a.editText===b.editText &&
+    JSON.stringify(a.privateDrafts)===JSON.stringify(b.privateDrafts);
+  async function beforeUpdateReload(phase:UpdatePhase) {
+    if(phase==="prepare")updateConsent.current=null;
+    const current=updateSnapshot.current;
+    if(current.blocked)return false;
+    if((current.privateDrafts.length||current.pickedFile||current.editing)&&
+      (!updateConsent.current||!sameTransient(current,updateConsent.current))){
+      const count=current.privateDrafts.length;
+      const prompt=lang==="fa"
+        ? `با به‌روزرسانی، ${count} پیش‌نویس رمزنگاری‌شده و هر فایل یا ویرایش ارسال‌نشده از بین می‌رود. پیام‌های ارسال‌شده، صف ذخیره‌شده و کلیدها حفظ می‌شوند. ادامه می‌دهید؟`
+        : `Updating reloads GoChat and discards ${count} unsent encrypted draft(s) and any selected file or unsaved edit. Sent messages, the saved outbox and encryption keys are preserved. Continue?`;
+      if(!window.confirm(prompt))return false;
+      updateConsent.current=current;
     }
-    return true;
+    if(current.userID){
+      if(current.loadedLocal!==current.userID)return false;
+      // Save only non-secure drafts, then verify that pending messages have
+      // actually reached IndexedDB; a failed earlier write cannot be ignored.
+      await saveDrafts(current.userID,current.drafts);
+      const durable=await loadLocal(current.userID);
+      if(current.pending.some(item=>!durable.pending.some(saved=>saved.clientId===item.clientId&&saved.chat===item.chat)))throw Error("unsaved");
+    }
+    const latest=updateSnapshot.current;
+    return !latest.blocked&&sameTransient(current,latest)&&
+      JSON.stringify(current.drafts)===JSON.stringify(latest.drafts)&&
+      current.pending.map(p=>p.clientId).join(",")===latest.pending.map(p=>p.clientId).join(",");
   }
   function errorText(s: string) {
     return s && s in words[lang]
@@ -2597,7 +2634,7 @@ export default function Home() {
                   )}
                 </>
               )}
-              <AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} compact />
+              <AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} draftNotice={draftNotice} beforeReload={beforeUpdateReload} compact />
               <AppVersionLabel />
               <p className="privacy">
                 <LockKeyhole size={13} />
@@ -2651,7 +2688,7 @@ export default function Home() {
       </aside>
       <aside className="sidebar">
         {secureContext === false && <div className="http-mode-warning" role="status">{t("insecureHTTP")}</div>}
-        <AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} compact />
+        <AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} draftNotice={draftNotice} beforeReload={beforeUpdateReload} compact />
         <header className="sidebar-head">
           <div>
             <p className="eyebrow">
@@ -2856,7 +2893,7 @@ export default function Home() {
             </header>
             {lowBandwidth&&<button type="button" className="data-mode-active" onClick={openSettings}>{t("dataActive")} · {t("dataMode")}</button>}
             {secureContext === false && <div className="http-mode-warning" title={t("insecureHTTP")}>{lang === "fa" ? "اتصال HTTP، بدون رمزنگاری مسیر" : "HTTP connection, not encrypted in transit"}</div>}
-            <div className="app-version-mobile-only"><AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} compact /></div>
+            <div className="app-version-mobile-only"><AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} draftNotice={draftNotice} beforeReload={beforeUpdateReload} compact /></div>
             {activeSecure && (
               <div className="secure-banner">
                 <LockKeyhole size={15} />
@@ -3998,6 +4035,7 @@ export default function Home() {
                         lang={lang}
                         app={appVersion}
                         blocked={updateBlocked}
+                        draftNotice={draftNotice}
                         beforeReload={beforeUpdateReload}
                       />
                       {installEvent && (

@@ -27,6 +27,16 @@ delivered, and may be reviewed/canceled. New plaintext-only scheduling and
 poll creation cannot be offered without a separate ciphertext-aware design.
 Game events and call/signaling metadata are not encrypted chat message content.
 
+## Update and reliability fixes
+
+Ciphertext reads that temporarily contend for the server crypto slots retry
+automatically with bounded backoff; authentication and key failures are not
+bypassed. An encrypted draft in another conversation no longer disables the
+PWA update button. Updating asks for explicit confirmation before discarding
+unsent encrypted drafts or attachments, checks that the outbox is durable,
+and leaves stored messages, session and encryption identity intact. Actual
+in-flight operations still prevent a reload, with a concrete explanation.
+
 ## Stronger protocol qualification
 
 The follow-on design should qualify a maintained implementation of MLS
