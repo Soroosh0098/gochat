@@ -1,4 +1,5 @@
 "use client";
+import { ResumableDownload } from "./download";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MediaViewer, safeDecryptedMime } from "./attachments";
 import {
@@ -636,6 +637,7 @@ export function SecureContent({
   crypto,
   onVerify,
   onForward,
+  lowBandwidth=false,
 }: {
   lang: Lang;
   chat: string;
@@ -643,19 +645,27 @@ export function SecureContent({
   crypto: CryptoState;
   onVerify: () => void;
   onForward?: (clear:ClearMessage)=>void;
+  lowBandwidth?:boolean;
 }) {
   const t = (k: Key) => labels[lang][k],
     [clear, setClear] = useState<ClearMessage | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [requested, setRequested] = useState(false),
-    [visible, setVisible] = useState(false);
+    [visible, setVisible] = useState(false),
+    [retry, setRetry] = useState(0),
+    [received,setReceived]=useState(0);
+  const partial=useRef<ResumableDownload|null>(null);
   const placeholder = useRef<HTMLDivElement>(null);
   const sender = crypto.directory?.devices.find(
     (d) => d.id === meta.senderDeviceId,
   );
   const trusted = !!sender && isTrusted(sender, crypto.local, crypto.pins),
-    small = (meta.encryptedBytes || 0) <= 96 * 1024;
+    small = (meta.encryptedBytes || 0) <= (lowBandwidth?24:96) * 1024;
+  useEffect(()=>{
+    partial.current?.release();partial.current=null;setReceived(0);
+    return()=>{partial.current?.release();partial.current=null;};
+  },[chat,meta.id,meta.encryptedBytes,crypto.local?.id,sender?.fingerprint,trusted]);
   useEffect(() => {
     if (!small || visible || !placeholder.current) return;
     if (!window.IntersectionObserver) {
@@ -690,10 +700,13 @@ export function SecureContent({
       return;
     const local = crypto.local,
       pins = crypto.pins;
+    const bytes=meta.encryptedBytes||0;
+    if(bytes>96*1024&&!partial.current)partial.current=new ResumableDownload("/api/v1/chats/"+encodeURIComponent(chat)+"/encrypted/"+meta.id,bytes);
+    const transfer=partial.current||undefined;
     setBusy(true);
     sequential(() =>
       alive
-        ? decryptMessage(local, chat, meta, sender, pins, controller.signal)
+        ? decryptMessage(local, chat, meta, sender, pins, controller.signal,transfer,(n)=>{if(alive)setReceived(n)})
         : Promise.reject(new Error("cancelled")),
     )
       .then((v) => {
@@ -717,6 +730,8 @@ export function SecureContent({
     trusted,
     requested,
     visible,
+    small,
+    retry,
     chat,
   ]); // eslint-disable-line react-hooks/exhaustive-deps
   if (clear)
@@ -736,7 +751,7 @@ export function SecureContent({
     return (
       <div className="secure-locked">
         <LoaderCircle className="spin" size={17} />
-        {t("decrypting")}
+        {t("decrypting")}{(meta.encryptedBytes||0)>96*1024&&<> · {Math.round(received*100/(meta.encryptedBytes||1))}%</>}
       </div>
     );
   return (
@@ -744,14 +759,14 @@ export function SecureContent({
       <LockKeyhole size={17} />
       <div>
         <b>{t("locked")}</b>
-        {error && <small>{cryptoError(lang, error)}</small>}
+        {error && <small>{cryptoError(lang, error)}{partial.current&&partial.current.offset>0&&<> · {Math.round(partial.current.offset*100/(meta.encryptedBytes||1))}%</>}</small>}
       </div>
       {!trusted || !crypto.local ? (
         <button className="small-action" onClick={onVerify}>
           {t("verify")}
         </button>
-      ) : !requested && (!small || !visible) ? (
-        <button className="small-action" onClick={() => setRequested(true)}>
+      ) : error || (!requested && (!small || !visible)) ? (
+        <button className="small-action" onClick={() => {setRequested(true);setRetry(v=>v+1);}}>
           {t("decrypt")}
         </button>
       ) : null}

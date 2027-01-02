@@ -1,5 +1,6 @@
 "use client";
 import "./media.css";
+import { ResumableDownload, saveDownload } from "./download";
 import { multipartPayload, uploadResumable } from "./resumable";
 import { useEffect, useId, useRef, useState } from "react";
 import {
@@ -47,6 +48,13 @@ const mediaLabels = {
     retry: "Try again",
     video: "Video",
     audio: "Audio",
+    loadMedia: "Load media",
+    pauseDownload: "Pause download",
+    resumeDownload: "Resume download",
+    cancelDownload: "Cancel download",
+    downloading: "Downloading",
+    pausedDownload: "Download paused. Resume when your connection is ready.",
+    failedDownload: "Download interrupted. You can resume.",
   },
   fa: {
     open: "نمایش تصویر",
@@ -56,6 +64,13 @@ const mediaLabels = {
     retry: "تلاش دوباره",
     video: "ویدیو",
     audio: "صوت",
+    loadMedia: "بارگیری رسانه",
+    pauseDownload: "توقف موقت دانلود",
+    resumeDownload: "ادامه دانلود",
+    cancelDownload: "لغو دانلود",
+    downloading: "در حال دانلود",
+    pausedDownload: "دانلود متوقف شده است؛ بعداً ادامه دهید.",
+    failedDownload: "دانلود قطع شد؛ می‌توانید آن را ادامه دهید.",
   },
 };
 const images = [
@@ -183,6 +198,8 @@ export function MediaViewer({
   download,
   lang = "en",
   legacy = true,
+  lowBandwidth = false,
+  resumable = false,
 }: {
   url: string;
   downloadURL: string;
@@ -194,13 +211,49 @@ export function MediaViewer({
   download: string;
   lang?: Lang;
   legacy?: boolean;
+  lowBandwidth?: boolean;
+  resumable?: boolean;
 }) {
   const t = mediaLabels[lang],
     id = useId();
   const mode = kind || mediaKind(type, legacy ? name : "", voice);
   const [failed, setFailed] = useState(false),
     [retry, setRetry] = useState(0),
-    [open, setOpen] = useState(false);
+    [open, setOpen] = useState(false),
+    [requested,setRequested]=useState(false),
+    [downloadState,setDownloadState]=useState<"idle"|"running"|"paused"|"failed">("idle"),
+    [received,setReceived]=useState(0);
+  const transfer=useRef<ResumableDownload|null>(null),
+    downloadAbort=useRef<AbortController|null>(null),
+    transferGeneration=useRef(0);
+  const showMedia=!lowBandwidth||requested;
+  useEffect(()=>{
+    transferGeneration.current++;
+    downloadAbort.current?.abort();transfer.current?.release();transfer.current=null;
+    setRequested(false);setReceived(0);setDownloadState("idle");
+    return()=>{transferGeneration.current++;downloadAbort.current?.abort();transfer.current?.release();transfer.current=null;};
+  },[downloadURL]);
+  async function beginDownload(){
+    if(!resumable||downloadAbort.current)return;
+    const generation=transferGeneration.current;
+    const source=transfer.current||(transfer.current=new ResumableDownload(downloadURL,size));
+    const controller=new AbortController();downloadAbort.current=controller;setDownloadState("running");
+    try{
+      const data=await source.run(controller.signal,(n)=>{if(generation===transferGeneration.current)setReceived(n)});
+      if(generation!==transferGeneration.current||controller.signal.aborted)return;
+      saveDownload(data,name); source.release();transfer.current=null;setReceived(0);setDownloadState("idle");
+    }catch{
+      if(generation===transferGeneration.current){setReceived(source.offset);setDownloadState(controller.signal.aborted?"paused":"failed");}
+    }finally{if(downloadAbort.current===controller)downloadAbort.current=null;}
+  }
+  function cancelDownload(){
+    transferGeneration.current++;downloadAbort.current?.abort();downloadAbort.current=null;
+    transfer.current?.release();transfer.current=null;setReceived(0);setDownloadState("idle");
+  }
+  const intercept=(e:React.MouseEvent<HTMLAnchorElement>)=>{
+    if(!resumable||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+    e.preventDefault();void beginDownload();
+  };
   const dialog = useRef<HTMLDialogElement>(null),
     trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -224,7 +277,8 @@ export function MediaViewer({
   }
   return (
     <div className="media-attachment">
-      {mode === "image" && !failed && (
+      {!showMedia && mode!=="file" && <button type="button" className="secondary media-load" onClick={()=>setRequested(true)}>{t.loadMedia} · {humanSize(size)}</button>}
+      {showMedia && mode === "image" && !failed && (
         <button
           className="media-image-trigger"
           ref={trigger}
@@ -246,7 +300,7 @@ export function MediaViewer({
           </span>
         </button>
       )}
-      {mode === "audio" && !failed && (
+      {showMedia && mode === "audio" && !failed && (
         <audio
           key={retry}
           controls
@@ -256,7 +310,7 @@ export function MediaViewer({
           onError={() => setFailed(true)}
         />
       )}
-      {mode === "video" && !failed && (
+      {showMedia && mode === "video" && !failed && (
         <video
           key={retry}
           controls
@@ -267,7 +321,7 @@ export function MediaViewer({
           onError={() => setFailed(true)}
         />
       )}
-      {failed && (
+      {showMedia && failed && (
         <div className="media-error" role="status">
           <span>{mode === "image" ? t.imageFailed : t.failed}</span>
           <button
@@ -308,6 +362,7 @@ export function MediaViewer({
                 className="icon"
                 href={downloadURL}
                 download={name}
+                onClick={intercept}
                 aria-label={download + " " + name}
                 title={download}
               >
@@ -332,6 +387,7 @@ export function MediaViewer({
         className="file-card"
         href={downloadURL}
         download={name}
+        onClick={intercept}
         title={download + " " + name}
       >
         <span className="file-icon">
@@ -353,6 +409,14 @@ export function MediaViewer({
         </span>
         <Download size={18} />
       </a>
+      {downloadState!=="idle"&&<div className="media-transfer" role="status">
+        <span>{downloadState==="running"?t.downloading:downloadState==="paused"?t.pausedDownload:t.failedDownload} · {Math.round(received*100/size)}%</span>
+        <progress value={received} max={size}/>
+        <div className="row">
+          {downloadState==="running"?<button type="button" className="secondary" onClick={()=>downloadAbort.current?.abort()}>{t.pauseDownload}</button>:<button type="button" className="secondary" onClick={()=>void beginDownload()}>{t.resumeDownload}</button>}
+          <button type="button" className="secondary" onClick={cancelDownload}>{t.cancelDownload}</button>
+        </div>
+      </div>}
     </div>
   );
 }
@@ -362,11 +426,13 @@ export function MediaAttachment({
   file,
   download,
   lang = "en",
+  lowBandwidth = false,
 }: {
   chat: string;
   file: Attachment;
   download: string;
   lang?: Lang;
+  lowBandwidth?:boolean;
 }) {
   const url = attachmentURL(chat, file.id);
   return (
@@ -379,6 +445,8 @@ export function MediaAttachment({
       size={file.size}
       download={download}
       lang={lang}
+      lowBandwidth={lowBandwidth}
+      resumable
     />
   );
 }

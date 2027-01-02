@@ -454,7 +454,8 @@ func (a *App) getAttachment(w http.ResponseWriter, r *http.Request, u User, _ st
 	var f Attachment
 	var data []byte
 	var timestamp int64
-	err := a.db.QueryRowContext(r.Context(), `SELECT f.id,f.filename,f.mime,f.kind,f.size,f.content,m.created_at FROM message_attachments f JOIN messages m ON m.id=f.message_id JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE f.id=? AND m.conversation_id=? AND f.content IS NOT NULL AND COALESCE(d.deleted_at,0)=0`, u.ID, r.PathValue("file"), r.PathValue("id")).Scan(&f.ID, &f.Name, &f.Mime, &f.Kind, &f.Size, &data, &timestamp)
+	var digest string
+	err := a.db.QueryRowContext(r.Context(), `SELECT f.id,f.filename,f.mime,f.kind,f.size,f.content,m.created_at,f.digest FROM message_attachments f JOIN messages m ON m.id=f.message_id JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE f.id=? AND m.conversation_id=? AND f.content IS NOT NULL AND COALESCE(d.deleted_at,0)=0`, u.ID, r.PathValue("file"), r.PathValue("id")).Scan(&f.ID, &f.Name, &f.Mime, &f.Kind, &f.Size, &data, &timestamp, &digest)
 	if checkRow(err) {
 		fail(w, 404, "not_found")
 		return
@@ -481,6 +482,11 @@ func (a *App) getAttachment(w http.ResponseWriter, r *http.Request, u User, _ st
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(mode, map[string]string{"filename": f.Name}))
 	w.Header().Set("Cache-Control", "private, no-store")
+	// Immutable content hash; ServeContent validates ranges and If-Range after
+	// membership/deletion checks on every request.
+	if len(digest) == 64 {
+		w.Header().Set("ETag", strconv.Quote(digest))
+	}
 	// An attachment opened directly cannot execute scripts or navigate its parent.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")

@@ -457,11 +457,13 @@ async function api<T>(path: string, body?: object): Promise<T> {
   if (!res.ok) throw Error(data.error || "error");
   return data as T;
 }
-export function useGames(user: string) {
+export function useGames(user: string, lowBandwidth=false) {
   const [rooms, setRooms] = useState<Room[]>([]),
     [loading, setLoading] = useState(false);
   const ref = useRef(user);
   ref.current = user;
+  const lowRef=useRef(lowBandwidth);
+  lowRef.current=lowBandwidth;
   const seq = useRef(0);
   const seenAlerts=useRef<{user:string;keys:Set<string>}|null>(null);
   const refresh = useCallback(async () => {
@@ -495,14 +497,16 @@ export function useGames(user: string) {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const sync = () => {
       clearTimeout(timeout);
-      timeout = setTimeout(() => void refresh(), 250);
+      timeout = setTimeout(() => void refresh(), lowRef.current?800:250);
     };
     window.addEventListener("gochat-sync", sync);
-    const timer = setInterval(() => void refresh(), 15000);
+    let timer:ReturnType<typeof setTimeout>;
+    const poll=()=>{timer=setTimeout(()=>{void refresh();poll();},lowRef.current?60000:15000);};
+    poll();
     return () => {
       window.removeEventListener("gochat-sync", sync);
       clearTimeout(timeout);
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [user, refresh]);
   return { rooms, loading, refresh };

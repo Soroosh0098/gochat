@@ -184,7 +184,22 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	for i := range out {
 		out[i].OnlineCount = presence[out[i].ID].OnlineCount
 	}
-	reply(w, 200, out)
+	// Conditional authenticated metadata reads reduce transfer on polling and
+	// receipt/presence-only websocket notifications. Never cache on disk/CDNs.
+	raw, err := json.Marshal(out)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	etag := strconv.Quote(bodyHash(u.ID + ":" + string(raw)))
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, no-store")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(raw)
 }
 
 type chatInput struct {

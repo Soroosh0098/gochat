@@ -11,3 +11,15 @@ Each implementation is tracked independently of deployment and external security
 
 No production account or real chat data is needed for regression tests. All
 deployment steps must preserve existing chats and encryption key compatibility.
+
+## Next milestones (v1.2–v1.7)
+
+- **v1.2 — Low bandwidth:** adaptive local media optimization with an original-file option, resumable downloads, incremental synchronization, and connection status. No unrequested media downloads or decrypted-history caching.
+- **v1.3 — Messaging:** scheduled messages, polls, mentions, folders and archived conversations, per-chat notifications, local encrypted-message search.
+- **v1.4 — Calls:** private/group voice and video, screen sharing, audio-only fallback, administrator-configurable self-hosted relay. No mandatory external signaling provider.
+- **v1.5 — Security:** review established forward-secure encryption approaches, strengthen verification and optional encrypted recovery, document residual risks; obtain independent external review before describing encryption as audited.
+- **v1.6 — Administration:** moderation, storage quotas, user reporting, metrics and disaster-recovery tests; respect encrypted-chat privacy.
+- **v1.7 — Games:** Chess, Checkers, Battleship, Dots and Boxes, Ludo, Dominoes, Persian Scattergories, Mafia, Pictionary, Quiz Battle, friend-scoped matchmaking and competition, reconnect-safe authoritative game state and rich accessible portrait/landscape interaction. No real-money gaming.
+
+Each version is tested, released and deployed in sequence. Do not mark the
+next phase complete before its own checks and production health pass.

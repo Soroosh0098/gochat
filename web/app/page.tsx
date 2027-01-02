@@ -1,4 +1,7 @@
 "use client";
+import {useBandwidth,type BandwidthMode} from "./network-mode";
+import {canOptimizeMedia,optimizeMedia} from "./media-optimize";
+import "./network-mode.css";
 import Admin from "./admin";
 import "./presence.css";
 import { cancelResumable } from "./resumable";
@@ -323,6 +326,23 @@ const words = {
     groups: "Groups",
     private: "Private",
     connection: "Connection",
+    dataMode: "Data saver",
+    dataAuto: "Automatic",
+    dataOn: "Always on",
+    dataOff: "Off",
+    dataHint: "Limits background requests and waits for you to load media. Automatic uses available network hints and sync latency.",
+    dataActive: "Data saver active",
+    slowConnection: "Slow connection",
+    reconnecting: "Reconnecting",
+    offlineConnection: "Offline",
+    goodConnection: "Connected",
+    optimizingMedia: "Preparing smaller media",
+    originalMedia: "Original file",
+    smallerMedia: "Optimized file",
+    attachmentQuality: "Attachment quality",
+    compressionHint: "Optimized locally, before sending or encryption. You can keep the original.",
+    originalTooLarge: "Original exceeds the file limit; select the optimized file if it fits.",
+
     settingsHint: "Make GoChat yours.",
     admin: "Administrator",
     member: "Member",
@@ -530,6 +550,23 @@ const words = {
     groups: "گروه‌ها",
     private: "خصوصی",
     connection: "اتصال",
+    dataMode: "صرفه‌جویی در مصرف اینترنت",
+    dataAuto: "خودکار",
+    dataOn: "همیشه روشن",
+    dataOff: "خاموش",
+    dataHint: "درخواست‌های پس‌زمینه را کاهش می‌دهد و رسانه را فقط با انتخاب شما بارگیری می‌کند؛ حالت خودکار از وضعیت شبکه و زمان همگام‌سازی استفاده می‌کند.",
+    dataActive: "حالت کم‌مصرف فعال",
+    slowConnection: "اتصال کند",
+    reconnecting: "در حال اتصال مجدد",
+    offlineConnection: "آفلاین",
+    goodConnection: "متصل",
+    optimizingMedia: "آماده‌سازی رسانه کم‌حجم‌تر",
+    originalMedia: "فایل اصلی",
+    smallerMedia: "فایل بهینه‌شده",
+    attachmentQuality: "کیفیت فایل پیوست",
+    compressionHint: "بهینه‌سازی روی دستگاه و قبل از ارسال یا رمزنگاری انجام می‌شود. می‌توانید نسخه اصلی را نگه دارید.",
+    originalTooLarge: "نسخهٔ اصلی از سقف حجم مجاز بیشتر است؛ در صورت امکان نسخهٔ بهینه را انتخاب کنید.",
+
     settingsHint: "گوچت را شخصی‌سازی کنید.",
     admin: "مدیر",
     member: "عضو",
@@ -656,6 +693,11 @@ async function copyText(value: string) {
 
 export default function Home() {
   const appVersion = useAppVersion();
+  const bandwidth=useBandwidth();
+  const [syncLatency,setSyncLatency]=useState(0);
+  const lowBandwidth=bandwidth.mode==="on"||(bandwidth.mode==="auto"&&(bandwidth.hint||syncLatency>=1800));
+  const lowBandwidthRef=useRef(lowBandwidth);
+  lowBandwidthRef.current=lowBandwidth;
   const [secureContext, setSecureContext] = useState<boolean | null>(null);
   const [lang, setLang] = useState<Lang>("en"),
     [theme, setTheme] = useState<Theme>("system");
@@ -720,7 +762,7 @@ export default function Home() {
   const [adminOpen, setAdminOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
   const [initialGameRoom, setInitialGameRoom] = useState("");
-  const games = useGames(user?.id || "");
+  const games = useGames(user?.id || "",lowBandwidth);
   const inviteCount = games.rooms.filter(
     (r) =>
       (r.status === "invited" && !r.players.find((p) => p.id === user?.id)?.accepted)||(r.status==="active"&&r.turn===r.seat),
@@ -776,6 +818,9 @@ export default function Home() {
   const [pickedFile, setPickedFile] = useState<{
       file: File;
       kind: "file" | "voice";
+      original?:File;
+      optimized?:File;
+      optimizing?:boolean;
     } | null>(null),
     [recording, setRecording] = useState(false),
     [uploadProgress, setUploadProgress] = useState<Record<string, number>>({}),
@@ -796,6 +841,9 @@ export default function Home() {
   notifyRef.current = notifyEnabled;
   languageRef.current = lang;
   const chatsRef = useRef<Chat[]>([]);
+  const metadataCache = useRef(new Map<string,{etag:string;rows:Chat[]}>());
+  const messagesRef=useRef<Msg[]>([]);
+  messagesRef.current=messages;
   const presenceSeq = useRef(0);
   const modalRef = useRef(modal);
   modalRef.current = modal;
@@ -945,6 +993,9 @@ export default function Home() {
     setMessages([]);
     setChats([]);
     chatsRef.current = [];
+    metadataCache.current.clear();
+    messagesRef.current=[];
+    setSyncLatency(0);
     setChatPage(0);
     setDrafts({});
     setPending([]);
@@ -1096,17 +1147,33 @@ export default function Home() {
     const requestId = ++chatRefreshSeq.current;
     const opts = listOptions.current;
     const params = new URLSearchParams({ offset: String(opts.page * 100), q: opts.search.trim(), kind: opts.filter === "all" ? "" : opts.filter });
+    const started=performance.now();
+    const load=async(route:string)=>{
+      const cache=metadataCache.current.get(route);
+      const response=await fetch("/api/v1/"+route,{credentials:"same-origin",cache:"no-store",
+        headers:cache?.etag?{"If-None-Match":cache.etag}:{}});
+      if(response.status===304&&cache)return cache.rows;
+      const data=await response.json().catch(()=>({error:"error"}));
+      if(!response.ok)throw Error(data.error||"error");
+      const rows=data as Chat[],etag=response.headers.get("etag");
+      if(etag&&gen===generation.current&&requestId===chatRefreshSeq.current){
+        const m=metadataCache.current;
+        m.delete(route);m.set(route,{etag,rows});while(m.size>6)m.delete(m.keys().next().value!);
+      }
+      return rows;
+    };
     try {
-      const v = await api<Chat[]>("chats?" + params);
+      const v = await load("chats?" + params);
       const id = selectedRef.current;
       const selectedChat = id && (v.find((c) => c.id === id) ||
-        (await api<Chat[]>("chats?id=" + encodeURIComponent(id)))[0]);
+        (await load("chats?id=" + encodeURIComponent(id)))[0]);
       if (
         gen === generation.current &&
         activeUser.current &&
         requestId === chatRefreshSeq.current &&
         opts.page === listOptions.current.page && opts.search === listOptions.current.search && opts.filter === listOptions.current.filter
       ) {
+        setSyncLatency(old=>old?Math.round(old*.7+(performance.now()-started)*.3):Math.round(performance.now()-started));
         const all = selectedChat ? [...v, selectedChat] : v;
         for (const c of all) if (c.encrypted) knownSecure.current.add(c.id);
         chatsRef.current = v;
@@ -1214,7 +1281,18 @@ export default function Home() {
       const controller = new AbortController();
       messageRequest.current = controller;
       try {
-        const next = await api<Msg[]>("chats/" + encodeURIComponent(id) + "/messages" + (before ? "?before=" + before : ""), undefined, controller.signal);
+        const base="chats/"+encodeURIComponent(id)+"/messages";
+        const fetched=syncedLatest.current[id]||0;
+        const deltaEligible=!navigate&&before===undefined&&syncedRevision.current[id]===revision&&fetched>0&&latest>=fetched;
+        let delta=deltaEligible;
+        let next:Msg[];
+        if(delta){
+          // For unchanged revision, new messages are append-only. A read receipt
+          // can be retried without refetching old messages. Large backlogs fall
+          // back to the latest bounded page, never an unbounded catch-up loop.
+          next=latest>fetched?await api<Msg[]>(base+"?after="+fetched,undefined,controller.signal):[];
+          if(next.length===100&&(next.at(-1)?.id||0)<latest){delta=false;next=await api<Msg[]>(base,undefined,controller.signal);}
+        }else next=await api<Msg[]>(base+(before?"?before="+before:""),undefined,controller.signal);
         if (
           gen !== generation.current ||
           selectedRef.current !== id ||
@@ -1228,10 +1306,23 @@ export default function Home() {
           return true;
         }
         syncedRevision.current[id] = revision;
-        if (before === undefined) syncedLatest.current[id] = latest;
-        setHasOlder(next.length === 100);
-        setMessages(next);
-        const max = next.at(-1)?.id || 0;
+        const actualMax=next.at(-1)?.id||0;
+        if (before===undefined) syncedLatest.current[id]=delta?Math.max(fetched,actualMax):actualMax;
+        if(delta){
+          // A send may already have inserted the same message optimistically.
+          if(next.length){
+            setMessages(previous=>{
+              const map=new Map(previous.map(m=>[m.id,m]));
+              for(const m of next)map.set(m.id,m);
+              return [...map.values()].sort((a,b)=>a.id-b.id).slice(-100);
+            });
+            if(messagesRef.current.length+next.length>100||next.length===100)setHasOlder(true);
+          }
+        }else{
+          setHasOlder(next.length===100);
+          setMessages(next);
+        }
+        const max = delta?Math.max(fetched,actualMax):actualMax;
         if (before === undefined && max > (lastDelivered.current[id] || 0)) {
           lastDelivered.current[id] = max;
           void api("chats/"+encodeURIComponent(id)+"/delivered", {through:max}).catch(()=>{ delete lastDelivered.current[id]; });
@@ -1280,6 +1371,7 @@ export default function Home() {
       timer: ReturnType<typeof setTimeout>,
       backoff = 500;
     let presenceTimer: ReturnType<typeof setTimeout> | undefined;
+    let dataSyncTimer:ReturnType<typeof setTimeout>|undefined;
     let queued = false;
     const sync = async () => {
       if (closed) return;
@@ -1315,14 +1407,16 @@ export default function Home() {
       socket.onmessage = (event) => {
         try {
           const eventType=JSON.parse(event.data).type;
-          if(eventType==="typing"){window.dispatchEvent(new Event("gochat-typing"));return;}
+          if(eventType==="typing"){if(!lowBandwidthRef.current)window.dispatchEvent(new Event("gochat-typing"));return;}
           if (eventType === "presence") {
-            if (!presenceTimer) presenceTimer = setTimeout(() => { presenceTimer = undefined; if (!closed) void refreshPresence(); }, 180);
+            if (!presenceTimer) presenceTimer = setTimeout(() => { presenceTimer = undefined; if (!closed) void refreshPresence(); }, lowBandwidthRef.current?2500:180);
             return;
           }
         } catch { /* backwards-compatible generic sync */ }
         window.dispatchEvent(new Event("gochat-sync"));
-        void sync();
+        if(lowBandwidthRef.current){
+          if(!dataSyncTimer)dataSyncTimer=setTimeout(()=>{dataSyncTimer=undefined;void sync();},400);
+        }else void sync();
       };
       socket.onerror = () => socket?.close();
       socket.onclose = () => {
@@ -1344,12 +1438,20 @@ export default function Home() {
       if (document.visibilityState === "visible") void sync();
     };
     document.addEventListener("visibilitychange", onVisible);
-    const poll = setInterval(() => void sync(), 15000);
+    let poll:ReturnType<typeof setTimeout>;
+    const schedulePoll=()=>{
+      poll=setTimeout(()=>{
+        if(closed)return;
+        void sync();schedulePoll();
+      },lowBandwidthRef.current&&socket?.readyState===WebSocket.OPEN?60000:15000);
+    };
+    schedulePoll();
     return () => {
       closed = true;
       clearTimeout(timer);
       clearTimeout(presenceTimer);
-      clearInterval(poll);
+      clearTimeout(poll);
+      clearTimeout(dataSyncTimer);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("online",reconnect);
       socket?.close();
@@ -1473,7 +1575,7 @@ export default function Home() {
     return()=>{cancelAnimationFrame(frame);clearTimeout(timer);};
   },[focusID,loadingMessages,loadingOlder,messages]);
   function notifyTyping(chat:string,active:boolean){
-    if(!chat||!navigator.onLine||!activeUser.current)return;
+    if(!chat||!navigator.onLine||!activeUser.current||(active&&lowBandwidthRef.current))return;
     const previous=typingSent.current;
     if(active && previous.chat===chat && Date.now()-previous.at<3000)return;
     if(!active && previous.chat!==chat)return;
@@ -1481,7 +1583,7 @@ export default function Home() {
     void api("chats/"+encodeURIComponent(chat)+"/typing",{active}).catch(()=>{});
   }
   useEffect(()=>{
-    if(!selected||!user?.id)return;
+    if(!selected||!user?.id||lowBandwidth){setTypingPeople([]);return;}
     let live=true;
     const id=selected;
     const refresh=async()=>{
@@ -1491,7 +1593,7 @@ export default function Home() {
     window.addEventListener("gochat-typing",refresh);
     const expiry=setInterval(()=>setTypingPeople(v=>v.filter(x=>x.expiresAt>Date.now())),1000);
     return()=>{live=false;window.removeEventListener("gochat-typing",refresh);clearInterval(expiry);notifyTyping(id,false);};
-  },[selected,user?.id,connected]);
+  },[selected,user?.id,connected,lowBandwidth]);
   function openForward(message:Msg,clear?:ClearMessage){
     if(!selected||message.deletedAt||message.gameInvite||message.secure&&!clear)return;
     setForwardSource({chat:selected,message,clear});setForwardQuery("");setForwardPage(0);setForwardTarget(null);setForwardTargets([]);setError("");setActionMenu(null);setModal("forward");
@@ -1648,6 +1750,8 @@ export default function Home() {
       clearingChats.current.has(selected) ||
       sealBusy.current ||
       recording ||
+      pickedFile?.optimizing ||
+      (pickedFile&&pickedFile.file.size>(activeSecure?maxSecureFile:maxFileSize)) ||
       loadedLocal !== user?.id ||
       (!drafts[selected]?.trim() && !pickedFile)
     )
@@ -1738,18 +1842,20 @@ export default function Home() {
   }
   function pickFile(f: File, kind: "file" | "voice" = "file") {
     if (!selectedRef.current || editing) return;
-    if (!f.size || f.size > (activeSecure ? maxSecureFile : maxFileSize)) {
-      setError(
-        f.size
-          ? activeSecure
-            ? "secure_file_too_large"
-            : "file_too_large"
-          : "invalid_input",
-      );
-      return;
+    const limit=activeSecure?maxSecureFile:maxFileSize;
+    const eligible=canOptimizeMedia(f,kind==="voice");
+    if (!f.size || (f.size>limit&&!eligible)) {
+      setError(f.size?(activeSecure?"secure_file_too_large":"file_too_large"):"invalid_input");return;
     }
     setError("");
-    setPickedFile({ file: f, kind });
+    setPickedFile({file:f,kind,original:eligible?f:undefined,optimizing:eligible});
+    if(eligible){
+      const chat=selectedRef.current,gen=generation.current,preferSmall=lowBandwidth||f.size>limit;
+      void optimizeMedia(f,kind==="voice",lowBandwidth).then(opt=>{
+        if(selectedRef.current!==chat||generation.current!==gen)return;
+        setPickedFile(p=>p?.original===f?{...p,file:opt&&preferSmall&&opt.size<=limit?opt:f,optimized:opt||undefined,optimizing:false}:p);
+      });
+    }
     composer.current?.focus();
   }
   async function actOnMessage(m: Msg, action: string, fields: object = {}) {
@@ -2521,11 +2627,12 @@ export default function Home() {
                 onClick={() => {setInitialGameRoom("");setGamesOpen(true);}}
                 chat
               />
-              <span className="connection">
-                {connected ? <Wifi size={16} /> : <WifiOff size={16} />}
-                <span>{t(connected ? "online" : "offline")}</span>
-              </span>
+              <button type="button" className="connection network-quality" data-quality={!bandwidth.online?"offline":!connected?"slow":bandwidth.hint||syncLatency>=1800?"slow":"good"} title={t(!bandwidth.online?"offlineConnection":!connected?"reconnecting":bandwidth.hint||syncLatency>=1800?"slowConnection":"goodConnection")+(syncLatency?" · "+Math.round(syncLatency)+" ms":"")} aria-label={t("dataMode")} onClick={openSettings}>
+                {connected&&bandwidth.online?<Wifi size={16}/>:<WifiOff size={16}/>}
+                <span>{t(!bandwidth.online?"offlineConnection":!connected?"reconnecting":bandwidth.hint||syncLatency>=1800?"slowConnection":"goodConnection")}</span>
+              </button>
             </header>
+            {lowBandwidth&&<button type="button" className="data-mode-active" onClick={openSettings}>{t("dataActive")} · {t("dataMode")}</button>}
             {secureContext === false && <div className="http-mode-warning" title={t("insecureHTTP")}>{lang === "fa" ? "اتصال HTTP، بدون رمزنگاری مسیر" : "HTTP connection, not encrypted in transit"}</div>}
             <div className="app-version-mobile-only"><AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} compact /></div>
             {activeSecure && (
@@ -2625,6 +2732,7 @@ export default function Home() {
                               chat={selected}
                               meta={m}
                               crypto={deviceCrypto}
+                              lowBandwidth={lowBandwidth}
                               onVerify={() => setCryptoPanel("chat")}
                               onForward={(clear)=>openForward(m,clear)}
                             />
@@ -2642,6 +2750,7 @@ export default function Home() {
                               file={m.attachment}
                               download={t("download")}
                               lang={lang}
+                              lowBandwidth={lowBandwidth}
                             />
                           )}
                           {!m.deletedAt && !!m.reactions?.length && (
@@ -2905,13 +3014,18 @@ export default function Home() {
               </div>
             )}
             {pickedFile && !editing && (
-              <FilePreview
-                file={pickedFile.file}
-                voice={pickedFile.kind === "voice"}
-                cancel={t("cancel")}
-                lang={lang}
-                onCancel={() => setPickedFile(null)}
-              />
+              <div className="optimized-attachment">
+                <FilePreview file={pickedFile.file} voice={pickedFile.kind==="voice"} cancel={t("cancel")} lang={lang} onCancel={()=>setPickedFile(null)}/>
+                {pickedFile.optimizing?<small className="optimize-status"><Spin/>{t("optimizingMedia")}</small>:pickedFile.original&&pickedFile.optimized&&
+                  <div className="optimize-choice"><label>{t("attachmentQuality")} <select aria-label={t("attachmentQuality")} value={pickedFile.file===pickedFile.optimized?"optimized":"original"} onChange={e=>{
+                    const choice=e.target.value;
+                    setPickedFile(p=>p?{...p,file:(choice==="optimized"?p.optimized:p.original)||p.file}:p);
+                  }}>
+                    <option value="original">{t("originalMedia")} · {humanSize(pickedFile.original.size)}</option>
+                    <option value="optimized">{t("smallerMedia")} · {humanSize(pickedFile.optimized.size)}</option>
+                  </select></label><small>{t("compressionHint")}</small></div>}
+                {pickedFile.file.size>(activeSecure?maxSecureFile:maxFileSize)&&<small className="optimize-error">{t("originalTooLarge")}</small>}
+              </div>
             )}
             <form
               className="composer"
@@ -3009,6 +3123,8 @@ export default function Home() {
                       messageBusy !== null
                     : recording ||
                       sealing ||
+                      !!pickedFile?.optimizing ||
+                      !!(pickedFile&&pickedFile.file.size>(activeSecure?maxSecureFile:maxFileSize)) ||
                       loadedLocal !== user?.id ||
                       (!drafts[selected]?.trim() && !pickedFile)
                 }
@@ -3482,6 +3598,15 @@ export default function Home() {
                     <option value="en">English</option>
                     <option value="fa">فارسی</option>
                   </select>
+                </div>
+                <div className="network-settings">
+                  <label className="setting-item"><span>{t("dataMode")}</span>
+                    <select aria-label={t("dataMode")} value={bandwidth.mode} onChange={e=>bandwidth.setMode(e.target.value as BandwidthMode)}>
+                      <option value="auto">{t("dataAuto")}</option><option value="on">{t("dataOn")}</option><option value="off">{t("dataOff")}</option>
+                    </select>
+                  </label>
+                  <small>{t("dataHint")}</small>
+                  {lowBandwidth&&<small role="status">{t("dataActive")}</small>}
                 </div>
                 <AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} />
                 {installEvent && (

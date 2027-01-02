@@ -550,8 +550,8 @@ func (a *App) getEncrypted(w http.ResponseWriter, r *http.Request, u User, _ str
 		fail(w, 429, "try_again")
 		return
 	}
-	var raw string
-	err = a.db.QueryRowContext(r.Context(), `SELECT e.envelope FROM message_ciphertexts e JOIN messages m ON m.id=e.message_id JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND e.envelope IS NOT NULL AND COALESCE(d.deleted_at,0)=0`, u.ID, mid, r.PathValue("id")).Scan(&raw)
+	var raw, digest string
+	err = a.db.QueryRowContext(r.Context(), `SELECT e.envelope,e.digest FROM message_ciphertexts e JOIN messages m ON m.id=e.message_id JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND e.envelope IS NOT NULL AND COALESCE(d.deleted_at,0)=0`, u.ID, mid, r.PathValue("id")).Scan(&raw, &digest)
 	if checkRow(err) {
 		fail(w, 404, "not_found")
 		return
@@ -563,6 +563,10 @@ func (a *App) getEncrypted(w http.ResponseWriter, r *http.Request, u User, _ str
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	w.WriteHeader(200)
-	_, _ = io.WriteString(w, raw)
+	if len(digest) == 64 {
+		w.Header().Set("ETag", strconv.Quote(digest))
+	}
+	// Only the already authorized ciphertext may be fetched in byte ranges.
+	// No decryption is possible on the server. No disk/browser cache.
+	http.ServeContent(w, r, "encrypted.json", time.Time{}, strings.NewReader(raw))
 }

@@ -1,5 +1,6 @@
 "use client";
 import { uploadResumable } from "./resumable";
+import { fetchResumableBytes, type ResumableDownload } from "./download";
 import {
   CompactSign,
   compactVerify,
@@ -334,6 +335,8 @@ export async function decryptMessage(
   device: Device,
   pins: Pins,
   signal?: AbortSignal,
+  transfer?:ResumableDownload,
+  progress?:(n:number,total:number)=>void,
 ): Promise<ClearMessage> {
   if (
     !isTrusted(device, local, pins) ||
@@ -341,11 +344,10 @@ export async function decryptMessage(
     device.userId !== meta.senderId
   )
     throw new Error("unverified_sender");
-  const envelope = await api<GeneralJWE>(
-    "chats/" + encodeURIComponent(chat) + "/encrypted/" + meta.id,
-    undefined,
-    signal,
-  );
+  const path = "chats/" + encodeURIComponent(chat) + "/encrypted/" + meta.id;
+  const envelope = meta.encryptedBytes && meta.encryptedBytes>96*1024
+    ? JSON.parse(td.decode(await fetchResumableBytes("/api/v1/"+path,meta.encryptedBytes,signal,progress,transfer))) as GeneralJWE
+    : await api<GeneralJWE>(path,undefined,signal);
   const recipient = envelope.recipients.find((r) => r.header?.kid === local.id);
   if (!recipient) throw new Error("not_for_device");
   const opened = await generalDecrypt(

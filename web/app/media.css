@@ -116,3 +116,8 @@
   font-size: 0.77rem;
   gap: 5px;
 }
+.media-load{min-height:44px;width:100%;margin-bottom:5px}
+.media-transfer{display:grid;gap:6px;padding:8px;font-size:.75rem;max-width:100%;overflow-wrap:anywhere}
+.media-transfer progress{width:100%;height:8px;accent-color:var(--accent)}
+.media-transfer .row{flex-wrap:wrap}
+.media-transfer button{font-size:.72rem;min-height:36px;padding:5px 8px;white-space:normal}
