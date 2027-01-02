@@ -1,5 +1,7 @@
 """Run against a fresh disposable GoChat instance; never use a real server."""
 import os
+import json
+from pathlib import Path
 import base64
 import time
 from playwright.sync_api import sync_playwright, expect
@@ -372,7 +374,7 @@ with sync_playwright() as pw:
     p.get_by_role("button",name="Server administration",exact=True).click()
     admin=p.get_by_role("dialog",name="Server administration")
     expect(admin.get_by_text("Server version",exact=True)).to_be_visible(timeout=15000)
-    expect(admin.get_by_text("0.6.3",exact=True)).to_be_visible()
+    expect(admin.get_by_text(json.loads((Path(__file__).resolve().parents[1]/"web"/"package.json").read_text())["version"],exact=True)).to_be_visible()
     p.set_viewport_size({"width":390,"height":844})
     assert p.evaluate("document.querySelector('.admin-shell').scrollWidth <= innerWidth+1"), "admin mobile overflow"
     p.screenshot(path="/tmp/gochat-admin-mobile.png")
