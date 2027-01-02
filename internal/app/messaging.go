@@ -46,6 +46,9 @@ func (a *App) setTyping(w http.ResponseWriter, r *http.Request, u User, _ string
 	if !decode(w, r, &v) {
 		return
 	}
+	if v.Active && !a.allowDirectContact(w, r, a.db, id, u.ID) {
+		return
+	}
 	now := time.Now()
 	a.typingMu.Lock()
 	if a.typing == nil {
@@ -116,6 +119,15 @@ func (h *hub) notifyTyping(user string) {
 func (a *App) listTyping(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	id := r.PathValue("id")
 	if !a.member(w, r, u, id) {
+		return
+	}
+	blocked, err := directRestricted(r.Context(), a.db, id, u.ID)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if blocked {
+		reply(w, 200, []Person{})
 		return
 	}
 	now := time.Now()

@@ -123,6 +123,7 @@ const labels = {
     "A media connection failed. Check your network or TURN relay and try a new call.",
     "اتصال رسانه برقرار نشد. شبکه یا رلهٔ TURN را بررسی و تماس جدیدی برقرار کنید.",
   ],
+  chat_unavailable:["Direct contact is unavailable.","ارتباط مستقیم در دسترس نیست."],
   call_ended: ["Call ended.", "تماس پایان یافت."],
   call_disconnected: [
     "Call ended because signaling was lost.",

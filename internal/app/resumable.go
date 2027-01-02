@@ -46,6 +46,9 @@ func (a *App) startUpload(w http.ResponseWriter, r *http.Request, u User, _ stri
 	if !ok {
 		return
 	}
+	if !a.allowDirectContact(w, r, a.db, id, u.ID) {
+		return
+	}
 	var v struct {
 		Kind   string `json:"kind"`
 		Digest string `json:"digest"`
@@ -136,6 +139,9 @@ func (a *App) addUploadPart(w http.ResponseWriter, r *http.Request, u User, _ st
 	if !ok {
 		return
 	}
+	if !a.allowDirectContact(w, r, a.db, id, u.ID) {
+		return
+	}
 	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 	if err != nil || offset < 0 || offset%uploadChunk != 0 {
 		fail(w, 400, "invalid_input")
@@ -206,6 +212,9 @@ func (a *App) addUploadPart(w http.ResponseWriter, r *http.Request, u User, _ st
 func (a *App) finishUpload(w http.ResponseWriter, r *http.Request, u User, hash string) {
 	id, cid, ok := a.uploadKey(w, r, u)
 	if !ok {
+		return
+	}
+	if !a.allowDirectContact(w, r, a.db, id, u.ID) {
 		return
 	}
 	a.uploadMu.Lock()

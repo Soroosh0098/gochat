@@ -245,6 +245,20 @@ func RestoreBackup(ctx context.Context, dir, source string) (string, error) {
 			return "", err
 		}
 	}
+	// Restoring a historical snapshot must never replay its pending scheduled
+	// messages. Retain the drafts privately, but hold their receipts until
+	// the owner of the draft explicitly cancels/recreates a schedule.
+	var hasSchedules bool
+	if err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_message_receipts')").Scan(&hasSchedules); err != nil {
+		db.Close()
+		return "", err
+	}
+	if hasSchedules {
+		if _, err = db.ExecContext(ctx, "UPDATE scheduled_message_receipts SET status='blocked' WHERE status='queued'"); err != nil {
+			db.Close()
+			return "", err
+		}
+	}
 	if err = db.Close(); err != nil {
 		return "", err
 	}

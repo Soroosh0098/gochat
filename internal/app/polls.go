@@ -102,6 +102,9 @@ func (a *App) createPoll(w http.ResponseWriter, r *http.Request, u User, _ strin
 		reply(w, 200, map[string]int64{"messageId": mid})
 		return
 	} else if checkRow(err) {
+		if !a.allowDirectContact(w, r, tx, id, u.ID) {
+			return
+		}
 		res, e := tx.Exec(`INSERT INTO messages(conversation_id,sender_id,client_id,body,created_at) VALUES(?,?,?,?,?)`, id, u.ID, v.ClientID, v.Question, time.Now().UnixMilli())
 		if e != nil {
 			a.internal(w, e)
@@ -206,6 +209,9 @@ func (a *App) pollAction(w http.ResponseWriter, r *http.Request, u User, _ strin
 	}
 	if err != nil {
 		a.internal(w, err)
+		return
+	}
+	if !a.allowDirectContact(w, r, tx, id, u.ID) {
 		return
 	}
 	var changed sql.Result

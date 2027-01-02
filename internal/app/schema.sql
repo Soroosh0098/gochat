@@ -244,3 +244,36 @@ CREATE TABLE IF NOT EXISTS scheduled_message_receipts (
 CREATE INDEX IF NOT EXISTS scheduled_receipts_completed ON scheduled_message_receipts(completed_at);
 
 CREATE INDEX IF NOT EXISTS scheduled_receipts_user ON scheduled_message_receipts(user_id,status);
+
+-- v1.6 voluntary safety preferences and metadata-only moderation reports.
+CREATE TABLE IF NOT EXISTS user_blocks (
+ blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ target_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(blocker_id,target_id), CHECK(blocker_id<>target_id)
+);
+CREATE INDEX IF NOT EXISTS user_blocks_target ON user_blocks(target_id,blocker_id);
+CREATE TABLE IF NOT EXISTS moderation_reports (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ reporter_id TEXT NOT NULL REFERENCES users(id),
+ target_id TEXT NOT NULL REFERENCES users(id),
+ conversation_id TEXT NOT NULL, message_id INTEGER NOT NULL DEFAULT 0,
+ category TEXT NOT NULL CHECK(category IN ('spam','harassment','threats','impersonation','other')),
+ encrypted INTEGER NOT NULL CHECK(encrypted IN (0,1)),
+ status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','reviewed','resolved','dismissed')),
+ created_at INTEGER NOT NULL, reviewed_at INTEGER NOT NULL DEFAULT 0,
+ reviewer_id TEXT REFERENCES users(id),
+ CHECK(reporter_id<>target_id)
+);
+CREATE INDEX IF NOT EXISTS moderation_reports_status ON moderation_reports(status,id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS moderation_open_report ON moderation_reports(reporter_id,target_id,conversation_id,message_id) WHERE status IN ('open','reviewed');
+CREATE TABLE IF NOT EXISTS user_quota_overrides (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ quota_mib INTEGER NOT NULL CHECK(quota_mib BETWEEN 12 AND 1048576)
+);
+CREATE TABLE IF NOT EXISTS health_samples (
+ at INTEGER PRIMARY KEY, db_bytes INTEGER NOT NULL, wal_bytes INTEGER NOT NULL,
+ payload_bytes INTEGER NOT NULL, free_disk_bytes INTEGER, heap_bytes INTEGER NOT NULL,
+ goroutines INTEGER NOT NULL, sockets INTEGER NOT NULL,
+ requests INTEGER NOT NULL, errors INTEGER NOT NULL, avg_micros INTEGER NOT NULL
+);

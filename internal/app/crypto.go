@@ -454,6 +454,9 @@ func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ st
 			return
 		}
 	} else if checkRow(err) {
+		if !a.allowDirectContact(w, r, tx, id, u.ID) {
+			return
+		}
 		// The receiving device set must exactly match all enabled current members' active keys.
 		rows, e := tx.Query(`SELECT d.id,d.user_id FROM crypto_devices d JOIN members m ON m.user_id=d.user_id AND m.conversation_id=? WHERE d.revoked_at=0 AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=d.user_id)`, id)
 		if e != nil {
@@ -508,7 +511,7 @@ func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ st
 			parent = v.ReplyTo
 		}
 		var uq, sq, used, total int64
-		if e = tx.QueryRow("SELECT user_quota_mib,server_quota_mib FROM server_settings WHERE id=1").Scan(&uq, &sq); e != nil {
+		if e = tx.QueryRow("SELECT COALESCE((SELECT quota_mib FROM user_quota_overrides WHERE user_id=?),user_quota_mib),server_quota_mib FROM server_settings WHERE id=1", u.ID).Scan(&uq, &sq); e != nil {
 			a.internal(w, e)
 			return
 		}

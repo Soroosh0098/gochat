@@ -42,6 +42,7 @@ type Chat struct {
 	PinnedCount      int             `json:"pinnedCount"`
 	CanPin           bool            `json:"canPin"`
 	Preferences      ChatPreferences `json:"preferences"`
+	DirectRestricted bool            `json:"directRestricted"`
 }
 type Message struct {
 	Forwarded      bool            `json:"forwarded,omitempty"`
@@ -147,7 +148,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		fail(w, 400, "invalid_input")
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,delivered_through,revision,preview_deleted,preview_kind,encrypted,last_message_id,first_unread,pinned_count,can_pin,folder,archived,notifications) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
+	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,delivered_through,revision,preview_deleted,preview_kind,encrypted,last_message_id,first_unread,pinned_count,can_pin,folder,archived,notifications,direct_restricted) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
  COALESCE((SELECT CASE WHEN x.body<>'' THEN x.body WHEN f.content IS NOT NULL THEN f.filename ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
  COALESCE((SELECT created_at FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0) ORDER BY id DESC LIMIT 1),c.created_at),
  (SELECT count(*) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>max(m.last_read,COALESCE(cc.through,0)) AND z.sender_id<>? AND COALESCE(d.deleted_at,0)=0),
@@ -160,7 +161,8 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
  COALESCE((SELECT max(id) FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0)),0),
  COALESCE((SELECT min(z.id) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>max(m.last_read,COALESCE(cc.through,0)) AND z.sender_id<>m.user_id AND COALESCE(d.deleted_at,0)=0),0),
  (SELECT count(*) FROM conversation_pins p LEFT JOIN message_details d ON d.message_id=p.message_id WHERE p.conversation_id=c.id AND p.message_id>COALESCE(cc.through,0) AND COALESCE(d.deleted_at,0)=0),
- (c.kind='direct' OR m.role='admin'), COALESCE(prefs.folder,''), COALESCE(prefs.archived,0), COALESCE(prefs.notifications,'all')
+ (c.kind='direct' OR m.role='admin'), COALESCE(prefs.folder,''), COALESCE(prefs.archived,0), COALESCE(prefs.notifications,'all'),
+ (c.kind='direct' AND EXISTS(SELECT 1 FROM members peer JOIN user_blocks b ON ((b.blocker_id=m.user_id AND b.target_id=peer.user_id) OR (b.blocker_id=peer.user_id AND b.target_id=m.user_id)) WHERE peer.conversation_id=c.id AND peer.user_id<>m.user_id))
  FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? LEFT JOIN conversation_clears cc ON cc.conversation_id=c.id AND cc.user_id=m.user_id LEFT JOIN member_chat_preferences prefs ON prefs.conversation_id=c.id AND prefs.user_id=m.user_id WHERE (COALESCE(cc.hidden,0)=0 OR EXISTS(SELECT 1 FROM messages z WHERE z.conversation_id=c.id AND z.id>cc.through)) AND (?='' OR c.id=?))
  SELECT * FROM listed WHERE (?<>'' OR ((?='all' OR archived=CASE WHEN ?='1' THEN 1 ELSE 0 END) AND (?='' OR folder=?))) AND (?='' OR kind=?) AND (?='' OR instr(lower(title || ' ' || preview),lower(?))>0)
  ORDER BY updated_at DESC,id LIMIT 100 OFFSET ?`, u.ID, u.ID, u.ID, id, id, id, archive, archive, folder, folder, kind, kind, q, q, offset)
@@ -172,7 +174,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	out := []Chat{}
 	for rows.Next() {
 		var c Chat
-		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.DeliveredThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted, &c.LastMessageID, &c.FirstUnread, &c.PinnedCount, &c.CanPin, &c.Preferences.Folder, &c.Preferences.Archived, &c.Preferences.Notifications); err != nil {
+		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.DeliveredThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted, &c.LastMessageID, &c.FirstUnread, &c.PinnedCount, &c.CanPin, &c.Preferences.Folder, &c.Preferences.Archived, &c.Preferences.Notifications, &c.DirectRestricted); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -289,6 +291,15 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 		}
 		if !checkRow(err) {
 			a.internal(w, err)
+			return
+		}
+		blocked, e := blockedPair(r.Context(), tx, ids[0], ids[1])
+		if e != nil {
+			a.internal(w, e)
+			return
+		}
+		if blocked {
+			fail(w, 403, "chat_unavailable")
 			return
 		}
 	}
@@ -560,6 +571,9 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 			return
 		}
 	} else if checkRow(err) {
+		if !a.allowDirectContact(w, r, tx, id, u.ID) {
+			return
+		}
 		var parent any
 		if v.ReplyTo != 0 {
 			var ok int
@@ -609,7 +623,7 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 				return
 			}
 			var userQuota, serverQuota int64
-			if e = tx.QueryRow("SELECT user_quota_mib,server_quota_mib FROM server_settings WHERE id=1").Scan(&userQuota, &serverQuota); e != nil {
+			if e = tx.QueryRow("SELECT COALESCE((SELECT quota_mib FROM user_quota_overrides WHERE user_id=?),user_quota_mib),server_quota_mib FROM server_settings WHERE id=1", u.ID).Scan(&userQuota, &serverQuota); e != nil {
 				a.internal(w, e)
 				return
 			}

@@ -40,7 +40,7 @@ func main() {
 		case "licenses":
 			fmt.Print(root.LicenseText())
 		case "--help", "-h", "help":
-			fmt.Println("GoChat " + app.Version + "\n  sudo ./gochat install       Interactive offline systemd installation\n  sudo ./gochat upgrade       Offline upgrade of an installer-managed service\n  sudo ./gochat rollback      Restore previous verified binary (preserve live data)\n  ./gochat run                 Portable foreground server\n  ./gochat status              Installed service status\n  ./gochat version | licenses | backup | verify-backup | restore")
+			fmt.Println("GoChat " + app.Version + "\n  sudo ./gochat install       Interactive offline systemd installation\n  sudo ./gochat upgrade       Offline upgrade of an installer-managed service\n  sudo ./gochat rollback      Restore previous verified binary (preserve live data)\n  ./gochat run                 Portable foreground server\n  ./gochat status              Installed service status\n  ./gochat version | licenses | backup | verify-backup | restore-dry-run | restore")
 		default:
 			err = maintenanceCommand(os.Args[1], os.Args[2:])
 		}
@@ -183,6 +183,15 @@ func maintenanceCommand(command string, args []string) error {
 			return err
 		}
 		fmt.Println("GoChat backup verified")
+	case "restore-dry-run":
+		if *from == "" {
+			return errors.New("restore-dry-run requires --from filename")
+		}
+		info, err := app.RestoreDryRun(ctx, *from)
+		if err != nil {
+			return fmt.Errorf("restore rehearsal failed: %w", err)
+		}
+		fmt.Printf("Restore rehearsal verified (isolated copy; live data unchanged). Accounts: %d; chats: %d; messages: %d; sessions invalidated: %d; unused invitations invalidated: %d.\n", info.Users, info.Chats, info.Messages, info.InvalidatedSessions, info.InvalidatedInvites)
 	case "restore":
 		if !*confirm || *from == "" {
 			return errors.New("stop GoChat, then use restore --from filename --confirm")
@@ -193,7 +202,7 @@ func maintenanceCommand(command string, args []string) error {
 		}
 		fmt.Println("Restore verified. All sessions and unused invitations have been invalidated. Prior snapshot:", before)
 	default:
-		return errors.New("usage: gochat [version | backup --out file | verify-backup --from file | restore --from file --confirm]")
+		return errors.New("usage: gochat [version | backup --out file | verify-backup --from file | restore-dry-run --from file | restore --from file --confirm]")
 	}
 	return nil
 }

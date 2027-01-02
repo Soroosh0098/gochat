@@ -43,6 +43,9 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 		a.internal(w, err)
 		return
 	}
+	if v.Action != "delete" && !a.allowDirectContact(w, r, tx, id, u.ID) {
+		return
+	}
 	if gameEvent {
 		fail(w, 409, "game_event_read_only")
 		return

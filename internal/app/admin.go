@@ -112,14 +112,16 @@ func (a *App) adminOverview(w http.ResponseWriter, r *http.Request, u User, _ st
 }
 
 type AdminUser struct {
-	ID              string `json:"id"`
-	Username        string `json:"username"`
-	Name            string `json:"name"`
-	Role            string `json:"role"`
-	CreatedAt       int64  `json:"createdAt"`
-	DisabledAt      int64  `json:"disabledAt"`
-	Sessions        int64  `json:"sessions"`
-	AttachmentBytes int64  `json:"attachmentBytes"`
+	ID                string `json:"id"`
+	Username          string `json:"username"`
+	Name              string `json:"name"`
+	Role              string `json:"role"`
+	CreatedAt         int64  `json:"createdAt"`
+	DisabledAt        int64  `json:"disabledAt"`
+	Sessions          int64  `json:"sessions"`
+	AttachmentBytes   int64  `json:"attachmentBytes"`
+	QuotaOverrideMiB  int64  `json:"quotaOverrideMiB"`
+	EffectiveQuotaMiB int64  `json:"effectiveQuotaMiB"`
 }
 
 func (a *App) adminUsers(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -140,6 +142,7 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request, u User, _ strin
 	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,u.role,u.created_at,COALESCE(x.disabled_at,0),
  (SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>?),
  (SELECT COALESCE(sum(f.size),0) FROM message_attachments f JOIN messages m ON m.id=f.message_id WHERE m.sender_id=u.id AND f.content IS NOT NULL)+(SELECT COALESCE(sum(e.size),0) FROM message_ciphertexts e JOIN messages m ON m.id=e.message_id WHERE m.sender_id=u.id AND e.envelope IS NOT NULL)
+ ,COALESCE((SELECT quota_mib FROM user_quota_overrides WHERE user_id=u.id),0),COALESCE((SELECT quota_mib FROM user_quota_overrides WHERE user_id=u.id),(SELECT user_quota_mib FROM server_settings WHERE id=1))
  FROM users u LEFT JOIN account_state x ON x.user_id=u.id WHERE instr(lower(u.username),lower(?))>0 OR instr(u.name,?)>0 ORDER BY u.username LIMIT 100 OFFSET ?`, time.Now().Unix(), q, q, offset)
 	if err != nil {
 		a.internal(w, err)
@@ -149,7 +152,7 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request, u User, _ strin
 	out := []AdminUser{}
 	for rows.Next() {
 		var v AdminUser
-		if err = rows.Scan(&v.ID, &v.Username, &v.Name, &v.Role, &v.CreatedAt, &v.DisabledAt, &v.Sessions, &v.AttachmentBytes); err != nil {
+		if err = rows.Scan(&v.ID, &v.Username, &v.Name, &v.Role, &v.CreatedAt, &v.DisabledAt, &v.Sessions, &v.AttachmentBytes, &v.QuotaOverrideMiB, &v.EffectiveQuotaMiB); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -446,10 +449,18 @@ func (a *App) maintenance(ctx context.Context) {
 	defer tick.Stop()
 	backupTick := time.NewTicker(time.Minute)
 	defer backupTick.Stop()
+	healthTick := time.NewTicker(5 * time.Minute)
+	defer healthTick.Stop()
+	// Initial start-up observation; bounded sampling is independent of request volume.
+	_ = a.recordHealth(ctx, time.Now())
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case now := <-healthTick.C:
+			if err := a.recordHealth(ctx, now); err != nil && ctx.Err() == nil {
+				slog.Warn("health sampling failed", "error", err)
+			}
 		case now := <-backupTick.C:
 			a.automaticBackupTick(ctx, now)
 		case now := <-tick.C:

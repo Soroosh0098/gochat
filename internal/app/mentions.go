@@ -48,6 +48,7 @@ func (a *App) notificationCursor(w http.ResponseWriter, r *http.Request, u User,
  LEFT JOIN conversation_clears cc ON cc.conversation_id=v.conversation_id AND cc.user_id=v.user_id
  LEFT JOIN member_chat_preferences p ON p.conversation_id=v.conversation_id AND p.user_id=v.user_id
  WHERE v.user_id=? AND m.sender_id<>v.user_id AND m.id>max(v.last_read,COALESCE(cc.through,0)) AND COALESCE(d.deleted_at,0)=0
+ AND NOT EXISTS(SELECT 1 FROM conversations c JOIN members peer ON peer.conversation_id=c.id AND peer.user_id<>v.user_id JOIN user_blocks b ON ((b.blocker_id=v.user_id AND b.target_id=peer.user_id) OR (b.blocker_id=peer.user_id AND b.target_id=v.user_id)) WHERE c.id=v.conversation_id AND c.kind='direct')
  AND (COALESCE(p.notifications,'all')='all' OR (p.notifications='mentions' AND EXISTS(SELECT 1 FROM message_mentions mm WHERE mm.message_id=m.id AND mm.user_id=v.user_id)))`, u.ID).Scan(&latest)
 	if err != nil {
 		a.internal(w, err)

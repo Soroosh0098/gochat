@@ -78,6 +78,9 @@ func (a *App) scheduleMessage(w http.ResponseWriter, r *http.Request, u User, _ 
 		a.internal(w, err)
 		return
 	}
+	if !a.allowDirectContact(w, r, tx, id, u.ID) {
+		return
+	}
 	if v.DueAt < now+1000 || v.DueAt > now+90*24*60*60*1000 {
 		fail(w, 400, "invalid_input")
 		return
@@ -135,7 +138,7 @@ func (a *App) listScheduledMessages(w http.ResponseWriter, r *http.Request, u Us
 	if !a.member(w, r, u, id) {
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), `SELECT s.client_id,s.body,s.due_at,s.created_at FROM scheduled_messages s JOIN members m ON m.conversation_id=s.conversation_id AND m.user_id=s.user_id WHERE s.conversation_id=? AND s.user_id=? ORDER BY s.due_at,s.client_id LIMIT 100`, id, u.ID)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT s.client_id,s.body,s.due_at,s.created_at,r.status FROM scheduled_messages s JOIN scheduled_message_receipts r ON r.conversation_id=s.conversation_id AND r.user_id=s.user_id AND r.client_id=s.client_id JOIN members m ON m.conversation_id=s.conversation_id AND m.user_id=s.user_id WHERE s.conversation_id=? AND s.user_id=? ORDER BY s.due_at,s.client_id LIMIT 100`, id, u.ID)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -143,8 +146,8 @@ func (a *App) listScheduledMessages(w http.ResponseWriter, r *http.Request, u Us
 	defer rows.Close()
 	out := []ScheduledMessage{}
 	for rows.Next() {
-		v := ScheduledMessage{Status: "queued"}
-		if err = rows.Scan(&v.ClientID, &v.Body, &v.DueAt, &v.CreatedAt); err != nil {
+		v := ScheduledMessage{}
+		if err = rows.Scan(&v.ClientID, &v.Body, &v.DueAt, &v.CreatedAt, &v.Status); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -194,7 +197,7 @@ func (a *App) cancelScheduledMessage(w http.ResponseWriter, r *http.Request, u U
 		fail(w, 409, "already_delivered")
 		return
 	}
-	if status == "queued" {
+	if status == "queued" || status == "blocked" {
 		if _, err = tx.Exec(`UPDATE scheduled_message_receipts SET status='canceled',completed_at=? WHERE conversation_id=? AND user_id=? AND client_id=?`, time.Now().UnixMilli(), id, u.ID, client); err != nil {
 			a.internal(w, err)
 			return
@@ -272,12 +275,27 @@ func (a *App) deliverScheduled(ctx context.Context, now int64) (string, string, 
 	err = tx.QueryRow(`SELECT s.conversation_id,s.user_id,s.client_id,s.body,
  NOT EXISTS(SELECT 1 FROM account_state WHERE user_id=s.user_id) AND NOT EXISTS(SELECT 1 FROM conversation_security WHERE conversation_id=s.conversation_id) AND EXISTS(SELECT 1 FROM members WHERE conversation_id=s.conversation_id AND user_id=s.user_id),
  COALESCE((SELECT status FROM scheduled_message_receipts r WHERE r.conversation_id=s.conversation_id AND r.user_id=s.user_id AND r.client_id=s.client_id),'blocked')
- FROM scheduled_messages s WHERE s.due_at<=? ORDER BY s.due_at,s.client_id LIMIT 1`, now).Scan(&id, &uid, &client, &body, &allowed, &status)
+ FROM scheduled_messages s WHERE s.due_at<=? AND COALESCE((SELECT status FROM scheduled_message_receipts r WHERE r.conversation_id=s.conversation_id AND r.user_id=s.user_id AND r.client_id=s.client_id),'blocked')='queued' ORDER BY s.due_at,s.client_id LIMIT 1`, now).Scan(&id, &uid, &client, &body, &allowed, &status)
 	if err == sql.ErrNoRows {
 		return "", "", false, nil
 	}
 	if err != nil {
 		return "", "", false, err
+	}
+	blocked, err := directRestricted(ctx, tx, id, uid)
+	if err != nil {
+		return "", "", false, err
+	}
+	if blocked {
+		// Preserve the private draft and block the receipt; even a later
+		// unblock does not trigger an old scheduled message automatically.
+		if _, err = tx.Exec("UPDATE scheduled_message_receipts SET status='blocked' WHERE conversation_id=? AND user_id=? AND client_id=? AND status='queued'", id, uid, client); err != nil {
+			return "", "", false, err
+		}
+		if err = tx.Commit(); err != nil {
+			return "", "", false, err
+		}
+		return id, uid, false, nil
 	}
 	var mid any
 	delivered := false

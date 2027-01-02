@@ -271,6 +271,16 @@ func (a *App) refreshCall(ctx context.Context, id, user string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
+	blocked, e := directRestricted(ctx, a.db, snap.chat, user)
+	if e != nil {
+		return false, e
+	}
+	if blocked {
+		s.mu.Lock()
+		delete(s.rooms, id)
+		s.mu.Unlock()
+		return false, nil
+	}
 	m, e := a.callMembers(ctx, snap.chat)
 	if e != nil {
 		return false, e
@@ -388,6 +398,9 @@ func (a *App) createCall(w http.ResponseWriter, r *http.Request, u User, hash st
 	s := a.calls
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !a.allowDirectContact(w, r, a.db, id, u.ID) {
+		return
+	}
 	s.sweep(now)
 	if len(s.rooms) >= callMaxRooms {
 		fail(w, 429, "call_capacity")
@@ -669,4 +682,20 @@ func (a *App) registerCallRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/calls/poll", a.auth(a.pollCalls))
 	m.HandleFunc("POST /api/v1/calls/{call}/action", a.auth(a.callAction))
 	m.HandleFunc("POST /api/v1/calls/{call}/signal", a.auth(a.postCallSignal))
+}
+
+// The server cannot remotely stop arbitrary malicious clients' WebRTC media,
+// but removing a blocked direct room immediately drops signaling and causes
+// honest clients to close the peer connection on the next poll.
+func (a *App) endBlockedDirectCalls(user, target string) {
+	if a.calls == nil {
+		return
+	}
+	a.calls.mu.Lock()
+	defer a.calls.mu.Unlock()
+	for id, room := range a.calls.rooms {
+		if room.kind == "direct" && room.peers[user] != nil && room.peers[target] != nil {
+			delete(a.calls.rooms, id)
+		}
+	}
 }

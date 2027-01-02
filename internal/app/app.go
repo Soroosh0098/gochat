@@ -35,6 +35,7 @@ type Config struct {
 }
 
 type App struct {
+	metrics       requestMetrics
 	startedAt     time.Time
 	db            *sql.DB
 	cfg           Config
@@ -205,7 +206,16 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("GET /api/v1/chats/{id}/members", a.auth(a.chatMembers))
 	m.HandleFunc("POST /api/v1/chats/{id}/members", a.auth(a.changeMembers))
 	m.HandleFunc("POST /api/v1/chats/{id}/read", a.auth(a.markRead))
+	m.HandleFunc("GET /api/v1/chats/{id}/safety", a.auth(a.getChatSafety))
+	m.HandleFunc("POST /api/v1/chats/{id}/safety", a.auth(a.changeChatSafety))
+	m.HandleFunc("GET /api/v1/safety/blocked", a.auth(a.listBlocked))
+	m.HandleFunc("POST /api/v1/safety/blocked/{user}/remove", a.auth(a.unblockUser))
+	m.HandleFunc("POST /api/v1/chats/{id}/reports", a.auth(a.createReport))
+	m.HandleFunc("GET /api/v1/admin/reports", a.admin(a.adminReports))
+	m.HandleFunc("POST /api/v1/admin/reports/{report}/action", a.admin(a.adminReportAction))
+	m.HandleFunc("POST /api/v1/admin/users/{user}/quota", a.admin(a.adminUserQuota))
 	m.HandleFunc("GET /api/v1/admin/overview", a.admin(a.adminOverview))
+	m.HandleFunc("GET /api/v1/admin/health/history", a.admin(a.adminHealthHistory))
 	m.HandleFunc("GET /api/v1/admin/users", a.admin(a.adminUsers))
 	m.HandleFunc("POST /api/v1/admin/users/{user}/action", a.admin(a.adminUserAction))
 	m.HandleFunc("GET /api/v1/admin/invites", a.admin(a.adminInvites))
@@ -216,6 +226,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("POST /api/v1/admin/backups", a.admin(a.adminStartBackup))
 	m.HandleFunc("POST /api/v1/admin/backups/{name}/delete", a.admin(a.adminDeleteBackup))
 	m.HandleFunc("POST /api/v1/admin/backups/{name}/verify", a.admin(a.adminVerifyBackup))
+	m.HandleFunc("POST /api/v1/admin/backups/{name}/dry-run", a.admin(a.adminDryRunBackup))
 	m.HandleFunc("POST /api/v1/admin/backup-policy", a.admin(a.adminBackupPolicy))
 	m.HandleFunc("GET /api/v1/admin/audit", a.admin(a.adminAudit))
 	m.HandleFunc("GET /api/v1/crypto/devices", a.auth(a.myCryptoDevices))
@@ -275,7 +286,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 				return
 			}
 		}
-		m.ServeHTTP(w, r)
+		a.measureAPI(m, w, r)
 	})
 }
 func reply(w http.ResponseWriter, status int, v any) {

@@ -1,4 +1,4 @@
-# راهنمای نصب گوچت نسخهٔ ۱٫۵٫۰ روی لینوکس
+# راهنمای نصب گوچت نسخهٔ ۱٫۶٫۰ روی لینوکس
 
 [English installation guide](INSTALL.en.md)
 
@@ -14,7 +14,7 @@
 ## ۱. دریافت فایل نصب
 
 با کامپیوتری که به گیت‌هاب دسترسی دارد، به
-[صفحهٔ نسخهٔ ۱٫۵٫۰ در GitHub](https://github.com/Soroosh0098/gochat/releases/tag/v1.5.0)
+[صفحهٔ نسخهٔ ۱٫۶٫۰ در GitHub](https://github.com/Soroosh0098/gochat/releases/tag/v1.6.0)
 بروید. در بخش **Assets**، فایل `SHA256SUMS` و فایل اجرایی مناسب سرور خود را
 دانلود کنید.
 
@@ -26,8 +26,8 @@ uname -m
 
 | نتیجهٔ دستور | نام فایل مناسب |
 | --- | --- |
-| `x86_64` | `gochat-v1.5.0-linux-amd64.run` |
-| `aarch64` | `gochat-v1.5.0-linux-arm64.run` |
+| `x86_64` | `gochat-v1.6.0-linux-amd64.run` |
+| `aarch64` | `gochat-v1.6.0-linux-arm64.run` |
 
 این فایل‌ها اجرایی لینوکس هستند، نه اسکریپت شِل. اگر سرور اینترنت ندارد،
 هر دو فایل را با USB یا SCP منتقل کنید. سپس آن‌ها را در یک پوشه قرار دهید،
@@ -51,8 +51,8 @@ sha256sum --ignore-missing -c SHA256SUMS
 محدود اجرا شود.
 
 ```sh
-chmod +x gochat-v1.5.0-linux-amd64.run
-sudo ./gochat-v1.5.0-linux-amd64.run install
+chmod +x gochat-v1.6.0-linux-amd64.run
+sudo ./gochat-v1.6.0-linux-amd64.run install
 ```
 
 نصب‌کننده معمولاً یکی از آدرس‌های IP سرور به همراه پورت 8080 را پیشنهاد
@@ -75,7 +75,7 @@ sudo ./gochat-v1.5.0-linux-amd64.run install
 فرض کنید IP خصوصی سرور شما `192.168.1.10` باشد:
 
 ```sh
-sudo ./gochat-v1.5.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+sudo ./gochat-v1.6.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
 ```
 
 IP نمونه را با آدرس واقعی و خصوصی سرور جایگزین کنید. کاربران متصل به شبکه
@@ -95,7 +95,7 @@ IP نمونه را با آدرس واقعی و خصوصی سرور جایگزی�
 خودتان را به گوچت بدهید:
 
 ```sh
-sudo ./gochat-v1.5.0-linux-amd64.run install --yes --origin https://chat.example.com
+sudo ./gochat-v1.6.0-linux-amd64.run install --yes --origin https://chat.example.com
 ```
 
 به جای `chat.example.com` دامنهٔ واقعی خودتان را بنویسید. در این حالت
@@ -124,7 +124,7 @@ chat.example.com {
 پراکسی جداگانه، مستقیماً با HTTPS اجرا کنید:
 
 ```sh
-sudo ./gochat-v1.5.0-linux-amd64.run install --yes \
+sudo ./gochat-v1.6.0-linux-amd64.run install --yes \
   --origin https://chat.example.com \
   --tls-cert /path/to/fullchain.pem \
   --tls-key /path/to/privkey.pem
@@ -176,8 +176,8 @@ sudo ./gochat-v1.5.0-linux-amd64.run install --yes \
 بررسی‌شده را در ترمینال عادی اجرا کنید:
 
 ```sh
-chmod +x gochat-v1.5.0-linux-amd64.run
-./gochat-v1.5.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data
+chmod +x gochat-v1.6.0-linux-amd64.run
+./gochat-v1.6.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data
 ```
 
 آدرس `http://localhost:8080` را روی همان کامپیوتر باز کنید. کد راه‌اندازی
@@ -237,11 +237,11 @@ WAL، نسخهٔ پشتیبان معتبری نیست. فایل‌های پشت�
 
 همان‌طور که در مرحلهٔ ۱ گفته شد، فایل اجرایی نسخهٔ جدید با معماری مناسب
 و فایل بررسی صحت آن را دریافت و بررسی کنید. اگر سرویس فعلی از طریق
-نصب‌کنندهٔ آفلاین گوچت نصب شده و می‌خواهید به نسخهٔ ۱٫۵٫۰ ارتقا دهید:
+نصب‌کنندهٔ آفلاین گوچت نصب شده و می‌خواهید به نسخهٔ ۱٫۶٫۰ ارتقا دهید:
 
 ```sh
-chmod +x gochat-v1.5.0-linux-amd64.run
-sudo ./gochat-v1.5.0-linux-amd64.run upgrade
+chmod +x gochat-v1.6.0-linux-amd64.run
+sudo ./gochat-v1.6.0-linux-amd64.run upgrade
 ```
 
 تأیید به‌روزرسانی را وارد کنید. سرویس برای مدت کوتاهی متوقف می‌شود.

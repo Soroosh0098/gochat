@@ -18,27 +18,31 @@ type GamePlayer struct {
 	Available bool   `json:"available"`
 }
 type GameRoom struct {
-	Spectator    bool         `json:"spectator"`
-	WatchAllowed bool         `json:"watchAllowed"`
-	Turn         int          `json:"turn"`
-	ID           string       `json:"id"`
-	Chat         string       `json:"chat"`
-	Title        string       `json:"title"`
-	Kind         string       `json:"kind"`
-	Creator      string       `json:"creator"`
-	Status       string       `json:"status"`
-	Revision     int64        `json:"revision"`
-	UpdatedAt    int64        `json:"updatedAt"`
-	Seat         int          `json:"seat"`
-	Players      []GamePlayer `json:"players"`
-	Winners      []int        `json:"winners"`
-	View         any          `json:"view,omitempty"`
+	DirectRestricted bool         `json:"directRestricted"`
+	Muted            bool         `json:"muted"`
+	Spectator        bool         `json:"spectator"`
+	WatchAllowed     bool         `json:"watchAllowed"`
+	Turn             int          `json:"turn"`
+	ID               string       `json:"id"`
+	Chat             string       `json:"chat"`
+	Title            string       `json:"title"`
+	Kind             string       `json:"kind"`
+	Creator          string       `json:"creator"`
+	Status           string       `json:"status"`
+	Revision         int64        `json:"revision"`
+	UpdatedAt        int64        `json:"updatedAt"`
+	Seat             int          `json:"seat"`
+	Players          []GamePlayer `json:"players"`
+	Winners          []int        `json:"winners"`
+	View             any          `json:"view,omitempty"`
 }
 
 const gameProjection = `SELECT r.id,r.conversation_id,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members other JOIN users u ON u.id=other.user_id WHERE other.conversation_id=c.id AND other.user_id<>m.user_id LIMIT 1),'Direct chat') END,r.kind,r.creator_id,r.status,r.revision,r.updated_at,COALESCE(p.seat,-1),COALESCE(r.winners,'null'),
  COALESCE((SELECT json_group_array(json_object('id',y.user_id,'name',y.name,'username',y.username,'seat',y.seat,'accepted',json(CASE WHEN y.accepted=1 THEN 'true' ELSE 'false' END),'available',json(CASE WHEN y.available=1 THEN 'true' ELSE 'false' END))) FROM
  (SELECT gp.user_id,u.name,u.username,gp.seat,gp.accepted,EXISTS(SELECT 1 FROM members peer WHERE peer.conversation_id=r.conversation_id AND peer.user_id=gp.user_id) AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=gp.user_id) AS available FROM game_players gp JOIN users u ON u.id=gp.user_id WHERE gp.game_id=r.id ORDER BY gp.seat) y),'[]'),
- p.user_id IS NULL,COALESCE(o.allow_spectators,0)=1,CASE WHEN r.status='active' AND json_valid(CAST(r.state AS TEXT)) THEN COALESCE(json_extract(CAST(r.state AS TEXT),'$.turn'),-1) ELSE -1 END
+ p.user_id IS NULL,COALESCE(o.allow_spectators,0)=1,CASE WHEN r.status='active' AND json_valid(CAST(r.state AS TEXT)) THEN COALESCE(json_extract(CAST(r.state AS TEXT),'$.turn'),-1) ELSE -1 END,
+ (COALESCE((SELECT notifications FROM member_chat_preferences WHERE conversation_id=c.id AND user_id=m.user_id),'all')<>'all' OR (c.kind='direct' AND EXISTS(SELECT 1 FROM members peer JOIN user_blocks b ON ((b.blocker_id=m.user_id AND b.target_id=peer.user_id) OR (b.blocker_id=peer.user_id AND b.target_id=m.user_id)) WHERE peer.conversation_id=c.id AND peer.user_id<>m.user_id))),
+ (c.kind='direct' AND EXISTS(SELECT 1 FROM members peer JOIN user_blocks b ON ((b.blocker_id=m.user_id AND b.target_id=peer.user_id) OR (b.blocker_id=peer.user_id AND b.target_id=m.user_id)) WHERE peer.conversation_id=c.id AND peer.user_id<>m.user_id))
  FROM game_rooms r JOIN conversations c ON c.id=r.conversation_id JOIN members m ON m.conversation_id=r.conversation_id LEFT JOIN game_players p ON p.game_id=r.id AND p.user_id=m.user_id LEFT JOIN game_room_options o ON o.game_id=r.id WHERE m.user_id=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=m.user_id)`
 const gameSelect = gameProjection + ` AND p.user_id IS NOT NULL`
 const watchSelect = gameProjection + ` AND p.user_id IS NULL AND o.allow_spectators=1 AND r.status IN ('active','finished')`
@@ -46,7 +50,7 @@ const watchSelect = gameProjection + ` AND p.user_id IS NULL AND o.allow_spectat
 func scanGame(row scanner) (GameRoom, error) {
 	var g GameRoom
 	var win, players string
-	dest := []any{&g.ID, &g.Chat, &g.Title, &g.Kind, &g.Creator, &g.Status, &g.Revision, &g.UpdatedAt, &g.Seat, &win, &players, &g.Spectator, &g.WatchAllowed, &g.Turn}
+	dest := []any{&g.ID, &g.Chat, &g.Title, &g.Kind, &g.Creator, &g.Status, &g.Revision, &g.UpdatedAt, &g.Seat, &win, &players, &g.Spectator, &g.WatchAllowed, &g.Turn, &g.Muted, &g.DirectRestricted}
 	e := row.Scan(dest...)
 	if e != nil {
 		return g, e
@@ -160,6 +164,9 @@ func (a *App) newGameRoom(w http.ResponseWriter, r *http.Request, u User, chat, 
 		return
 	}
 	defer tx.Rollback()
+	if !a.allowDirectContact(w, r, tx, chat, u.ID) {
+		return
+	}
 	if source != "" {
 		var active int
 		if err := tx.QueryRow("SELECT 1 FROM members WHERE conversation_id=? AND user_id=?", chat, u.ID).Scan(&active); err != nil {
@@ -284,6 +291,9 @@ func (a *App) gameAction(w http.ResponseWriter, r *http.Request, u User, _ strin
 	}
 	if e != nil {
 		a.internal(w, e)
+		return
+	}
+	if (v.Action == "accept" || v.Action == "move") && !a.allowDirectContact(w, r, tx, g.Chat, u.ID) {
 		return
 	}
 	if g.Revision != v.Revision {

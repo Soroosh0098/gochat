@@ -29,6 +29,7 @@ func (a *App) chatPresence(ctx context.Context, user string, ids []string, membe
  LEFT JOIN conversation_clears cc ON cc.conversation_id=c.id AND cc.user_id=own.user_id
  WHERE (COALESCE(cc.hidden,0)=0 OR EXISTS(SELECT 1 FROM messages z WHERE z.conversation_id=c.id AND z.id>cc.through))
  AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=peer.user_id)
+ AND (c.kind<>'direct' OR peer.user_id=own.user_id OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=own.user_id AND b.target_id=peer.user_id) OR (b.blocker_id=peer.user_id AND b.target_id=own.user_id)))
  AND c.id IN (`+marks+`)`, args...)
 	if err != nil {
 		return nil, err

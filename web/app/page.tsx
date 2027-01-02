@@ -3,6 +3,7 @@ import {useBandwidth,type BandwidthMode} from "./network-mode";
 import {canOptimizeMedia,optimizeMedia} from "./media-optimize";
 import "./network-mode.css";
 import Admin from "./admin";
+import {SafetyPanel,BlockedUsers,type SafetyTarget} from "./safety-panel";
 import {ChatPreferencesPanel,ScheduledMessagesPanel,PollComposer,PollCard,type Poll,type ChatPreferences} from "./messaging-more";
 import "./presence.css";
 import { cancelResumable } from "./resumable";
@@ -76,6 +77,9 @@ import {
   Send,
   Settings2,
   ShieldCheck,
+  ShieldAlert,
+  Flag,
+  Ban,
   Sun,
   Users,
   Wifi,
@@ -91,6 +95,7 @@ type User = {
   bio?: string;
 };
 type Chat = {
+  directRestricted?:boolean;
   id: string;
   kind: "direct" | "group";
   title: string;
@@ -171,6 +176,7 @@ const words = {
     recording: "Recording",
     file_too_large: "Files must be 12 MB or smaller.",
     storage_quota: "Attachment storage quota reached.",
+    chat_unavailable:"Direct contact is currently unavailable.",
     unsupported_audio: "This recording format is not supported.",
     voice_unavailable:
       "Microphone or voice recording is unavailable. Check your browser permissions.",
@@ -398,6 +404,7 @@ const words = {
     stop: "پایان ضبط",
     recording: "در حال ضبط",
     file_too_large: "حجم فایل باید حداکثر ۱۲ مگابایت باشد.",
+    chat_unavailable:"ارتباط مستقیم در حال حاضر در دسترس نیست.",
     storage_quota: "سهمیهٔ ذخیره‌سازی فایل پر شده است.",
     unsupported_audio: "فرمت ضبط صوت پشتیبانی نمی‌شود.",
     voice_unavailable:
@@ -768,6 +775,7 @@ export default function Home() {
     [sending, setSending] = useState<string[]>([]),
     [connected, setConnected] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [safetyTarget,setSafetyTarget]=useState<SafetyTarget|null>(null);
   const [gamesOpen, setGamesOpen] = useState(false);
   const [initialGameRoom, setInitialGameRoom] = useState("");
   const games = useGames(user?.id || "",lowBandwidth);
@@ -983,6 +991,7 @@ export default function Home() {
     selectedRef.current = "";
     setUser(null);
     setAdminOpen(false);
+    setSafetyTarget(null);
     setGamesOpen(false);
     setCryptoPanel(null);
     knownSecure.current.clear();
@@ -1749,6 +1758,7 @@ export default function Home() {
   }
   async function send(e?: FormEvent) {
     e?.preventDefault();
+    if(active?.directRestricted){setError("chat_unavailable");return;}
     if(selectedRef.current) notifyTyping(selectedRef.current,false);
     if (editing) {
       if (editText.trim() || editing.attachment)
@@ -2652,10 +2662,11 @@ export default function Home() {
               >
                 <Users size={20} />
               </button>
+              <button className="icon safety-launch" title={lang==="fa"?"امنیت گفتگو":"Chat safety"} aria-label={lang==="fa"?"امنیت گفتگو":"Chat safety"} onClick={()=>setSafetyTarget({chat:active.id,title:active.title})}><ShieldAlert size={19}/></button>
               <button className="icon" title={t("deleteChat")} aria-label={t("deleteChat")} onClick={()=>{
                 setError("");setChatDeleteScope("self");setModal("deleteChat");
               }}><Trash2 size={19}/></button>
-              <CallButton calls={calls} chat={active.id} lang={lang} />
+              {!active.directRestricted&&<CallButton calls={calls} chat={active.id} lang={lang} />}
               <GameButton
                 lang={lang}
                 count={
@@ -2768,7 +2779,7 @@ export default function Home() {
                               setInitialGameRoom(id); setGamesOpen(true);
                             }}/>
                           ) : !m.deletedAt && m.poll ? (
-                            <PollCard poll={m.poll} chat={selected} lang={lang} onUpdate={()=>afterPollChange(selected,user?.id||"")}/>
+                            <PollCard blocked={!!active.directRestricted} poll={m.poll} chat={selected} lang={lang} onUpdate={()=>afterPollChange(selected,user?.id||"")}/>
                           ) : !m.deletedAt && m.secure ? (
                             <SecureContent
                               lang={lang}
@@ -2900,6 +2911,7 @@ export default function Home() {
                                   <Reply size={15} />
                                   {t("reply")}
                                 </button>
+                                {!mine&&<button type="button" className="small-action" onClick={()=>{setActionMenu(null);setSafetyTarget({chat:active.id,title:m.senderName,messageId:m.id,reportOnly:true});}}><Flag size={15}/>{lang==="fa"?"گزارش پیام":"Report message"}</button>}
                                 {!m.secure&&!m.poll&&<button type="button" className="small-action" onClick={()=>openForward(m)}><Forward size={15}/>{t("forward")}</button>}
                                 {active.canPin&&<button type="button" className="small-action" disabled={messageBusy!==null} onClick={()=>void actOnMessage(m,"pin",{active:!m.pinned})}><Pin size={15}/>{t(m.pinned?"unpin":"pin")}</button>}
                                 {mine && (
@@ -3074,12 +3086,12 @@ export default function Home() {
             {!editing&&<div className="mm-compose-tools">
               <button type="button" className="small-action mm-mobile-pref" aria-label={t("chatPreferences")} onClick={()=>{setMentionToken(null);setModal("chatPreferences");}}><Folder size={17}/><span>{t("chatPreferences")}</span></button>
               <button type="button" className="small-action" aria-label={t("scheduleMessage")} onClick={()=>{setMentionToken(null);setModal("scheduleMessage");}}><CalendarClock size={17}/><span>{t("scheduleMessage")}</span></button>
-              <button type="button" className="small-action" aria-label={t("createPoll")} onClick={()=>{setMentionToken(null);setModal("createPoll");}}><ChartNoAxesColumn size={17}/><span>{t("createPoll")}</span></button>
+              <button type="button" className="small-action" aria-label={t("createPoll")} disabled={!!active.directRestricted} onClick={()=>{setMentionToken(null);setModal("createPoll");}}><ChartNoAxesColumn size={17}/><span>{t("createPoll")}</span></button>
             </div>}
             {mentionToken&&!activeSecure&&mentionPeople.filter(m=>m.username.startsWith(mentionToken.query)).length>0&&<div className="mm-mentions" aria-label={t("mentionPicker")}>
               {mentionPeople.filter(m=>m.username.startsWith(mentionToken.query)).slice(0,8).map(m=><button type="button" key={m.id} onMouseDown={e=>e.preventDefault()} onClick={()=>insertMention(m.username)}><b dir="auto">{m.name}</b><small dir="ltr">@{m.username}</small></button>)}
             </div>}
-            <form
+            {active.directRestricted?<div className="chat-blocked-banner" role="status"><Ban size={17}/><span>{t("chat_unavailable")}</span><button className="text-button" onClick={()=>setSafetyTarget({chat:active.id,title:active.title})}>{lang==="fa"?"امنیت گفتگو":"Chat safety"}</button></div>:<form
               className="composer"
               onSubmit={send}
               onDragOver={(e) => {
@@ -3196,10 +3208,11 @@ export default function Home() {
                   <Send size={21} />
                 )}
               </button>
-            </form>
+            </form>}
           </>
         )}
       </section>
+      {safetyTarget&&user&&<SafetyPanel key={safetyTarget.chat+":"+String(safetyTarget.messageId||safetyTarget.targetId||"")} lang={lang} target={safetyTarget} onClose={()=>setSafetyTarget(null)} onChanged={()=>{metadataCache.current.clear();void refreshFolders();void refreshChats();void refreshNotificationCursor();void games.refresh();}}/>}
       <CallPanel calls={calls} lang={lang} />
       {gamesOpen && user && (
         <GameCenter
@@ -3260,9 +3273,9 @@ export default function Home() {
             {modal==="chatPreferences"&&active&&user ? (
               <ChatPreferencesPanel key={user.id+":"+selected} chat={selected} lang={lang} secure={activeSecure} initial={active.preferences||{folder:"",archived:false,notifications:"all"}} onDone={()=>{if(activeUser.current?.id!==user.id||selectedRef.current!==selected)return;setModal(null);metadataCache.current.clear();void refreshFolders();void refreshChats();}}/>
             ) : modal==="scheduleMessage"&&active&&user ? (
-              <ScheduledMessagesPanel key={user.id+":"+selected} chat={selected} lang={lang} secure={activeSecure} initialBody={activeSecure||pickedFile||replying?"":drafts[selected]||""} onSent={(body)=>{if(activeUser.current?.id!==user.id||selectedRef.current!==selected)return;setDrafts(v=>(v[selected]||"").trim()===body&&!pickedFile&&!replying?{...v,[selected]:""}:v);}}/>
+              <ScheduledMessagesPanel blocked={!!active.directRestricted} key={user.id+":"+selected} chat={selected} lang={lang} secure={activeSecure} initialBody={activeSecure||pickedFile||replying?"":drafts[selected]||""} onSent={(body)=>{if(activeUser.current?.id!==user.id||selectedRef.current!==selected)return;setDrafts(v=>(v[selected]||"").trim()===body&&!pickedFile&&!replying?{...v,[selected]:""}:v);}}/>
             ) : modal==="createPoll"&&active&&user ? (
-              <PollComposer key={user.id+":"+selected} chat={selected} lang={lang} secure={activeSecure} onDone={()=>afterPollChange(selected,user.id,true)}/>
+              <PollComposer blocked={!!active.directRestricted} key={user.id+":"+selected} chat={selected} lang={lang} secure={activeSecure} onDone={()=>afterPollChange(selected,user.id,true)}/>
             ) : modal === "deleteChat" ? (
               <form className="form" onSubmit={(e)=>{e.preventDefault();void deleteConversation();}}>
                 <b dir="auto">{active?.title}</b>
@@ -3479,6 +3492,7 @@ export default function Home() {
                             </small>
                           )}
                         </span>
+                        {m.id!==user?.id&&active&&<button className="icon" title={lang==="fa"?"گزارش حساب":"Report account"} aria-label={(lang==="fa"?"گزارش حساب ":"Report account ")+m.name} onClick={()=>{setModal(null);setSafetyTarget({chat:active.id,title:m.name,targetId:m.id,reportOnly:true});}}><Flag size={16}/></button>}
                         {active?.kind === "group" &&
                           chatMembers.find((x) => x.id === user?.id)?.role ===
                             "admin" &&
@@ -3662,6 +3676,7 @@ export default function Home() {
                     <option value="fa">فارسی</option>
                   </select>
                 </div>
+                <BlockedUsers lang={lang} onChanged={()=>{metadataCache.current.clear();void refreshChats();void games.refresh();}}/>
                 <div className="network-settings">
                   <label className="setting-item"><span>{t("dataMode")}</span>
                     <select aria-label={t("dataMode")} value={bandwidth.mode} onChange={e=>bandwidth.setMode(e.target.value as BandwidthMode)}>

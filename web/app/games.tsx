@@ -50,6 +50,8 @@ type Player = {
   available: boolean;
 };
 type Room = {
+  muted?:boolean;
+  directRestricted?:boolean;
   spectator:boolean;
   watchAllowed:boolean;
   turn:number;
@@ -68,7 +70,7 @@ type Room = {
 };
 type GameStat={kind:Kind;played:number;wins:number;draws:number;losses:number};
 type Person = { id: string; name: string; username: string };
-type Chat = { id: string; title: string; encrypted?: boolean };
+type Chat = { id: string; title: string; encrypted?: boolean;directRestricted?:boolean };
 type PokerPlayer = {
   seat: number;
   stack: number;
@@ -477,7 +479,7 @@ export function useGames(user: string, lowBandwidth=false) {
         const previous=seenAlerts.current;
         seenAlerts.current={user,keys};
         if(previous?.user===user&&document.visibilityState==="hidden"&&localStorage.getItem("gochat-notify:"+user)==="1"){
-          const fresh=[...keys].filter(k=>!previous.keys.has(k));
+          const fresh=[...keys].filter(k=>!previous.keys.has(k)&&result.some(r=>!r.muted&&k.startsWith(r.id+":")));
           if(fresh.length){
             const language=localStorage.getItem("gochat-lang")==="fa"?"fa":"en";
             const content=words[language][fresh.some(k=>k.endsWith(":turn"))?"yourTurnNotice":"gameInviteNotice"];
@@ -2105,7 +2107,7 @@ export function GameCenter({
   const finishedKey=rooms.filter(r=>r.status==="finished").map(r=>r.id).join(",");
   useEffect(()=>{let live=true;void api<GameStat[]>("games/stats").then(v=>{if(live)setStats(v);}).catch(()=>{});return()=>{live=false;};},[user,finishedKey]);
   async function rematch(){
-    if(!room||busy||room.spectator)return;setBusy(true);setError("");
+    if(!room||busy||room.spectator||room.directRestricted)return;setBusy(true);setError("");
     try{const r=await api<{id:string}>("games/"+encodeURIComponent(room.id)+"/rematch",{});select(r.id);await refresh();}
     catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
@@ -2121,7 +2123,7 @@ export function GameCenter({
     setID(x);
   };
   const start = (k: Kind) => {
-    if (!chat) return;
+    if (!chat||chat.directRestricted) return;
     setID("");
     setRoom(null);
     setKind(k);
@@ -2132,7 +2134,7 @@ export function GameCenter({
   const info = gameInfo(kind);
   async function create() {
     if (
-      !chat ||
+      !chat || chat.directRestricted ||
       busy ||
       chosen.length + 1 < info.min ||
       chosen.length + 1 > info.max
@@ -2291,7 +2293,7 @@ export function GameCenter({
                     key={g.kind}
                     type="button"
                     className="game-tile"
-                    disabled={!chat}
+                    disabled={!chat||!!chat.directRestricted}
                     onClick={() => start(g.kind)}
                   >
                     <GameIcon kind={g.kind} />
@@ -2514,7 +2516,7 @@ export function GameCenter({
                         </h3>
                         <p>{title(room.kind, lang)}</p>
                       </div>
-                      {!room.spectator&&!unavailable&&<button className="secondary" disabled={busy} onClick={()=>void rematch()}>{busy?<LoaderCircle className="spin"/>:null}{t("rematch")}</button>}
+                      {!room.spectator&&!unavailable&&!room.directRestricted&&<button className="secondary" disabled={busy} onClick={()=>void rematch()}>{busy?<LoaderCircle className="spin"/>:null}{t("rematch")}</button>}
                     </div>
                   ) : (
                     <div
@@ -2604,7 +2606,7 @@ export function GameCenter({
                   )}
                   {room.status === "invited" && (
                     <div className="game-controls">
-                      {invited && !unavailable && (
+                      {invited && !unavailable && !room.directRestricted && (
                         <button
                           className="primary"
                           disabled={busy}
@@ -2635,6 +2637,7 @@ export function GameCenter({
                       )}
                     </div>
                   )}
+                  {room.directRestricted&&<div className="error">{lang==="fa"?"ارتباط مستقیم مسدود است؛ بازی فقط قابل مشاهده است.":"Direct contact is blocked. This game is read-only."}</div>}
                   {board && (
                     <div className={"game-board-shell game-board-" + room.kind}>
                       {room.spectator&&["hokm","haft","poker"].includes(room.kind)?<SpectatorCards room={room} lang={lang}/>:room.kind === "tic-tac-toe" ||
@@ -2642,35 +2645,35 @@ export function GameCenter({
                         <GridBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator}
+                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       ) : room.kind === "snakes" ? (
                         <SnakesBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator}
+                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       ) : room.kind === "backgammon" ? (
                         <BackgammonBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator}
+                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       ) : room.kind === "poker" ? (
                         <PokerBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator}
+                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       ) : (
                         <CardsBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator}
+                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       )}

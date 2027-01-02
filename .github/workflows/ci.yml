@@ -249,6 +249,20 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/presence_smoke.py
+      - name: Smoke test privacy-safe moderation, block, quotas and restore rehearsal
+        shell: bash
+        run: |
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/safety_v16_smoke.py
       - name: Smoke test remote-style HTTP without HTTPS
         shell: bash
         run: |

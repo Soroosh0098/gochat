@@ -1,4 +1,5 @@
 "use client";
+import {ModerationPanel,UserQuotaControl,HealthTrends} from "./moderation-panel";
 import { useCallback, useEffect, useRef, useState, FormEvent } from "react";
 import {
   Activity,
@@ -49,6 +50,7 @@ type User = {
   disabledAt: number;
   sessions: number;
   attachmentBytes: number;
+  quotaOverrideMiB:number;effectiveQuotaMiB:number;
 };
 type Invitation = {
   id: string;
@@ -72,12 +74,15 @@ type Audit = {
   target: string;
   createdAt: number;
 };
-type Tab = "overview" | "users" | "invites" | "policy" | "backups" | "audit";
+type Tab = "overview" | "users" | "invites" | "policy" | "backups" | "audit" | "moderation";
 const copy = {
   en: {
     heading: "Server administration",
     sub: "Manage this self-hosted GoChat instance. Message contents are not shown here.",
     overview: "Overview",
+    moderation:"Moderation",
+    dryRunBackup:"Rehearse restore",
+    dryRunVerified:"Restore rehearsal verified",
     users: "Accounts",
     invites: "Invitations",
     policy: "Storage & retention",
@@ -193,6 +198,9 @@ const copy = {
     heading: "مدیریت سرور",
     sub: "مدیریت این نمونهٔ خودمیزبان گوچت، بدون نمایش محتوای پیام‌ها.",
     overview: "نمای کلی",
+    moderation:"مدیریت گزارش‌ها",
+    dryRunBackup:"آزمایش بازیابی",
+    dryRunVerified:"آزمایش بازیابی تأیید شد",
     users: "کاربران",
     invites: "دعوت‌نامه‌ها",
     policy: "فضا و نگهداری",
@@ -359,6 +367,7 @@ export default function Admin({
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
+  const [moderationReload,setModerationReload]=useState(0);
   const mounted = useRef(true),
     seq = useRef(0);
   const backupDirty=useRef(false);
@@ -422,7 +431,7 @@ export default function Admin({
           if (mounted.current && requestId === seq.current) setInvites(v);
         } else if (which === "backups") {
           await readBackups();
-        } else if (which === "audit") {
+        } else if(which==="moderation"){setModerationReload(v=>v+1)} else if (which === "audit") {
           const v = await api<Audit[]>("admin/audit");
           if (mounted.current && requestId === seq.current) setAudit(v);
         }
@@ -519,6 +528,7 @@ export default function Admin({
   const tabs: [Tab, typeof Activity][] = [
     ["overview", Activity],
     ["users", Users],
+    ["moderation",ShieldCheck],
     ["invites", MailPlus],
     ["policy", HardDrive],
     ["backups", Database],
@@ -596,6 +606,7 @@ export default function Admin({
                 {t("loading")}
               </p>
             )}
+            {tab==="moderation"&&<ModerationPanel key={moderationReload} lang={lang}/>}
             {tab === "overview" && overview && (
               <>
                 <div className="admin-stats">
@@ -629,6 +640,7 @@ export default function Admin({
                     </div>
                   ))}
                 </div>
+                <HealthTrends lang={lang}/>
                 <div className="admin-card">
                   <h4>{t("policy")}</h4>
                   <p>
@@ -690,6 +702,7 @@ export default function Admin({
                           {bytes(u.attachmentBytes)}
                         </small>
                       </div>
+                      <UserQuotaControl lang={lang} user={u} onSaved={()=>void load("users")}/>
                       {u.role !== "owner" && (
                         <div className="admin-row-actions">
                           {button(
@@ -948,6 +961,8 @@ export default function Admin({
                         </small>
                       </div>
                       {button("verifyBackup",()=>void act(async()=>{await api("admin/backups/"+encodeURIComponent(b.name)+"/verify",{});setNotice(t("backupVerified"));}),ShieldCheck,"secondary",!!backups?.running)}
+                      {button("dryRunBackup",()=>{if(window.confirm(lang==="fa"?"بازیابی را فقط در یک دیتابیس موقت جداگانه آزمایش کنیم؟ اطلاعات فعلی تغییر نمی‌کند.":"Rehearse this restore on an isolated temporary database only? Live data will not change."))void act(async()=>{const v=await api<{users:number;chats:number;messages:number;heldScheduled:number}>("admin/backups/"+encodeURIComponent(b.name)+"/dry-run",{confirm:true});setNotice(t("dryRunVerified")+" · "+fmt(v.users)+" "+t("usersCount")+" · "+fmt(v.chats)+" "+t("chats")+" · "+fmt(v.messages)+" "+t("messages")+" · "+fmt(v.heldScheduled)+" "+(lang==="fa"?"پیش‌نویس متوقف":"held schedules"));});},ShieldCheck,"secondary",!!backups?.running)}
+
                       {button(
                         "deleteBackup",
                         () => {
@@ -977,6 +992,7 @@ export default function Admin({
                   <code dir="ltr">
                     gochat verify-backup --from snapshot.sqlite
                   </code>
+                  <code dir="ltr">gochat restore-dry-run --from snapshot.sqlite</code>
                   <code dir="ltr">
                     gochat restore --from snapshot.sqlite --confirm
                   </code>
