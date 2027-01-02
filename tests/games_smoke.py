@@ -96,6 +96,14 @@ with sync_playwright() as pw:
     col=page.get_by_role("button",name="Drop column 3")
     expect(col).to_be_enabled(timeout=15000);col.click()
     after=wait_revision(owner,id,s["revision"]);assert after["view"]["cells"][37]>=0
+    old_viewport=page.viewport_size
+    page.set_viewport_size({"width":844,"height":390})
+    expect(page.locator(".connect-board .physical-disc")).to_be_visible(timeout=15000)
+    board_rect=page.locator(".grid-cells").bounding_box()
+    disc_rect=page.locator(".physical-disc").first.bounding_box()
+    assert board_rect and board_rect['y']+board_rect['height']<=392,board_rect
+    assert disc_rect and abs(disc_rect['width']-disc_rect['height'])<=3,disc_rect
+    page.set_viewport_size(old_viewport)
     close_all(2);pages[1].reload();pages[1].locator(".chat-row").filter(has_text="Game Night").click()
     open_games(pages[1]);pages[1].locator(".game-room-row").filter(has_text="Connect Four").click()
     expect(pages[1].locator(".connect-board .filled")).to_have_count(1,timeout=15000)
