@@ -108,6 +108,7 @@ type Chat = {
   previewDeleted?: boolean;
   previewKind?: string;
   encrypted?: boolean;
+  firstContact?: boolean;
   updatedAt: number;
   unread: number;
   readThrough: number;
@@ -173,6 +174,7 @@ const words = {
     securityNeedsVerify:"New or changed device · verify identity before sending",
     securityProvisional:"Encrypted · identity not independently verified",
     securityDetails:"Security",
+    securityStrictBadge:"Strict identity",
     securityLegacy:"Use automatic first-contact chat",
     securityLegacyHint:"Starts a separate encrypted conversation with automatic first-contact trust. The old chat and its verification policy remain unchanged.",
     securityReady:"Encrypted · verified devices",
@@ -422,6 +424,7 @@ const words = {
     securityNeedsVerify:"دستگاه جدید یا تغییرکرده · پیش از ارسال هویت را تأیید کنید",
     securityProvisional:"رمزنگاری‌شده · هویت به‌طور مستقل تأیید نشده",
     securityDetails:"امنیت",
+    securityStrictBadge:"تأیید هویت سخت‌گیرانه",
     securityLegacy:"گفتگوی رمز‌شده با ارتباط اولیهٔ خودکار",
     securityLegacyHint:"گفتگوی جداگانه با اعتماد اولیهٔ خودکار ایجاد می‌شود؛ گفتگوی قبلی و سیاست تأیید آن تغییر نمی‌کند.",
     securityReady:"رمزنگاری‌شده · دستگاه‌های تأییدشده",
@@ -2731,6 +2734,7 @@ export default function Home() {
                     {c.preferences?.notifications==="none"&&<span className="mm-muted-badge"><Bell size={12}/></span>}
                   </b>
                   <span dir="auto">
+                    {c.encrypted&&c.firstContact===false&&<span className="strict-identity-badge" title={t("identityStrict")}>{t("securityStrictBadge")} · </span>}
                     {c.previewDeleted
                       ? t("deleted")
                       : c.previewKind === "game_invite" ? t("gameInvitation")

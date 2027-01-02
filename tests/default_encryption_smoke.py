@@ -175,6 +175,9 @@ with sync_playwright() as pw:
     assert not api(fresh,f"chats/{strict_direct}/devices")["firstContact"]
     new_auto=post(fresh,"chats",{"kind":"direct","members":[account(p)]})["id"]
     assert new_auto!=strict_direct and api(fresh,f"chats/{new_auto}/devices")["firstContact"]
+    expect(row(fresh,"First Owner",True)).to_have_count(2)
+    expect(row(fresh,"First Owner",True).filter(has_text="Strict identity")).to_have_count(1)
+    expect(row(fresh,"First Owner",True).filter(has_not_text="Strict identity")).to_have_count(1)
     row(p,"First Peer",True).click()
     # Changed key material under a previously pinned ID must not be re-pinned.
     devices=api(p,f"chats/{chat}/devices")["devices"]

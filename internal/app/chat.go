@@ -31,6 +31,7 @@ type Chat struct {
 	PreviewDeleted   bool            `json:"previewDeleted"`
 	PreviewKind      string          `json:"previewKind,omitempty"`
 	Encrypted        bool            `json:"encrypted"`
+	FirstContact     bool            `json:"firstContact"`
 	UpdatedAt        int64           `json:"updatedAt"`
 	Unread           int             `json:"unread"`
 	ReadThrough      int64           `json:"readThrough"`
@@ -148,7 +149,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		fail(w, 400, "invalid_input")
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,delivered_through,revision,preview_deleted,preview_kind,encrypted,last_message_id,first_unread,pinned_count,can_pin,folder,archived,notifications,direct_restricted) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
+	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,delivered_through,revision,preview_deleted,preview_kind,encrypted,first_contact,last_message_id,first_unread,pinned_count,can_pin,folder,archived,notifications,direct_restricted) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
  COALESCE((SELECT CASE WHEN x.body<>'' THEN x.body WHEN f.content IS NOT NULL THEN f.filename ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
  COALESCE((SELECT created_at FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0) ORDER BY id DESC LIMIT 1),c.created_at),
  (SELECT count(*) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>max(m.last_read,COALESCE(cc.through,0)) AND z.sender_id<>? AND COALESCE(d.deleted_at,0)=0),
@@ -158,6 +159,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
  COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),0),
  COALESCE((SELECT CASE WHEN gi.message_id IS NOT NULL THEN 'game_invite' WHEN e.envelope IS NOT NULL THEN 'encrypted' WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id LEFT JOIN message_ciphertexts e ON e.message_id=x.id LEFT JOIN game_invitation_messages gi ON gi.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
  EXISTS(SELECT 1 FROM conversation_security WHERE conversation_id=c.id),
+ EXISTS(SELECT 1 FROM conversation_first_contact WHERE conversation_id=c.id),
  COALESCE((SELECT max(id) FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0)),0),
  COALESCE((SELECT min(z.id) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>max(m.last_read,COALESCE(cc.through,0)) AND z.sender_id<>m.user_id AND COALESCE(d.deleted_at,0)=0),0),
  (SELECT count(*) FROM conversation_pins p LEFT JOIN message_details d ON d.message_id=p.message_id WHERE p.conversation_id=c.id AND p.message_id>COALESCE(cc.through,0) AND COALESCE(d.deleted_at,0)=0),
@@ -174,7 +176,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	out := []Chat{}
 	for rows.Next() {
 		var c Chat
-		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.DeliveredThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted, &c.LastMessageID, &c.FirstUnread, &c.PinnedCount, &c.CanPin, &c.Preferences.Folder, &c.Preferences.Archived, &c.Preferences.Notifications, &c.DirectRestricted); err != nil {
+		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.DeliveredThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted, &c.FirstContact, &c.LastMessageID, &c.FirstUnread, &c.PinnedCount, &c.CanPin, &c.Preferences.Folder, &c.Preferences.Archived, &c.Preferences.Notifications, &c.DirectRestricted); err != nil {
 			a.internal(w, err)
 			return
 		}

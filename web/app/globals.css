@@ -3181,3 +3181,5 @@ svg {
 .qr-photo-label { cursor: pointer; display: inline-flex; position: relative; align-items: center; }
 .qr-photo-label input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .qr-photo-label:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.chat-label .strict-identity-badge { font-weight: 650; color: var(--accent); }

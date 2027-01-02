@@ -197,7 +197,7 @@ advanced new-chat option requires independent verification of every recipient
 from the start; existing strict encrypted conversations retain their policy.
 If an earlier strict direct chat blocks a first message, **Use automatic
 first-contact chat** opens a separately keyed chat only after confirmation;
-old messages and strict policy are unchanged. Existing browser sessions
+old messages and strict policy are unchanged. The chat list distinguishes strict chats. Existing browser sessions
 without keys can use one password-confirmed **Enable encrypted messaging** action.
 Use Security to optionally show your own public QR code, scan the recipient's
 trusted QR using the camera or a local photo, and explicitly confirm independent
