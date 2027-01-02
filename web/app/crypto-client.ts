@@ -1,5 +1,6 @@
 "use client";
 import { uploadResumable } from "./resumable";
+import { type RecoveryEnvelope, recoveryPrivateJWK, sealRecovery, importRecoveryPairs, openRecovery, strongRecoveryPassphrase } from "./key-recovery";
 import { fetchResumableBytes, type ResumableDownload } from "./download";
 import {
   CompactSign,
@@ -30,12 +31,14 @@ export type Device = {
 };
 export type LocalDevice = {
   id: string;
+  ownerId: string;
   label: string;
   encryption: PublicJWK;
   signing: PublicJWK;
   encryptionPrivate: CryptoKey;
   signingPrivate: CryptoKey;
   fingerprint: string;
+  recovery?: RecoveryEnvelope;
 };
 export type Directory = {
   members: { id: string; username: string; name: string }[];
@@ -61,7 +64,8 @@ export type ClearMessage = {
     data: Uint8Array;
   };
 };
-type Pins = Record<string, string>;
+export type DevicePin = { fingerprint: string; peerUserId?: string };
+export type Pins = Record<string, DevicePin>;
 const DB = "gochat-device-crypto-v1";
 const te = new TextEncoder(),
   td = new TextDecoder("utf-8", { fatal: true });
@@ -101,26 +105,31 @@ async function request<T>(
   }
 }
 export async function readDevice(id: string): Promise<LocalDevice | null> {
-  return (
-    (await request<LocalDevice | undefined>("identity", "readonly", (s) =>
-      s.get(id),
-    )) || null
-  );
+  const local=await request<LocalDevice | undefined>("identity","readonly",s=>s.get(id));
+  if(!local)return null;
+  // Old IndexedDB records were scoped by the account's primary key but did
+  // not carry an owner field. Bind in memory without changing private keys.
+  if((local.ownerId && local.ownerId!==id)||!local.encryptionPrivate||!local.signingPrivate||
+    local.encryptionPrivate.extractable||local.signingPrivate.extractable)throw new Error("crypto_storage_unavailable");
+  return {...local,ownerId:id};
 }
 export function removeDevice(id: string) {
   return request("identity", "readwrite", (s) => s.delete(id));
 }
 export async function readPins(id: string): Promise<Pins> {
   const rows = await request<
-    { userId: string; deviceId: string; fingerprint: string }[]
+    { userId: string; deviceId: string; fingerprint: string; peerUserId?:string }[]
   >("pins", "readonly", (s) =>
     s.getAll(IDBKeyRange.bound([id, ""], [id, "\uffff"])),
   );
-  return Object.fromEntries(rows.map((r) => [r.deviceId, r.fingerprint]));
+  // Legacy pins did not independently bind the peer's account ID. They are
+  // retained but intentionally require comparing the fingerprint once more.
+  return Object.fromEntries(rows.map((r) => [r.deviceId, {fingerprint:r.fingerprint,peerUserId:r.peerUserId}]));
 }
 export function pinDevice(id: string, device: Device) {
+  if(!validAccountId(device.userId)||!validDeviceId(device.id)||!/^[a-f0-9]{64}$/.test(normalizeFingerprint(device.fingerprint)))throw new Error("invalid_device");
   return request("pins", "readwrite", (s) =>
-    s.put({ userId: id, deviceId: device.id, fingerprint: device.fingerprint }),
+    s.put({ userId: id, deviceId: device.id, fingerprint: device.fingerprint, peerUserId:device.userId }),
   );
 }
 export function unpinDevice(id: string, deviceId: string) {
@@ -148,32 +157,61 @@ export async function fingerprint(encryption: PublicJWK, signing: PublicJWK) {
 export function normalizeFingerprint(s: string) {
   return s.replace(/\s/g, "").toLowerCase();
 }
-export async function generateLocalDevice(label:string): Promise<LocalDevice> {
-  // JOSE uses the Web Crypto API. Private CryptoKeys are non-extractable.
-  const enc = await generateKeyPair("ECDH-ES+A256KW", { crv: "P-256" });
-  const sig = await generateKeyPair("ES256", { crv: "P-256" });
-  if (enc.privateKey.extractable || sig.privateKey.extractable)
-    throw new Error("crypto_unavailable");
-  const encryption = publicKey(await exportJWK(enc.publicKey)),
-    signing = publicKey(await exportJWK(sig.publicKey));
-  const local: LocalDevice = {
-    id: crypto.randomUUID(),
-    label,
-    encryption,
-    signing,
-    encryptionPrivate: enc.privateKey,
-    signingPrivate: sig.privateKey,
-    fingerprint: await fingerprint(encryption, signing),
+function validAccountId(id:unknown):id is string {
+  return typeof id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(id);
+}
+function validDeviceId(id:unknown):id is string {
+  return typeof id==="string"&&/^[A-Za-z0-9_-]{16,80}$/.test(id);
+}
+export async function generateLocalDevice(label:string, account:string, recoveryPassphrase?:string): Promise<LocalDevice> {
+  if(!validAccountId(account))throw new Error("invalid_device");
+  // Existing/default keys stay non-extractable. Only explicit backup opt-in
+  // permits transient export in memory, before sealing and reimporting as
+  // non-extractable keys. Never serialize LocalDevice to the server.
+  const backup=recoveryPassphrase!==undefined;
+  if(backup&&!strongRecoveryPassphrase(recoveryPassphrase))throw new Error("recovery_passphrase");
+  const enc = await generateKeyPair("ECDH-ES+A256KW", { crv: "P-256", extractable:backup });
+  const sig = await generateKeyPair("ES256", { crv: "P-256", extractable:backup });
+  const encryption=publicKey(await exportJWK(enc.publicKey)), signing=publicKey(await exportJWK(sig.publicKey));
+  const id=crypto.randomUUID();
+  let encryptionPrivate=enc.privateKey, signingPrivate=sig.privateKey;
+  let recovery:RecoveryEnvelope|undefined;
+  if(backup){
+    const ek=recoveryPrivateJWK(await exportJWK(enc.privateKey));
+    const sk=recoveryPrivateJWK(await exportJWK(sig.privateKey));
+    recovery=await sealRecovery({origin:location.origin,accountId:account},id,label,ek,sk,recoveryPassphrase);
+    const nonExtractable=await importRecoveryPairs(ek,sk);
+    encryptionPrivate=nonExtractable.encryptionPrivate;
+    signingPrivate=nonExtractable.signingPrivate;
+  }
+  if(encryptionPrivate.extractable||signingPrivate.extractable)throw new Error("crypto_unavailable");
+  return {
+    id,ownerId:account,label,encryption,signing,encryptionPrivate,signingPrivate,
+    fingerprint:await fingerprint(encryption,signing),
+    ...(recovery?{recovery}:{}),
   };
-  return local;
 }
-export async function storeReplacementDevice(account:string, local:LocalDevice){
-  await request("identity","readwrite",s=>s.put(local,account));
+export async function storeReplacementDevice(account:string, local:LocalDevice,expectedId:string){
+  if(local.ownerId!==account)throw new Error("invalid_device");
+  // Compare-and-swap prevents a replacement from overwriting an identity
+  // that another tab created/restored while reauthentication was pending.
+  const db=await dbOpen();
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction("identity","readwrite"),s=tx.objectStore("identity"),get=s.get(account);
+      get.onsuccess=()=>{
+        if(get.result?.id!==expectedId){tx.abort();return;}
+        s.put(local,account);
+      };
+      tx.oncomplete=()=>resolve();
+      tx.onabort=tx.onerror=()=>reject(new Error("crypto_storage_unavailable"));
+    });
+  }finally{db.close();}
 }
-export async function createLocalDevice(account:string,label:string):Promise<LocalDevice>{
+export async function createLocalDevice(account:string,label:string,recoveryPassphrase?:string):Promise<LocalDevice>{
   const existing=await readDevice(account);
   if(existing)return existing;
-  const local=await generateLocalDevice(label);
+  const local=await generateLocalDevice(label,account,recoveryPassphrase);
   try {
     await request("identity", "readwrite", (s) => s.add(local, account));
     return local;
@@ -204,6 +242,7 @@ export async function registerLocal(d: LocalDevice,password:string) {
   // Only public material is serialized. Never spread the local device into an API request.
   return api("crypto/devices", {
     id: d.id,
+    accountId: d.ownerId,
     label: d.label,
     password,
     encryption: d.encryption,
@@ -228,6 +267,22 @@ export async function ownDevices() {
     await api<Omit<Device, "fingerprint">[]>("crypto/devices"),
   );
 }
+export async function restoreLocalDevice(account:string,file:File,password:string):Promise<LocalDevice>{
+  const existing=await readDevice(account);
+  if(existing)throw new Error("recovery_device_present");
+  const keys=await openRecovery(file,password,{origin:location.origin,accountId:account});
+  const registered=(await ownDevices()).find(d=>d.id===keys.deviceId&&d.userId===account&&d.active&&!d.revokedAt);
+  const localFingerprint=await fingerprint(keys.encryption,keys.signing);
+  // A restore is never a new enrollment. The device must be the same active,
+  // immutable public-key identity already registered to the logged-in owner.
+  if(!registered||normalizeFingerprint(registered.fingerprint)!==normalizeFingerprint(localFingerprint))
+    throw new Error("recovery_device_mismatch");
+  const local:LocalDevice={id:keys.deviceId,ownerId:account,label:registered.label,encryption:keys.encryption,signing:keys.signing,
+    encryptionPrivate:keys.encryptionPrivate,signingPrivate:keys.signingPrivate,fingerprint:localFingerprint,recovery:keys.envelope};
+  try {await request("identity","readwrite",s=>s.add(local,account));}
+  catch {throw new Error("recovery_device_present");}
+  return local;
+}
 export async function chatDirectory(chat: string): Promise<Directory> {
   const d = await api<{
     members: Directory["members"];
@@ -242,11 +297,11 @@ export function revokeDevice(id: string,password:string) {
 }
 export function renameDevice(id:string,label:string){return api("crypto/devices/"+encodeURIComponent(id)+"/rename",{label});}
 export function isTrusted(d: Device, local: LocalDevice | null, pins: Pins) {
-  const match = local?.id === d.id ? local.fingerprint : pins[d.id];
-  return (
-    !!match &&
-    normalizeFingerprint(match) === normalizeFingerprint(d.fingerprint)
-  );
+  if(!validAccountId(d.userId)||!validDeviceId(d.id))return false;
+  const match=local?.id===d.id
+    ? (local.ownerId===d.userId?local.fingerprint:undefined)
+    : (pins[d.id]?.peerUserId===d.userId?pins[d.id]?.fingerprint:undefined);
+  return typeof match==="string"&&normalizeFingerprint(match)===normalizeFingerprint(d.fingerprint);
 }
 function asBase64(data: Uint8Array) {
   let binary = "";
@@ -276,7 +331,15 @@ export async function encryptMessage(
   // the exact recipient set in its message transaction; an old roster cannot send.
   const dir = await chatDirectory(chat),
     active = dir.devices.filter((d) => d.active);
+  const memberIds=new Set(dir.members.map(m=>m.id));
+  const deviceIds=new Set(active.map(d=>d.id));
   if (
+    local.ownerId!==account ||
+    memberIds.size!==dir.members.length ||
+    deviceIds.size!==active.length ||
+    active.length>200 ||
+    dir.members.some(m=>!validAccountId(m.id)) ||
+    active.some(d=>!validDeviceId(d.id)||!memberIds.has(d.userId)) ||
     dir.members.length < 2 ||
     dir.members.some((m) => !active.some((d) => d.userId === m.id)) ||
     !active.some(
@@ -297,6 +360,11 @@ export async function encryptMessage(
     clientId,
     replyTo: replyTo || 0,
     body,
+    // Optional signed extension in v1: legacy clients ignore this additional
+    // field, upgraded receivers bind the historical envelope's exact kids
+    // and local identity. Never compare to a changed current group roster.
+    audience: active.map(d=>({deviceId:d.id,userId:d.userId,fingerprint:normalizeFingerprint(d.fingerprint)}))
+      .sort((a,b)=>a.deviceId<b.deviceId?-1:a.deviceId>b.deviceId?1:0),
     ...(forwarded?{forwarded:true}:{}),
     ...(file
       ? {
@@ -328,6 +396,17 @@ export async function encryptMessage(
   }
   return { senderDeviceId: local.id, envelope: await jwe.encrypt() };
 }
+type Audience = {deviceId:string;userId:string;fingerprint:string};
+function validAudience(value:unknown,ids:string[],local:LocalDevice,device:Device,meta:SecureMetadata):boolean{
+  if(!Array.isArray(value)||value.length!==ids.length||value.length<1||value.length>200)return false;
+  const audience=value as Audience[];
+  if(audience.some((d,i)=>!d||typeof d!=="object"||Object.keys(d).length!==3||
+    !validDeviceId(d.deviceId)||d.deviceId!==ids[i]||!validAccountId(d.userId)||
+    typeof d.fingerprint!=="string"||!/^[a-f0-9]{64}$/.test(d.fingerprint)))return false;
+  const self=audience.find(d=>d.deviceId===local.id),sender=audience.find(d=>d.deviceId===device.id);
+  return !!self&&self.userId===local.ownerId&&self.fingerprint===normalizeFingerprint(local.fingerprint)&&
+    !!sender&&sender.userId===meta.senderId&&sender.fingerprint===normalizeFingerprint(device.fingerprint);
+}
 export async function decryptMessage(
   local: LocalDevice,
   chat: string,
@@ -348,6 +427,11 @@ export async function decryptMessage(
   const envelope = meta.encryptedBytes && meta.encryptedBytes>96*1024
     ? JSON.parse(td.decode(await fetchResumableBytes("/api/v1/"+path,meta.encryptedBytes,signal,progress,transfer))) as GeneralJWE
     : await api<GeneralJWE>(path,undefined,signal);
+  if(!Array.isArray(envelope.recipients)||envelope.recipients.length<1||envelope.recipients.length>200)
+    throw new Error("crypto_invalid");
+  const ids=envelope.recipients.map(r=>r?.header?.kid);
+  if(ids.some(id=>!validDeviceId(id))||new Set(ids).size!==ids.length)throw new Error("crypto_invalid");
+  const canonicalIds=(ids as string[]).slice().sort();
   const recipient = envelope.recipients.find((r) => r.header?.kid === local.id);
   if (!recipient) throw new Error("not_for_device");
   const opened = await generalDecrypt(
@@ -375,6 +459,7 @@ export async function decryptMessage(
     p.clientId !== meta.clientId ||
     p.replyTo !== (meta.replyTo || 0) ||
     typeof p.body !== "string" ||
+    (p.audience!==undefined&&!validAudience(p.audience,canonicalIds,local,device,meta)) ||
     (p.forwarded!==undefined&&typeof p.forwarded!=="boolean") ||
     Array.from(p.body).length > 8000
   )

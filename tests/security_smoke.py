@@ -34,7 +34,7 @@ with sync_playwright() as pw:
     expect(crypto.get_by_text("The account password is incorrect.")).to_be_visible(timeout=10000)
     assert ctx.request.get(URL+"/api/v1/crypto/devices").json()==[]
     crypto.get_by_label("Confirm account password").fill(password)
-    crypto.get_by_role("button",name="Create keys on this device").click()
+    crypto.get_by_role("button",name="Register this device").click()
     expect(crypto.locator("[data-current-fingerprint]")).to_be_visible(timeout=10000)
     card=crypto.locator(".crypto-device").filter(has_text="Security test browser")
     card.get_by_role("button",name="Rename device").click()

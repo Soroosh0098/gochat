@@ -248,6 +248,7 @@ with sync_playwright() as pw:
         expect(card).to_be_visible(timeout=10000)
         card.get_by_role("button",name="Verify fingerprint").click()
         card.get_by_label("Fingerprint confirmed independently").fill(fp)
+        card.get_by_label("I compared the fingerprint with the person's actual device through an independent trusted channel.").check()
         card.get_by_role("button",name="Verify fingerprint").last.click()
         expect(card.locator(".admin-badge")).to_have_text("Verified")
         dialog.get_by_role("button",name="Close",exact=True).click()

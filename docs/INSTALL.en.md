@@ -1,4 +1,4 @@
-# Install GoChat v1.4.0 on Linux
+# Install GoChat v1.5.0 on Linux
 
 [راهنمای فارسی](INSTALL.fa.md)
 
@@ -13,7 +13,7 @@ network connection to your GoChat server.
 
 ## 1. Download the installer
 
-Open [GoChat v1.4.0 on GitHub](https://github.com/Soroosh0098/gochat/releases/tag/v1.4.0)
+Open [GoChat v1.5.0 on GitHub](https://github.com/Soroosh0098/gochat/releases/tag/v1.5.0)
 on a computer that can access GitHub. Under **Assets**, download
 `SHA256SUMS` and the executable for your server.
 
@@ -25,8 +25,8 @@ uname -m
 
 | Output | File to download |
 | --- | --- |
-| `x86_64` | `gochat-v1.4.0-linux-amd64.run` |
-| `aarch64` | `gochat-v1.4.0-linux-arm64.run` |
+| `x86_64` | `gochat-v1.5.0-linux-amd64.run` |
+| `aarch64` | `gochat-v1.5.0-linux-arm64.run` |
 
 These are Linux executables, not shell scripts. If the server has no Internet,
 transfer both files by USB or SCP. Put them in the same directory on the
@@ -49,8 +49,8 @@ This option requires Linux running **systemd** and root (or sudo) access. It
 creates a restricted service that starts automatically when the server boots.
 
 ```sh
-chmod +x gochat-v1.4.0-linux-amd64.run
-sudo ./gochat-v1.4.0-linux-amd64.run install
+chmod +x gochat-v1.5.0-linux-amd64.run
+sudo ./gochat-v1.5.0-linux-amd64.run install
 ```
 
 The installer proposes an address based on a detected server IP, usually
@@ -72,7 +72,7 @@ interactive installation above. Run `chmod +x` first as shown above.
 For example, if the server's private IP address is `192.168.1.10`:
 
 ```sh
-sudo ./gochat-v1.4.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+sudo ./gochat-v1.5.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
 ```
 
 Replace the example IP with your real private IP. On another device connected
@@ -91,7 +91,7 @@ If you already run an HTTPS reverse proxy such as Caddy on the same machine,
 configure GoChat to use your actual public hostname:
 
 ```sh
-sudo ./gochat-v1.4.0-linux-amd64.run install --yes --origin https://chat.example.com
+sudo ./gochat-v1.5.0-linux-amd64.run install --yes --origin https://chat.example.com
 ```
 
 Replace `chat.example.com` with your own hostname. GoChat defaults to
@@ -120,7 +120,7 @@ You can also run GoChat without a separate proxy if you supply a matching
 certificate and private key in PEM format:
 
 ```sh
-sudo ./gochat-v1.4.0-linux-amd64.run install --yes   --origin https://chat.example.com   --tls-cert /path/to/fullchain.pem   --tls-key /path/to/privkey.pem
+sudo ./gochat-v1.5.0-linux-amd64.run install --yes   --origin https://chat.example.com   --tls-cert /path/to/fullchain.pem   --tls-key /path/to/privkey.pem
 ```
 
 Replace the hostname and both file paths. The default HTTPS port is 443 and
@@ -161,8 +161,8 @@ If you just want to try GoChat or cannot install a service, run the same
 verified executable in a normal terminal:
 
 ```sh
-chmod +x gochat-v1.4.0-linux-amd64.run
-./gochat-v1.4.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data
+chmod +x gochat-v1.5.0-linux-amd64.run
+./gochat-v1.5.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data
 ```
 
 Open `http://localhost:8080` on that computer. The setup token is printed in
@@ -217,11 +217,11 @@ at rest. They do not restore users' browser-held encryption private keys.
 
 Download and verify the executable for the newer version and correct
 architecture as in step 1. If your current service was installed with
-GoChat's offline installer and you are upgrading to v1.4.0, run:
+GoChat's offline installer and you are upgrading to v1.5.0, run:
 
 ```sh
-chmod +x gochat-v1.4.0-linux-amd64.run
-sudo ./gochat-v1.4.0-linux-amd64.run upgrade
+chmod +x gochat-v1.5.0-linux-amd64.run
+sudo ./gochat-v1.5.0-linux-amd64.run upgrade
 ```
 
 Confirm the prompt and allow a brief service interruption. The upgrade

@@ -95,12 +95,20 @@ func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u Use
 	}
 	var v struct {
 		ID         string    `json:"id"`
+		AccountID  string    `json:"accountId,omitempty"`
 		Label      string    `json:"label"`
 		Password   string    `json:"password,omitempty"`
 		Encryption publicJWK `json:"encryption"`
 		Signing    publicJWK `json:"signing"`
 	}
 	if !decode(w, r, &v) {
+		return
+	}
+	// Upgraded clients bind enrollment to the account that generated the
+	// local key, preventing a tab/session switch from enrolling into another
+	// login. Older clients omit the optional field and remain compatible.
+	if v.AccountID != "" && v.AccountID != u.ID {
+		fail(w, 403, "invalid_device")
 		return
 	}
 	v.Label = strings.TrimSpace(v.Label)
@@ -155,6 +163,19 @@ func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u Use
 		}
 		if count >= 4 || total >= 32 {
 			fail(w, 409, "device_limit")
+			return
+		}
+		// Each cryptographic public key belongs to a single registered device
+		// ID, regardless of account or key role. Includes revoked IDs; a file
+		// restore reuses the same immutable registration rather than cloning
+		// it as another identity. Do not silently rewrite old duplicates.
+		var duplicate int
+		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM crypto_devices WHERE encryption_jwk IN (?,?) OR signing_jwk IN (?,?))", string(enc), string(sign), string(enc), string(sign)).Scan(&duplicate); err != nil {
+			a.internal(w, err)
+			return
+		}
+		if duplicate != 0 {
+			fail(w, 409, "device_conflict")
 			return
 		}
 		if _, err = tx.Exec("INSERT INTO crypto_devices(id,user_id,label,encryption_jwk,signing_jwk,created_at) VALUES(?,?,?,?,?,?)", v.ID, u.ID, v.Label, string(enc), string(sign), time.Now().UnixMilli()); err != nil {

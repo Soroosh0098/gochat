@@ -43,3 +43,8 @@ Report security problems privately to the maintainer; do not post secrets,
 private conversations, exploit payloads or credentials to public issues.
 A production high-risk deployment should commission independent review
 before making stronger security claims.
+
+
+### v1.5 device verification and local recovery
+
+See [security-v15.md](docs/security-v15.md) for updated peer-identity binding, signed recipient audiences, optional passphrase-encrypted local identity backups, backwards compatibility and remaining risks. Forward secrecy, post-compromise security and independent external security review remain unimplemented/unverified; the MLS qualification plan is intentionally not an enabled protocol.

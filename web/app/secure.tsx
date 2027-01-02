@@ -1,10 +1,12 @@
 "use client";
 import { ResumableDownload } from "./download";
+import { downloadRecovery, strongRecoveryPassphrase } from "./key-recovery";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MediaViewer, safeDecryptedMime } from "./attachments";
 import {
   Check,
   Copy,
+  Download,
   KeyRound,
   LoaderCircle,
   LockKeyhole,
@@ -17,6 +19,7 @@ import {
 import {
   type Device,
   type Directory,
+  type Pins,
   type LocalDevice,
   type SecureMetadata,
   type ClearMessage,
@@ -25,6 +28,7 @@ import {
   registerLocal,
   generateLocalDevice,
   storeReplacementDevice,
+  restoreLocalDevice,
   renameDevice,
   ownDevices,
   chatDirectory,
@@ -40,6 +44,30 @@ type Lang = "en" | "fa";
 const labels = {
   en: {
     title: "Encrypted devices",
+    recoveryOptIn: "Create a password-protected recovery file",
+    recoveryHint: "Optional, only when generating new keys. Use a separate, strong passphrase of at least 14 characters. The encrypted file stays on this device and is never uploaded. Losing the passphrase means the file cannot be unlocked.",
+    recoveryPassphraseLabel: "Recovery passphrase",
+    recoveryRepeat: "Repeat recovery passphrase",
+    recoverySeparate: "Use a recovery passphrase different from your account password.",
+    recoveryExport: "Download recovery file",
+    recoveryExportHint: "Keep the encrypted file somewhere safe, separate from its passphrase. Anyone with both can act as this cryptographic device.",
+    recoveryUnavailable: "These existing private keys cannot be exported. You may opt into recovery when creating or replacing keys; replacement does not recover old messages.",
+    recoveryRestoreTitle: "Restore a recovery file",
+    recoveryRestorePassphrase: "Passphrase for the recovery file",
+    recoveryPending: "Register this device before downloading its recovery file.",
+    recoveryFile: "Local encrypted recovery file",
+    recoveryRestore: "Restore this device identity",
+    recoveryRestoreHint: "Use only if you control the old device or it is lost. Both copies have the same cryptographic identity and cannot be revoked separately. The original account, address and active registered keys must match.",
+    recoveryConfirm: "I understand this restores the same device identity.",
+    recovery_invalid: "Invalid or unsupported recovery file.",
+    recovery_unlock_failed: "Could not unlock this file. Check the passphrase, account and server address.",
+    recovery_passphrase: "Use a recovery passphrase of at least 14 characters.",
+    recovery_device_present: "This browser already has keys for this account. They were not overwritten.",
+    recovery_device_mismatch: "The backup does not match an active registered device on this account.",
+    recovery_legacy_pin: "This older verification did not bind the account identity. Compare the fingerprint independently again.",
+    fingerprintHidden: "Unverified fingerprint is not displayed here. Obtain it from the actual other device.",
+    verifyConfirmed: "I compared the fingerprint with the person's actual device through an independent trusted channel.",
+
     chatTitle: "Verify chat devices",
     desc: "New encrypted chats use this device's keys. Verify fingerprints with the other person through an independent channel before sending.",
     own: "My devices",
@@ -98,10 +126,34 @@ const labels = {
     download: "Download decrypted file",
     error: "Encryption operation failed",
     notice:
-      "Private keys stay in this browser. Losing or deleting them can make old messages unreadable. A new device must be independently verified; this preview is not a Signal-grade ratchet and is not independently audited.",
+      "Private keys stay in this browser; optional encrypted recovery is only for newly generated keys. Verify devices independently. This preview has no forward secrecy or post-compromise security and is not independently audited.",
   },
   fa: {
     title: "دستگاه‌های رمزنگاری",
+    recoveryOptIn: "ساخت فایل بازیابی رمز‌شده با گذرواژه",
+    recoveryHint: "اختیاری و فقط هنگام تولید کلید جدید. از یک گذرواژهٔ مستقل و قوی با حداقل ۱۴ نویسه استفاده کنید. فایل رمز‌شده فقط روی دستگاه شماست و به سرور ارسال نمی‌شود. بدون گذرواژه، باز کردن فایل ممکن نیست.",
+    recoveryPassphraseLabel: "گذرواژهٔ بازیابی",
+    recoveryRepeat: "تکرار گذرواژهٔ بازیابی",
+    recoverySeparate: "گذرواژهٔ بازیابی باید با رمز حساب متفاوت باشد.",
+    recoveryExport: "دانلود فایل بازیابی",
+    recoveryExportHint: "فایل رمز‌شده را در محل امنی جدا از گذرواژه نگه دارید. هرکس هردو را داشته باشد می‌تواند به‌جای این دستگاه رمزنگاری عمل کند.",
+    recoveryUnavailable: "کلیدهای خصوصی موجود قابل استخراج نیستند. هنگام ساخت یا جایگزینی کلید می‌توانید بازیابی اختیاری را فعال کنید؛ جایگزینی، پیام‌های قدیمی را بازیابی نمی‌کند.",
+    recoveryRestoreTitle: "بازیابی از فایل رمز‌شده",
+    recoveryRestorePassphrase: "گذرواژهٔ فایل بازیابی",
+    recoveryPending: "برای دانلود فایل بازیابی، ابتدا این دستگاه را ثبت کنید.",
+    recoveryFile: "فایل بازیابی رمز‌شدهٔ محلی",
+    recoveryRestore: "بازیابی هویت همین دستگاه",
+    recoveryRestoreHint: "فقط اگر دستگاه قبلی گم شده یا تحت کنترل شماست بازیابی کنید. هردو نسخه هویت رمزنگاری یکسان دارند و جداگانه قابل لغو نیستند. حساب، آدرس سرور و کلیدهای ثبت‌شدهٔ فعال باید مطابقت داشته باشند.",
+    recoveryConfirm: "می‌دانم این کار همان هویت دستگاه قبلی را بازیابی می‌کند.",
+    recovery_invalid: "فایل بازیابی نامعتبر یا پشتیبانی‌نشده است.",
+    recovery_unlock_failed: "باز کردن فایل ممکن نشد. گذرواژه، حساب و نشانی سرور را بررسی کنید.",
+    recovery_passphrase: "گذرواژهٔ بازیابی باید حداقل ۱۴ نویسه باشد.",
+    recovery_device_present: "در این مرورگر کلیدهای این حساب موجود است؛ تغییری نکرد.",
+    recovery_device_mismatch: "فایل با دستگاه فعال ثبت‌شده در این حساب مطابقت ندارد.",
+    recovery_legacy_pin: "تأیید قبلی هویت حساب را ثبت نکرده است. اثرانگشت را دوباره از راه مستقل تطبیق دهید.",
+    fingerprintHidden: "اثرانگشت تأییدنشده اینجا نمایش داده نمی‌شود؛ آن را از دستگاه واقعی طرف مقابل بگیرید.",
+    verifyConfirmed: "اثرانگشت را با دستگاه واقعی طرف مقابل از راهی مستقل و مورد اعتماد مقایسه کردم.",
+
     chatTitle: "تأیید دستگاه‌های گفتگو",
     desc: "گفتگوهای رمز‌شده جدید از کلیدهای همین دستگاه استفاده می‌کنند. قبل از ارسال، اثرانگشت را با دستگاه طرف مقابل از راهی مستقل تطبیق دهید.",
     own: "دستگاه‌های من",
@@ -160,11 +212,11 @@ const labels = {
     download: "دانلود فایل رمزگشایی‌شده",
     error: "عملیات رمزنگاری ناموفق بود",
     notice:
-      "کلیدهای خصوصی در همین مرورگر می‌مانند. حذف یا گم شدن آن‌ها ممکن است پیام‌های قبلی را غیرقابل‌خواندن کند. دستگاه جدید باید مستقل تأیید شود. این پیش‌نمایش، پروتکل چرخش کلید Signal یا ممیزی امنیتی مستقل ندارد.",
+      "کلیدهای خصوصی در همین مرورگر می‌مانند؛ بازیابی رمز‌شده فقط برای کلیدهای تازه اختیاری است. دستگاه‌ها را مستقل تأیید کنید. این پیش‌نمایش محرمانگی پیشرو یا امنیت پس از نفوذ ندارد و مستقلاً ممیزی نشده است.",
   },
 } as const;
 type Key = keyof typeof labels.en;
-type Pins = Record<string, string>;
+
 export function cryptoError(lang: Lang, key: string) {
   return key in labels[lang] ? labels[lang][key as Key] : labels[lang].error;
 }
@@ -215,23 +267,32 @@ export function useDeviceCrypto(account: string, chat: string) {
     setOwn([]);
     setPins({});
     setError("");
+    setBusy(false);
     setDirectory(null);
   }, [account]);
   useEffect(() => {
     setDirectory(null);
     if (account) void refresh();
   }, [account, chat, refresh]);
-  async function setup(label: string,password:string) {
+  async function setup(label: string,password:string,recoveryPassphrase?:string) {
     if (!account || busy) return;
     setBusy(true);
     setError("");
     try {
-      const key = await createLocalDevice(account, label.trim() || "Browser");
+      const key = await createLocalDevice(account, label.trim() || "Browser",recoveryPassphrase);
+
       if (current.current.account !== account) return;
       await registerLocal(key,password);
       await refresh();
+      return true;
     } catch (e) {
-      if (current.current.account === account) setError((e as Error).message);
+      if (current.current.account === account) {
+        // The local non-extractable identity may already exist after a failed
+        // password confirmation; display its real state and retry registration.
+        await refresh();
+        setError((e as Error).message);
+      }
+      return false;
     } finally {
       if (current.current.account === account) setBusy(false);
     }
@@ -278,24 +339,46 @@ export function useDeviceCrypto(account: string, chat: string) {
     if(busy)return false;setBusy(true);setError("");
     try{await renameDevice(d.id,label);await refresh();return true;}catch(e){setError((e as Error).message);return false;}finally{setBusy(false);}
   }
-  async function replace(label: string,password:string) {
-    if (!local || busy) return;
+  async function replace(label: string,password:string,recoveryPassphrase?:string) {
+    if (!local || busy) return false;
     setBusy(true);
     setError("");
+    let enrolled:LocalDevice|null=null;
+    let stored=false;
     try {
       const registered = own.find((d) => d.id === local.id);
       // Do not discard the old private key if reauthentication or registration fails.
-      const key = await generateLocalDevice(label.trim() || "Browser");
+      const key = await generateLocalDevice(label.trim() || "Browser",account,recoveryPassphrase);
+      if (current.current.account !== account) return false;
       await registerLocal(key,password);
-      if (current.current.account !== account) return;
-      await storeReplacementDevice(account,key);
+      enrolled=key;
+      if (current.current.account !== account) return false;
+      await storeReplacementDevice(account,key,local.id);
+      stored=true;
       if (registered?.active) await revokeDevice(local.id,password);
       await refresh();
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      if(enrolled&&!stored&&current.current.account===account){
+        // Roll back only the just-created remote device if local persistence
+        // failed; do not touch the previous private keys.
+        await revokeDevice(enrolled.id,password).catch(()=>{});
+      }
+      if(current.current.account===account)setError((e as Error).message);
+      return false;
     } finally {
-      setBusy(false);
+      if(current.current.account===account)setBusy(false);
     }
+  }
+  async function restore(file:File,password:string){
+    if(!account||busy)return false;
+    setBusy(true);setError("");
+    try{
+      await restoreLocalDevice(account,file,password);
+      if(current.current.account!==account)return false;
+      await refresh();return true;
+    }catch(e){if(current.current.account===account)setError((e as Error).message);return false;}
+    finally{if(current.current.account===account)setBusy(false);}
   }
   return {
     local,
@@ -311,6 +394,7 @@ export function useDeviceCrypto(account: string, chat: string) {
     revoke,
     rename,
     replace,
+    restore,
   };
 }
 export type CryptoState = ReturnType<typeof useDeviceCrypto>;
@@ -331,7 +415,13 @@ export function CryptoPanel({
     [verifyID, setVerifyID] = useState(""),
     [phrase, setPhrase] = useState(""),
     [copied, setCopied] = useState(""),[password,setPassword]=useState(""),[revokeID,setRevokeID]=useState(""),[revokePassword,setRevokePassword]=useState(""),[renameID,setRenameID]=useState(""),[newLabel,setNewLabel]=useState("");
+  const [backupOptIn,setBackupOptIn]=useState(false),[backupPassword,setBackupPassword]=useState(""),[backupRepeat,setBackupRepeat]=useState("");
+  const [restoreFile,setRestoreFile]=useState<File|null>(null),[restorePassword,setRestorePassword]=useState(""),[restoreConfirm,setRestoreConfirm]=useState(false);
+  const [independent,setIndependent]=useState(false);
   const ownCurrent = crypto.own.find((d) => d.id === crypto.local?.id);
+  const generatesNew=!crypto.local||!!(ownCurrent&&!ownCurrent.active);
+  const validBackup=!generatesNew||!backupOptIn||strongRecoveryPassphrase(backupPassword)&&backupPassword===backupRepeat&&backupPassword!==password;
+
   useEffect(() => {
     void crypto.refresh();
     const esc = (e: KeyboardEvent) => {
@@ -393,15 +483,24 @@ export function CryptoPanel({
                   />
                 </label>
               ) : null}
+              {generatesNew&&<>
+                <label className="secure-toggle"><input type="checkbox" checked={backupOptIn} onChange={e=>{setBackupOptIn(e.target.checked);setBackupPassword("");setBackupRepeat("");}}/>{t("recoveryOptIn")}</label>
+                {backupOptIn&&<><p className="muted">{t("recoveryHint")}</p>
+                  <label>{t("recoveryPassphraseLabel")}<input type="password" autoComplete="new-password" value={backupPassword} onChange={e=>setBackupPassword(e.target.value)} maxLength={256}/></label>
+                  <label>{t("recoveryRepeat")}<input type="password" autoComplete="new-password" value={backupRepeat} onChange={e=>setBackupRepeat(e.target.value)} maxLength={256}/></label>
+                  {backupPassword&&password===backupPassword&&<small role="alert">{t("recoverySeparate")}</small>}
+                </>}
+              </>}
               <label>{t("password")}<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={256}/></label>
               <button
                 className="primary"
-                disabled={crypto.busy||!password}
+                disabled={crypto.busy||!password||!validBackup}
                 onClick={async () => {
+                  const recovery=generatesNew&&backupOptIn?backupPassword:undefined;
                   if (crypto.local && ownCurrent && !ownCurrent.active) {
-                    if (window.confirm(t("confirmReset"))) await crypto.replace(label,password);
-                  } else await crypto.setup(label,password);
-                  setPassword("");
+                    if (window.confirm(t("confirmReset"))) await crypto.replace(label,password,recovery);
+                  } else await crypto.setup(label,password,recovery);
+                  setPassword("");setBackupPassword("");setBackupRepeat("");setBackupOptIn(false);
                 }}
               >
                 {crypto.busy ? (
@@ -419,6 +518,19 @@ export function CryptoPanel({
               </button>
             </div>
           )}
+          {!crypto.local&&!chat&&<form className="admin-card form" onSubmit={async e=>{
+            e.preventDefault();
+            if(!restoreFile||!restoreConfirm)return;
+            if(await crypto.restore(restoreFile,restorePassword)){setRestoreFile(null);setRestoreConfirm(false);}
+            setRestorePassword("");
+          }}>
+            <b>{t("recoveryRestoreTitle")}</b>
+            <p className="muted">{t("recoveryRestoreHint")}</p>
+            <label>{t("recoveryFile")}<input type="file" accept=".json,application/json" onChange={e=>setRestoreFile(e.target.files?.[0]||null)} /></label>
+            <label>{t("recoveryRestorePassphrase")}<input type="password" autoComplete="off" value={restorePassword} onChange={e=>setRestorePassword(e.target.value)} maxLength={256}/></label>
+            <label className="secure-toggle"><input type="checkbox" checked={restoreConfirm} onChange={e=>setRestoreConfirm(e.target.checked)}/>{t("recoveryConfirm")}</label>
+            <button type="submit" className="secondary" disabled={crypto.busy||!restoreFile||!restoreConfirm||!strongRecoveryPassphrase(restorePassword)}>{crypto.busy?<LoaderCircle className="spin" size={18}/>:<KeyRound size={18}/>} {t("recoveryRestore")}</button>
+          </form>}
           {crypto.local && (
             <div className="admin-card">
               <b>{t("current")}</b>
@@ -442,6 +554,7 @@ export function CryptoPanel({
                 )}{" "}
                 {t(copied === crypto.local.id ? "copied" : "copy")}
               </button>
+              {!chat&&(crypto.local.recovery&&ownCurrent?.active?<><p className="muted">{t("recoveryExportHint")}</p><button type="button" className="secondary" onClick={()=>downloadRecovery(crypto.local!.recovery!,crypto.local!.id)}><Download size={18}/>{t("recoveryExport")}</button></>:<p className="muted">{t(crypto.local.recovery?"recoveryPending":"recoveryUnavailable")}</p>)}
             </div>
           )}
           <div className="admin-content-head">
@@ -488,28 +601,17 @@ export function CryptoPanel({
                   </span>
                 </div>
                 <small className="muted">{t("created")}: {new Date(d.createdAt).toLocaleString(lang==="fa"?"fa-IR":"en")}</small>
-                <code dir="ltr" className="fingerprint">
-                  {d.fingerprint}
-                </code>
+                <small className="muted" dir="ltr">@{d.username} · {d.userId}</small>
+                {verified?<code dir="ltr" className="fingerprint">{d.fingerprint}</code>:<p className="muted">{t("fingerprintHidden")}</p>}
+                {!verified&&crypto.pins[d.id]&&!crypto.pins[d.id].peerUserId&&<small className="muted">{t("recovery_legacy_pin")}</small>}
                 <div className="row wrap-actions">
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      void navigator.clipboard
-                        .writeText(d.fingerprint)
-                        .then(() => setCopied(d.id))
-                        .catch(() => {})
-                    }
-                  >
-                    {copied === d.id ? <Check size={16} /> : <Copy size={16} />}{" "}
-                    {t(copied === d.id ? "copied" : "copy")}
-                  </button>
                   {chat && d.id !== crypto.local?.id && !verified && (
                     <button
                       className="secondary"
                       onClick={() => {
                         setVerifyID(d.id);
                         setPhrase("");
+                        setIndependent(false);
                       }}
                     >
                       <ShieldCheck size={16} />
@@ -543,9 +645,10 @@ export function CryptoPanel({
                     className="form"
                     onSubmit={async (e) => {
                       e.preventDefault();
-                      if (await crypto.verify(d, phrase)) {
+                      if(independent&&await crypto.verify(d, phrase)) {
                         setVerifyID("");
                         setPhrase("");
+                        setIndependent(false);
                       }
                     }}
                   >
@@ -559,7 +662,8 @@ export function CryptoPanel({
                         required
                       />
                     </label>
-                    <button className="primary" disabled={!phrase.trim()}>
+                    <label className="secure-toggle"><input type="checkbox" checked={independent} onChange={e=>setIndependent(e.target.checked)} required/>{t("verifyConfirmed")}</label>
+                    <button className="primary" disabled={!phrase.trim()||!independent}>
                       <ShieldCheck size={18} />
                       {t("verify")}
                     </button>
@@ -650,7 +754,7 @@ export function SecureContent({
   lowBandwidth?:boolean;
 }) {
   const t = (k: Key) => labels[lang][k],
-    [clear, setClear] = useState<ClearMessage | null>(null),
+    [clearState, setClear] = useState<{binding:string;message:ClearMessage}|null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [requested, setRequested] = useState(false),
@@ -662,12 +766,14 @@ export function SecureContent({
   const sender = crypto.directory?.devices.find(
     (d) => d.id === meta.senderDeviceId,
   );
-  const trusted = !!sender && isTrusted(sender, crypto.local, crypto.pins),
+  const trusted = !!sender && sender.userId===meta.senderId && isTrusted(sender, crypto.local, crypto.pins),
     small = (meta.encryptedBytes || 0) <= (lowBandwidth?24:96) * 1024;
+  const binding=JSON.stringify([crypto.local?.ownerId,crypto.local?.id,chat,meta.id,meta.senderId,meta.senderDeviceId,meta.clientId,meta.replyTo||0,meta.encryptedBytes||0,sender?.userId,sender?.fingerprint]);
+  const clear=trusted&&clearState?.binding===binding?clearState.message:null;
   useEffect(()=>{
     partial.current?.release();partial.current=null;setReceived(0);
     return()=>{partial.current?.release();partial.current=null;};
-  },[chat,meta.id,meta.encryptedBytes,crypto.local?.id,sender?.fingerprint,trusted]);
+  },[binding,trusted]);
   useEffect(() => {
     if (!small || visible || !placeholder.current) return;
     if (!window.IntersectionObserver) {
@@ -713,7 +819,7 @@ export function SecureContent({
         : Promise.reject(new Error("cancelled")),
     )
       .then((v) => {
-        if (alive) {setClear(v);onSearchText?.(chat,meta.id,[v.body,v.file?.name||""].filter(Boolean).join(" "));}
+        if (alive) {setClear({binding,message:v});onSearchText?.(chat,meta.id,[v.body,v.file?.name||""].filter(Boolean).join(" "));}
       })
       .catch((e) => {
         if (alive) setError((e as Error).message);
@@ -727,10 +833,7 @@ export function SecureContent({
       onSearchText?.(chat,meta.id,null);
     };
   }, [
-    meta.id,
-    meta.encryptedBytes,
-    crypto.local?.id,
-    sender?.fingerprint,
+    binding,
     trusted,
     requested,
     visible,

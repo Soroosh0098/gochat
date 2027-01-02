@@ -2,11 +2,11 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v1.4.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v1.5.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Download and install
 
-**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.4.0)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
+**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.5.0)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
 
 GoChat installs from a single Linux executable, with SQLite and the complete frontend embedded. No Docker, external database, package manager or Internet connection is required on the destination server. HTTPS is supported but optional on trusted private networks.
 
@@ -256,16 +256,16 @@ card/board controls. Mobile chat height follows the visual viewport.
 ## Completely offline Linux installation (v0.6.2)
 
 Download or transfer the **single executable** for your server's architecture
-(`gochat-v1.4.0-linux-amd64.run` for standard 64-bit x86 servers, or
-`gochat-v1.4.0-linux-arm64.run` for ARM64). Verify it against the release's
+(`gochat-v1.5.0-linux-amd64.run` for standard 64-bit x86 servers, or
+`gochat-v1.5.0-linux-arm64.run` for ARM64). Verify it against the release's
 `SHA256SUMS`. There is no Docker, Node.js, Go compiler, external database, package
 manager, mirror, CDN, or Internet requirement on the destination server. SQLite,
 the static frontend, icons, fonts, and installer are built into this executable.
 Linux with systemd is required only for system service installation.
 
 ```sh
-chmod +x gochat-v1.4.0-linux-amd64.run
-sudo ./gochat-v1.4.0-linux-amd64.run install
+chmod +x gochat-v1.5.0-linux-amd64.run
+sudo ./gochat-v1.5.0-linux-amd64.run install
 ```
 
 The installer proposes the detected server IP and port 8080, asks you to
@@ -277,7 +277,7 @@ DNS, Caddy, existing service, or external database is modified.
 For a non-interactive private HTTP installation:
 
 ```sh
-sudo ./gochat-v1.4.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+sudo ./gochat-v1.5.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
 ```
 
 **HTTPS is optional.** HTTP exposes credentials and messages on the network; use
@@ -293,7 +293,7 @@ No external CA is contacted. Supply a certificate trusted by users' devices;
 valid public certificates and renewal require advance provisioning.
 
 No root or systemd? Run in the foreground with
-`./gochat-v1.4.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
+`./gochat-v1.5.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
 You can specify a private LAN address instead. The process prints its setup
 token; the same data directory persists accounts and chats.
 
@@ -440,3 +440,10 @@ and preview limitations. Project-owned tests are **not an independent audit**.
 - Responsive independent call panel; switching chats does not end a call. Incoming invitations never activate media devices.
 - Ephemeral authenticated signaling through the embedded Go server, WebRTC media; optional operator-configured STUN/TURN without mandatory third-party services. A relay may be needed across different NATs. Existing message encryption is separate; call signaling is not device-verified E2EE.
 - [Call setup, network requirements, and limitations](docs/CALLS.md).
+
+
+## GoChat v1.5.0: device verification and encrypted identity recovery
+
+- Bind verified device keys to the peer account, require independent fingerprint comparison, refuse duplicate keys at new enrollment, and bind newly signed messages to their intended recipient audience. Existing legacy messages remain readable; previously unbound peer verification pins must be explicitly reverified.
+- Optional locally encrypted device identity backup at enrollment and validated local restoration, with no passphrase or private key uploaded. Current non-extractable device keys cannot retroactively be exported. A recovery file is sensitive and can enable historical decryption if compromised.
+- [Security v1.5 threat model, recovery and protocol qualification plan](docs/security-v15.md). This is compatible JOSE hardening, **not** a forward-secure protocol implementation or independent audit.
