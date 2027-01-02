@@ -8,6 +8,7 @@ import {ChatPreferencesPanel,ScheduledMessagesPanel,PollComposer,PollCard,type P
 import "./presence.css";
 import { cancelResumable } from "./resumable";
 import { useAppVersion, AppVersionPanel, AppVersionLabel } from "./app-version";
+import { NotificationOptIn, NotificationStatus, browserNotificationState, rememberNotificationChoice } from "./notification-opt-in";
 import { GameCenter, GameButton, useGames } from "./games";
 import { useCalls, CallButton, CallPanel } from "./calls";
 import { GameInviteCard, type GameInvitation } from "./game-invite";
@@ -19,11 +20,15 @@ import {
 } from "./secure";
 import {
   encryptMessage,
+  provisionFirstDevice,
+  isTrusted,
+  independentlyVerified,
   uploadEncrypted,
   maxSecureFile,
   type ClearMessage,
 } from "./crypto-client";
-import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, FormEvent } from "react";
+import "./chat-workspace.css";
 import {
   MediaAttachment,
   FilePreview,
@@ -151,9 +156,28 @@ type InstallEvent = Event & {
 const words = {
   en: {
     gameInvitation: "Game invitation",
+    chatMore: "More chat options",
+    composeMore: "More message options",
+    jumpLatest: "Jump to latest messages",
+    yesterday: "Yesterday",
+    unreadDivider: "Unread messages",
     encryptedChat: "End-to-end encrypted (preview)",
     encryptedHint:
-      "Create a separate encrypted conversation. Existing messages are not migrated. Verify devices independently before sending.",
+      "Encrypted by default. First-contact devices are accepted provisionally; compare fingerprints for verified identity. Existing messages are not migrated.",
+    plainWarning:"Unencrypted messages are readable by the server.",
+    plainChatHint:"Unencrypted conversation · the server can read messages",
+    plainStartSecure:"Start encrypted chat",
+    securityPreparing:"Preparing encryption",
+    securitySetup:"Set up encryption on this device",
+    securityMissing:"Waiting for recipients to set up encryption",
+    securityNeedsVerify:"New or changed device · verify identity before sending",
+    securityProvisional:"Encrypted · identity not independently verified",
+    securityReady:"Encrypted · verified devices",
+    identityAdvanced:"Advanced identity verification",
+    identityMode:"Identity verification",
+    identityFirst:"Automatic first contact (not independently verified)",
+    identityStrict:"Require independent confirmation",
+    identityManualSetup:"Set up encryption manually (advanced recovery options)",
     encryptedMessage: "Encrypted message",
     encryptedPending: "Encrypted message queued",
     cryptoDevices: "Encrypted devices",
@@ -332,7 +356,7 @@ const words = {
     insecureHTTP: "HTTP mode: your password and messages are not encrypted in transit. Use a trusted private network. Encryption, voice recording and PWA installation need a secure browser context.",
     httpsNeeded: "HTTPS or localhost is required for this feature.",
     privacy:
-      "Self-hosted · ordinary chats server-readable; encrypted chats are opt-in",
+      "Self-hosted · new chats encrypted by default; ordinary chats remain server-readable",
     you: "You",
     all: "All",
     groups: "Groups",
@@ -378,10 +402,28 @@ const words = {
     unauthorized: "Session expired. Please sign in again.",
   },
   fa: {
+    chatMore: "گزینه‌های بیشتر گفتگو",
+    composeMore: "گزینه‌های بیشتر پیام",
+    jumpLatest: "پرش به آخرین پیام‌ها",
+    yesterday: "دیروز",
+    unreadDivider: "پیام‌های خوانده‌نشده",
     gameInvitation: "دعوت به بازی",
     encryptedChat: "رمزنگاری سرتاسری (پیش‌نمایش)",
-    encryptedHint:
-      "گفتگوی رمز‌شده جداگانه بسازید؛ پیام‌های قبلی تغییر نمی‌کنند. قبل از ارسال، دستگاه‌ها را مستقل تأیید کنید.",
+    encryptedHint:"رمزنگاری پیش‌فرض است. اولین دستگاه به‌صورت موقت پذیرفته می‌شود؛ برای تأیید هویت، اثرانگشت را جداگانه تطبیق دهید. پیام‌های قدیمی منتقل نمی‌شوند.",
+    plainWarning:"پیام‌های بدون رمزنگاری برای سرور خواندنی هستند.",
+    plainChatHint:"گفت‌وگوی بدون رمزنگاری · سرور پیام‌ها را می‌خواند",
+    plainStartSecure:"شروع گفت‌وگوی رمزنگاری‌شده",
+    securityPreparing:"در حال آماده‌سازی رمزنگاری",
+    securitySetup:"راه‌اندازی رمزنگاری در این دستگاه",
+    securityMissing:"در انتظار راه‌اندازی رمزنگاری گیرندگان",
+    securityNeedsVerify:"دستگاه جدید یا تغییرکرده · پیش از ارسال هویت را تأیید کنید",
+    securityProvisional:"رمزنگاری‌شده · هویت به‌طور مستقل تأیید نشده",
+    securityReady:"رمزنگاری‌شده · دستگاه‌های تأییدشده",
+    identityAdvanced:"تأیید هویت پیشرفته",
+    identityMode:"تأیید هویت",
+    identityFirst:"اولین ارتباط خودکار (بدون تأیید مستقل)",
+    identityStrict:"الزام تأیید مستقل",
+    identityManualSetup:"راه‌اندازی دستی رمزنگاری (گزینه‌های پیشرفتهٔ بازیابی)",
     encryptedMessage: "پیام رمز‌شده",
     encryptedPending: "پیام رمز‌شده در صف",
     cryptoDevices: "دستگاه‌های رمزنگاری",
@@ -558,7 +600,7 @@ const words = {
     insecureHTTP: "حالت HTTP: گذرواژه و پیام‌ها در مسیر رمزنگاری نمی‌شوند. فقط در شبکهٔ مورداعتماد استفاده کنید. رمزنگاری، ضبط صدا و نصب PWA به بستر امن نیاز دارند.",
     httpsNeeded: "این قابلیت به HTTPS یا localhost نیاز دارد.",
     privacy:
-      "خودمیزبان · گفتگوهای عادی برای سرور خواناست؛ رمزنگاری اختیاری است",
+      "خودمیزبان · گفتگوهای جدید به‌صورت پیش‌فرض رمزنگاری می‌شوند؛ گفتگوهای عادی برای سرور خواناست",
     you: "شما",
     all: "همه",
     groups: "گروه‌ها",
@@ -671,6 +713,17 @@ function Button({
     </button>
   );
 }
+function localDay(n:number) {
+  const d=new Date(n);
+  return [d.getFullYear(),d.getMonth(),d.getDate()].join("-");
+}
+function DayLabel({n,lang}:{n:number;lang:Lang}) {
+  const yesterday=new Date(); yesterday.setDate(yesterday.getDate()-1);
+  const day=localDay(n),now=Date.now();
+  const label=day===localDay(now)?words[lang].today:day===localDay(yesterday.getTime())?words[lang].yesterday:
+    new Intl.DateTimeFormat(lang==="fa"?"fa-IR":"en",{month:"short",day:"numeric",year:new Date(n).getFullYear()!==new Date().getFullYear()?"numeric":undefined}).format(new Date(n));
+  return <div className="day-divider"><time dateTime={new Date(n).toISOString()}>{label}</time></div>;
+}
 function ClockStamp({ n, lang }: { n: number; lang: Lang }) {
   return (
     <span>
@@ -716,6 +769,7 @@ export default function Home() {
   const [lang, setLang] = useState<Lang>("en"),
     [theme, setTheme] = useState<Theme>("system");
   const t = (key: Word) => words[lang][key];
+  const [manualCryptoSetup,setManualCryptoSetup]=useState(false);
   const [user, setUser] = useState<User | null>(null),
     [screen, setScreen] = useState<
       "loading" | "setup" | "login" | "register" | "chat" | "error"
@@ -767,6 +821,8 @@ export default function Home() {
     [loadingOlder, setLoadingOlder] = useState(false),
     [hasOlder, setHasOlder] = useState(false),
     [historyDepth, setHistoryDepth] = useState(0);
+  const [workspaceMenu, setWorkspaceMenu] = useState<"chat" | "compose" | null>(null);
+  const [showLatest, setShowLatest] = useState(false);
   const [folders,setFolders]=useState<string[]>([]),[folderFilter,setFolderFilter]=useState(""),[archiveFilter,setArchiveFilter]=useState<"0"|"1">("0");
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState<"all" | "group" | "direct">("all"),
@@ -785,7 +841,8 @@ export default function Home() {
       (r.status === "invited" && !r.players.find((p) => p.id === user?.id)?.accepted)||(r.status==="active"&&r.turn===r.seat),
   ).length;
   const [cryptoPanel, setCryptoPanel] = useState<"own" | "chat" | null>(null),
-    [newEncrypted, setNewEncrypted] = useState(false),
+    [newEncrypted, setNewEncrypted] = useState(true),
+    [strictNew,setStrictNew] = useState(false),
     [sealing, setSealing] = useState(false);
   const knownSecure = useRef(new Set<string>()),
     sealBusy = useRef(false);
@@ -876,6 +933,9 @@ export default function Home() {
     messageRequest = useRef<AbortController | null>(null);
   const messageEpoch = useRef(0);
   const chatRefreshSeq = useRef(0);
+  const timelineView = useRef<{chat:string; depth:number; anchor:string; offset:number; atBottom:boolean}>({chat:"",depth:0,anchor:"",offset:0,atBottom:true});
+  const timelineContent = useRef<HTMLDivElement>(null);
+  const chatMenuWrap = useRef<HTMLDivElement>(null), composeMenuWrap = useRef<HTMLDivElement>(null);
   const timeline = useRef<HTMLDivElement>(null),
     end = useRef<HTMLDivElement>(null),
     composer = useRef<HTMLTextAreaElement>(null),
@@ -913,6 +973,28 @@ export default function Home() {
     secureContext ? user?.id || "" : "",
     secureContext && activeSecure ? selected : "",
   );
+  const currentDevice=deviceCrypto.own.find(d=>d.id===deviceCrypto.local?.id&&d.active);
+  const secureDirectory=deviceCrypto.directory;
+  const secureDevices=secureDirectory?.devices.filter(d=>d.active)||[];
+  const secureStatus:Word=!secureContext?"httpsNeeded":
+    !deviceCrypto.local||!currentDevice?"securitySetup":
+    !secureDirectory?"securityPreparing":
+    secureDirectory.members.some(m=>!secureDevices.some(d=>d.userId===m.id))?"securityMissing":
+    secureDevices.some(d=>!isTrusted(d,deviceCrypto.local,deviceCrypto.pins,secureDirectory.firstContact))?"securityNeedsVerify":
+    secureDevices.some(d=>!independentlyVerified(d,deviceCrypto.local,deviceCrypto.pins))?"securityProvisional":"securityReady";
+  async function startEncryptedChat(){
+    if(!user||!active||activeSecure||!secureContext)return;
+    const source=active.id,gen=generation.current;
+    setError("");setActBusy(true);
+    try{
+      const members=await api<ChatMember[]>("chats/"+encodeURIComponent(source)+"/members");
+      if(gen!==generation.current||selectedRef.current!==source)return;
+      const result=await api<{id:string}>("chats",{kind:active.kind,title:active.kind==="group"?active.title:"",members:members.filter(m=>m.id!==user.id).map(m=>m.id),encrypted:true,firstContact:true});
+      if(gen!==generation.current||selectedRef.current!==source)return;
+      knownSecure.current.add(result.id);await refreshChats();choose(result.id);
+    }catch(e){if(gen===generation.current)setError((e as Error).message);}
+    finally{if(gen===generation.current)setActBusy(false);}
+  }
   const clearPresence = useCallback(() => {
     chatsRef.current = chatsRef.current.map((c) => ({...c, onlineCount: undefined}));
     setChats(chatsRef.current);
@@ -1048,6 +1130,7 @@ export default function Home() {
     setUser(u);
     setScreen("chat");
     setForm({ username: "", name: "", password: "", token: "" });
+    setManualCryptoSetup(false);
     setError("");
   }, []);
   useEffect(() => {
@@ -1058,7 +1141,7 @@ export default function Home() {
     setLoadedLocal("");
     setStorageFailed(false);
     try {
-      setNotifyEnabled(localStorage.getItem("gochat-notify:" + id) === "1");
+      setNotifyEnabled(browserNotificationState() === "granted" && localStorage.getItem("gochat-notify:" + id) === "1");
     } catch {}
     loadLocal(id)
       .then((v) => {
@@ -1084,28 +1167,44 @@ export default function Home() {
       () => setStorageFailed(true),
     );
   }, [user?.id, loadedLocal, drafts]);
-  async function toggleNotifications() {
-    if (!user) return;
-    if (notifyEnabled) {
-      setNotifyEnabled(false);
-      localStorage.removeItem("gochat-notify:" + user.id);
-      return;
-    }
-    if (typeof Notification === "undefined") {
+  async function enableNotifications() {
+    const account = activeUser.current?.id;
+    const gen = generation.current;
+    if (!account) return false;
+    rememberNotificationChoice(account);
+    const permission = browserNotificationState();
+    if (permission === "unavailable" || permission === "denied") {
       setError("notifyDenied");
-      return;
+      return false;
     }
     try {
-      const p = await Notification.requestPermission();
-      if (p !== "granted") {
+      // Only a user click reaches this function. Do not request permission on mount.
+      const result = permission === "granted" ? permission : await Notification.requestPermission();
+      if (gen !== generation.current || activeUser.current?.id !== account) return false;
+      if (result !== "granted") {
         setError("notifyDenied");
-        return;
+        return false;
       }
-      localStorage.setItem("gochat-notify:" + user.id, "1");
+      localStorage.setItem("gochat-notify:" + account, "1");
       setNotifyEnabled(true);
+      setError("");
+      return true;
     } catch {
-      setError("notifyDenied");
+      if (gen === generation.current) setError("notifyDenied");
+      return false;
     }
+  }
+  async function toggleNotifications() {
+    const account = activeUser.current?.id;
+    if (!account) return;
+    if (notifyEnabled) {
+      rememberNotificationChoice(account);
+      setNotifyEnabled(false);
+      notifyRef.current = false;
+      try { localStorage.removeItem("gochat-notify:" + account); } catch {}
+      return;
+    }
+    await enableNotifications();
   }
   async function saveProfile(e: FormEvent) {
     e.preventDefault();
@@ -1164,7 +1263,14 @@ export default function Home() {
           : screen === "register"
             ? "register"
             : "login";
-      onAuth(await api<User>(path, form));
+      const gen=generation.current;
+      const authenticated=await api<User>(path,form);
+      // The submitted password is already the user's current authentication
+      // proof. Use it once for first-ever device registration, never store it.
+      // An existing/revoked key is never silently replaced or enrolled.
+      try{if(!manualCryptoSetup)await provisionFirstDevice(authenticated.id,form.password,()=>generation.current===gen);}
+      catch{/* Login succeeded. Encryption setup remains available in settings. */}
+      if(generation.current===gen)onAuth(authenticated);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1479,6 +1585,8 @@ export default function Home() {
       messageRequest.current?.abort();
       messageRequest.current = null;
       selectedRef.current = id;
+      timelineView.current={chat:id,depth:0,anchor:"",offset:0,atBottom:true};
+      setShowLatest(false);setWorkspaceMenu(null);
       setSecureIndex({});setMentionToken(null);setMentionPeople([]);setMessageQuery("");setSearchResults([]);
       setUnreadAnchor(chatsRef.current.find(c=>c.id===id)?.firstUnread||0);setFocusID(0);setTypingPeople([]);setForwardSource(null);setPins([]);
       setSelectedMetadata(chatsRef.current.find((c) => c.id === id) || null);
@@ -1512,6 +1620,8 @@ export default function Home() {
     messageRequest.current?.abort();
     messageRequest.current = null;
     selectedRef.current = "";
+    timelineView.current={chat:"",depth:0,anchor:"",offset:0,atBottom:true};
+    setShowLatest(false);setWorkspaceMenu(null);
     setSecureIndex({});setMentionToken(null);setMentionPeople([]);setMessageQuery("");
     setSelected("");
     setSelectedMetadata(null);
@@ -1568,12 +1678,75 @@ export default function Home() {
       setLoadingOlder(false);
     }
   }
-  useEffect(() => {
-    if (loadingOlder) return;
-    if (messages.length && !historyDepth)
-      end.current?.scrollIntoView({ block: "end", behavior: "instant" });
-    else if (historyDepth && timeline.current) timeline.current.scrollTop = 0;
-  }, [messages[0]?.id, messages.at(-1)?.id, loadingOlder, historyDepth]);
+  // Only follow the bottom while the reader is already near it. If reading an
+  // earlier part of the current page, anchor the first visible message by ID
+  // (not by pixel scrollHeight, which is wrong when the 100-item window rotates).
+  const rememberTimeline = useCallback(() => {
+    const box=timeline.current;
+    if(!box||!selectedRef.current||loadingOlder||loadingMessages)return;
+    const rect=box.getBoundingClientRect();
+    const atBottom=box.scrollHeight-box.scrollTop-box.clientHeight<=72;
+    const node=Array.from(box.querySelectorAll<HTMLElement>("[data-message-id]"))
+      .find(el=>el.getBoundingClientRect().bottom>=rect.top+4);
+    timelineView.current={chat:selectedRef.current,depth:historyDepth,
+      anchor:node?.dataset.messageId||"",offset:node?node.getBoundingClientRect().top-rect.top:0,atBottom};
+    setShowLatest(!atBottom&&!historyDepth);
+  },[historyDepth,loadingOlder,loadingMessages]);
+  const keepTimeline = useCallback(() => {
+    const box=timeline.current;
+    if(!box||loadingOlder||loadingMessages||!selected||focusID)return;
+    const view=timelineView.current;
+    if(view.chat!==selected||view.depth!==historyDepth){
+      box.scrollTop=historyDepth?0:box.scrollHeight;
+    }else if(!historyDepth&&view.atBottom){
+      box.scrollTop=box.scrollHeight;
+    }else if(view.anchor){
+      const node=box.querySelector<HTMLElement>('[data-message-id="'+view.anchor+'"]');
+      if(node)box.scrollTop+=node.getBoundingClientRect().top-box.getBoundingClientRect().top-view.offset;
+      // If the oldest row was rotated out of the bounded page, clamp to the
+      // closest remaining position without unexpectedly jumping to the bottom.
+      else box.scrollTop=Math.min(box.scrollTop,Math.max(0,box.scrollHeight-box.clientHeight));
+    }
+    rememberTimeline();
+  },[historyDepth,loadingOlder,loadingMessages,rememberTimeline,selected,focusID]);
+  useLayoutEffect(()=>{
+    keepTimeline();
+  },[messages,visiblePending.length,historyDepth,keepTimeline]);
+  useEffect(()=>{
+    const box=timeline.current,content=timelineContent.current;
+    if(!box||!content||typeof ResizeObserver==="undefined")return;
+    // Media decoding, decrypted content and virtual keyboard resizes can all
+    // change the timeline's height without a new message or network request.
+    const observer=new ResizeObserver(()=>keepTimeline());
+    observer.observe(box);observer.observe(content);
+    return()=>observer.disconnect();
+  },[selected,loadingMessages,loadingOlder,keepTimeline]);
+  function jumpToLatest(){
+    if(historyDepth){void navigateMessages("latest");return;}
+    const box=timeline.current;
+    if(box){box.scrollTop=box.scrollHeight;rememberTimeline();}
+  }
+  useEffect(()=>{
+    if(!workspaceMenu)return;
+    const closeOutside=(event:PointerEvent)=>{
+      const wrap=workspaceMenu==="chat"?chatMenuWrap.current:composeMenuWrap.current;
+      if(wrap&&!wrap.contains(event.target as Node))setWorkspaceMenu(null);
+    };
+    const closeOnEscape=(event:KeyboardEvent)=>{
+      if(event.key!=="Escape")return;
+      event.stopPropagation();
+      const wrap=workspaceMenu==="chat"?chatMenuWrap.current:composeMenuWrap.current;
+      setWorkspaceMenu(null);
+      wrap?.querySelector<HTMLButtonElement>(".workspace-menu-toggle")?.focus();
+    };
+    document.addEventListener("pointerdown",closeOutside);
+    document.addEventListener("keydown",closeOnEscape,true);
+    return()=>{
+      document.removeEventListener("pointerdown",closeOutside);
+      document.removeEventListener("keydown",closeOnEscape,true);
+    };
+  },[workspaceMenu]);
+  useEffect(()=>{setWorkspaceMenu(null);},[modal,cryptoPanel,safetyTarget,gamesOpen,selected]);
   async function focusMessage(mid:number) {
     if(!selectedRef.current||!mid)return;
     const id=selectedRef.current;
@@ -2118,7 +2291,8 @@ export default function Home() {
   }, [modal]);
   function openNew() {
     setModal("new");
-    setNewEncrypted(false);
+    setNewEncrypted(true);
+    setStrictNew(false);
     setKind("direct");
     setPersonSearch("");
     setPeople([]);
@@ -2142,11 +2316,13 @@ export default function Home() {
     setActBusy(true);
     setError("");
     try {
+      if(newEncrypted&&!secureContext){setError("httpsNeeded");return;}
       const result = await api<{ id: string }>("chats", {
         kind,
         title: groupName,
         members: chosen,
-        encrypted: newEncrypted && !!secureContext,
+        encrypted: newEncrypted,
+        firstContact:newEncrypted&&!strictNew,
       });
       if (newEncrypted) knownSecure.current.add(result.id);
       await refreshChats();
@@ -2388,6 +2564,7 @@ export default function Home() {
                         />
                       </label>
                     )}
+                    {secureContext&&<details><summary>{t("identityAdvanced")}</summary><label className="secure-toggle"><input type="checkbox" checked={manualCryptoSetup} onChange={e=>setManualCryptoSetup(e.target.checked)}/>{t("identityManualSetup")}</label></details>}
                     {visibleError}
                     <Button busy={busy} type="submit">
                       {t(screen === "login" ? "signin" : "create")}
@@ -2491,6 +2668,7 @@ export default function Home() {
             </button>
           </div>
         </header>
+        {user && <NotificationOptIn key={user.id} account={user.id} lang={lang} enabled={notifyEnabled} enable={enableNotifications} />}
         <div className="search">
           <Search size={18} />
           <input
@@ -2617,55 +2795,30 @@ export default function Home() {
               <Avatar name={active.title} kind={active.kind} />
               <div className="chat-title">
                 <b dir="auto">{active.title}</b>
+                <div className={"chat-subtitle "+(typingPeople.length?"has-typing":"")}>
                 <button className={"presence-header " + (active.onlineCount ? "is-online" : "")} title={activeSecure ? t("encryptedChat") + " · " + presenceLabel(active) : t("members") + " · " + presenceLabel(active)}
                   aria-label={t("onlineMembers") + " · " + presenceLabel(active)} onClick={() => {setChatMembers([]);setAddUsername("");setError("");setMembersOnlineOnly(true);setModal("members");}}>
                   {activeSecure && <LockKeyhole size={12} aria-hidden="true" />}
                   <i className="presence-dot" aria-hidden="true" />
                   <span>{presenceLabel(active)}</span>
                 </button>
+                {typingPeople.length>0&&<div className="typing-indicator" role="status"><span>•••</span><b dir="auto">{active.kind==="group"?typingPeople.slice(0,3).map(p=>p.name).join("، "):""}</b> {t("typing")}</div>}
+                </div>
               </div>
-              {activeSecure ? (
-                <button
-                  className="icon mm-verify"
-                  title={t("verifyDevices")}
-                  aria-label={t("verifyDevices")}
-                  onClick={() => setCryptoPanel("chat")}
-                >
-                  <ShieldCheck size={22} />
-                </button>
-              ) : null}
-                <button
-                  className="icon"
-                  title={t("searchMessages")}
-                  aria-label={t("searchMessages")}
-                  onClick={() => {
-                    setMessageQuery("");
-                    setSearchResults([]);
-                    setError("");
-                    setModal("search");
-                  }}
-                >
-                  <Search size={20} />
-                </button>
-              <button className="icon mm-chat-preferences" title={t("chatPreferences")} aria-label={t("chatPreferences")} onClick={()=>{setError("");setModal("chatPreferences");}}><Folder size={19}/></button>
               <button
-                className="icon"
-                title={t("members")}
-                aria-label={t("members")}
+                className="icon chat-primary-search"
+                title={t("searchMessages")}
+                aria-label={t("searchMessages")}
                 onClick={() => {
-                  setChatMembers([]);
-                  setAddUsername("");
+                  setWorkspaceMenu(null);
+                  setMessageQuery("");
+                  setSearchResults([]);
                   setError("");
-                  setMembersOnlineOnly(false);
-                  setModal("members");
+                  setModal("search");
                 }}
               >
-                <Users size={20} />
+                <Search size={20} />
               </button>
-              <button className="icon safety-launch" title={lang==="fa"?"امنیت گفتگو":"Chat safety"} aria-label={lang==="fa"?"امنیت گفتگو":"Chat safety"} onClick={()=>setSafetyTarget({chat:active.id,title:active.title})}><ShieldAlert size={19}/></button>
-              <button className="icon" title={t("deleteChat")} aria-label={t("deleteChat")} onClick={()=>{
-                setError("");setChatDeleteScope("self");setModal("deleteChat");
-              }}><Trash2 size={19}/></button>
               {!active.directRestricted&&<CallButton calls={calls} chat={active.id} lang={lang} />}
               <GameButton
                 lang={lang}
@@ -2679,10 +2832,19 @@ export default function Home() {
                 onClick={() => {setInitialGameRoom("");setGamesOpen(true);}}
                 chat
               />
-              <button type="button" className="connection network-quality" data-quality={!bandwidth.online?"offline":!connected?"slow":bandwidth.hint||syncLatency>=1800?"slow":"good"} title={t(!bandwidth.online?"offlineConnection":!connected?"reconnecting":bandwidth.hint||syncLatency>=1800?"slowConnection":"goodConnection")+(syncLatency?" · "+Math.round(syncLatency)+" ms":"")} aria-label={t("dataMode")} onClick={openSettings}>
-                {connected&&bandwidth.online?<Wifi size={16}/>:<WifiOff size={16}/>}
-                <span>{t(!bandwidth.online?"offlineConnection":!connected?"reconnecting":bandwidth.hint||syncLatency>=1800?"slowConnection":"goodConnection")}</span>
-              </button>
+              <div className="workspace-menu-wrap" ref={chatMenuWrap}>
+                <button type="button" className="icon workspace-menu-toggle" data-network={!bandwidth.online?"offline":!connected||bandwidth.hint||syncLatency>=1800?"slow":"good"} title={t("chatMore")} aria-label={t("chatMore")} aria-expanded={workspaceMenu==="chat"} aria-controls="chat-options" onClick={()=>setWorkspaceMenu(v=>v==="chat"?null:"chat")}><MoreHorizontal size={23}/></button>
+                {workspaceMenu==="chat"&&<div className="workspace-menu chat-options" id="chat-options" role="group" aria-label={t("chatMore")}>
+                  {activeSecure&&<button type="button" className="mm-verify" aria-label={t("verifyDevices")} onClick={()=>{setWorkspaceMenu(null);setCryptoPanel("chat");}}><ShieldCheck size={18}/>{t("verifyDevices")}</button>}
+                  <button type="button" aria-label={t("members")} onClick={()=>{setWorkspaceMenu(null);setChatMembers([]);setAddUsername("");setError("");setMembersOnlineOnly(false);setModal("members");}}><Users size={18}/>{t("members")}</button>
+                  <button type="button" className="mm-chat-preferences" aria-label={t("chatPreferences")} onClick={()=>{setWorkspaceMenu(null);setError("");setModal("chatPreferences");}}><Folder size={18}/>{t("chatPreferences")}</button>
+                  <button type="button" className="safety-launch" aria-label={lang==="fa"?"امنیت گفتگو":"Chat safety"} onClick={()=>{setWorkspaceMenu(null);setSafetyTarget({chat:active.id,title:active.title});}}><ShieldAlert size={18}/>{lang==="fa"?"امنیت گفتگو":"Chat safety"}</button>
+                  <button type="button" className="network-quality" data-quality={!bandwidth.online?"offline":!connected?"slow":bandwidth.hint||syncLatency>=1800?"slow":"good"} aria-label={t("dataMode")} onClick={()=>{setWorkspaceMenu(null);openSettings();}}>
+                    {connected&&bandwidth.online?<Wifi size={18}/>:<WifiOff size={18}/>}<span>{t(!bandwidth.online?"offlineConnection":!connected?"reconnecting":bandwidth.hint||syncLatency>=1800?"slowConnection":"goodConnection")}</span>
+                  </button>
+                  <button type="button" className="workspace-danger" aria-label={t("deleteChat")} onClick={()=>{setWorkspaceMenu(null);setError("");setChatDeleteScope("self");setModal("deleteChat");}}><Trash2 size={18}/>{t("deleteChat")}</button>
+                </div>}
+              </div>
             </header>
             {lowBandwidth&&<button type="button" className="data-mode-active" onClick={openSettings}>{t("dataActive")} · {t("dataMode")}</button>}
             {secureContext === false && <div className="http-mode-warning" title={t("insecureHTTP")}>{lang === "fa" ? "اتصال HTTP، بدون رمزنگاری مسیر" : "HTTP connection, not encrypted in transit"}</div>}
@@ -2690,21 +2852,23 @@ export default function Home() {
             {activeSecure && (
               <div className="secure-banner">
                 <LockKeyhole size={15} />
-                <span>{t(secureContext ? "secureChatHint" : "httpsNeeded")}</span>
+                <span>{t(secureStatus)}</span>
                 <button
                   className="text-button"
                   onClick={() => setCryptoPanel("chat")}
                 >
-                  {t("verifyDevices")}
+                  {t(secureStatus==="securitySetup"?"securitySetup":"verifyDevices")}
                 </button>
               </div>
             )}
+            {!activeSecure&&<div className="secure-banner"><ShieldAlert size={15}/><span>{t("plainChatHint")}</span>{secureContext&&!active.directRestricted&&<button type="button" className="text-button" disabled={actBusy} onClick={()=>void startEncryptedChat()}>{t("plainStartSecure")}</button>}</div>}
             {(active.pinnedCount>0||unreadAnchor>0)&&<div className="timeline-tools">
               {active.pinnedCount>0&&<button type="button" onClick={()=>{setError("");setModal("pins");}}><Pin size={15}/>{t("pins")} ({active.pinnedCount})</button>}
               {unreadAnchor>0&&<button type="button" onClick={()=>void focusMessage(unreadAnchor)}><ArrowDown size={15}/>{t("firstUnread")}</button>}
             </div>}
-            {typingPeople.length>0&&<div className="typing-indicator" role="status"><span>•••</span><b dir="auto">{typingPeople.slice(0,3).map(p=>p.name).join("، ")}</b> {t("typing")}</div>}
-            <div ref={timeline} className="message-scroll" aria-live="polite">
+            <div className="timeline-viewport">
+            <div ref={timeline} className="message-scroll" onScroll={rememberTimeline} aria-label={t("chats")}>
+              <div ref={timelineContent} className="message-stack" role="log" aria-live="polite" aria-relevant="additions text">
               {loadingMessages || loadingOlder ? (
                 <div className="loading center">
                   <Spin />
@@ -2739,10 +2903,14 @@ export default function Home() {
                     const prior = visibleMessages[i - 1];
                     const repeat =
                       prior?.senderId === m.senderId &&
+                      localDay(prior.createdAt)===localDay(m.createdAt) &&
+                      m.id!==unreadAnchor &&
                       m.createdAt - prior.createdAt < 120000;
                     return (
+                      <Fragment key={selected + ":" + m.id}>
+                      {(!prior||localDay(prior.createdAt)!==localDay(m.createdAt))&&<DayLabel n={m.createdAt} lang={lang}/>}
+                      {m.id===unreadAnchor&&<div className="unread-divider"><span>{t("unreadDivider")}</span></div>}
                       <div
-                        key={selected + ":" + m.id}
                         data-message-id={m.id}
                         className={
                           "message " +
@@ -2969,6 +3137,7 @@ export default function Home() {
                           )}
                         </div>
                       </div>
+                      </Fragment>
                     );
                   })}
                   {visiblePending
@@ -3028,9 +3197,12 @@ export default function Home() {
                         </div>
                       </div>
                     ))}
-                  <div ref={end} />
+                  <div ref={end} className="timeline-end" />
                 </>
               )}
+              </div>
+            </div>
+            {!loadingMessages&&!loadingOlder&&!historyDepth&&showLatest&&<button type="button" className="jump-latest" title={t("jumpLatest")} aria-label={t("jumpLatest")} onClick={jumpToLatest}><ArrowDown size={18}/></button>}
             </div>
             {error && !modal && (
               <div className="composer-error">
@@ -3083,11 +3255,6 @@ export default function Home() {
                 {pickedFile.file.size>(activeSecure?maxSecureFile:maxFileSize)&&<small className="optimize-error">{t("originalTooLarge")}</small>}
               </div>
             )}
-            {!editing&&<div className="mm-compose-tools">
-              <button type="button" className="small-action mm-mobile-pref" aria-label={t("chatPreferences")} onClick={()=>{setMentionToken(null);setModal("chatPreferences");}}><Folder size={17}/><span>{t("chatPreferences")}</span></button>
-              <button type="button" className="small-action" aria-label={t("scheduleMessage")} onClick={()=>{setMentionToken(null);setModal("scheduleMessage");}}><CalendarClock size={17}/><span>{t("scheduleMessage")}</span></button>
-              <button type="button" className="small-action" aria-label={t("createPoll")} disabled={!!active.directRestricted} onClick={()=>{setMentionToken(null);setModal("createPoll");}}><ChartNoAxesColumn size={17}/><span>{t("createPoll")}</span></button>
-            </div>}
             {mentionToken&&!activeSecure&&mentionPeople.filter(m=>m.username.startsWith(mentionToken.query)).length>0&&<div className="mm-mentions" aria-label={t("mentionPicker")}>
               {mentionPeople.filter(m=>m.username.startsWith(mentionToken.query)).slice(0,8).map(m=><button type="button" key={m.id} onMouseDown={e=>e.preventDefault()} onClick={()=>insertMention(m.username)}><b dir="auto">{m.name}</b><small dir="ltr">@{m.username}</small></button>)}
             </div>}
@@ -3119,6 +3286,13 @@ export default function Home() {
                       e.target.value = "";
                     }}
                   />
+                  <div className="workspace-menu-wrap compose-options-wrap" ref={composeMenuWrap}>
+                    <button type="button" className="icon workspace-menu-toggle compose-menu-toggle" title={t("composeMore")} aria-label={t("composeMore")} aria-expanded={workspaceMenu==="compose"} aria-controls="compose-options" onClick={()=>setWorkspaceMenu(v=>v==="compose"?null:"compose")}><Plus size={22}/></button>
+                    {workspaceMenu==="compose"&&<div className="workspace-menu compose-options" id="compose-options" role="group" aria-label={t("composeMore")}>
+                      <button type="button" aria-label={t("scheduleMessage")} onClick={()=>{setWorkspaceMenu(null);setMentionToken(null);setModal("scheduleMessage");}}><CalendarClock size={18}/>{t("scheduleMessage")}</button>
+                      <button type="button" aria-label={t("createPoll")} disabled={!!active.directRestricted} onClick={()=>{setWorkspaceMenu(null);setMentionToken(null);setModal("createPoll");}}><ChartNoAxesColumn size={18}/>{t("createPoll")}</button>
+                    </div>}
+                  </div>
                   <button
                     type="button"
                     className="icon attach-button"
@@ -3320,17 +3494,17 @@ export default function Home() {
                 <label className="secure-toggle">
                   <input
                     type="checkbox"
-                    disabled={!secureContext}
-                    checked={newEncrypted && !!secureContext}
+                    checked={newEncrypted}
                     onChange={(e) => setNewEncrypted(e.target.checked)}
                   />
                   <span>
                     <b>
                       <LockKeyhole size={16} /> {t("encryptedChat")}
                     </b>
-                    <small>{t(secureContext ? "encryptedHint" : "httpsNeeded")}</small>
+                    <small>{t(newEncrypted?(secureContext?"encryptedHint":"httpsNeeded"):"plainWarning")}</small>
                   </span>
                 </label>
+                {newEncrypted&&secureContext&&<details><summary>{t("identityAdvanced")}</summary><label>{t("identityMode")}<select value={strictNew?"strict":"first"} onChange={e=>setStrictNew(e.target.value==="strict")}><option value="first">{t("identityFirst")}</option><option value="strict">{t("identityStrict")}</option></select></label></details>}
                 {kind === "group" && (
                   <label>
                     {t("groupName")}
@@ -3397,7 +3571,7 @@ export default function Home() {
                 <Button
                   busy={actBusy}
                   disabled={
-                    !chosen.length || (kind === "group" && !groupName.trim())
+                    !chosen.length || (kind === "group" && !groupName.trim()) || (newEncrypted&&!secureContext)
                   }
                 >
                   {t("createChat")} ({chosen.length})
@@ -3645,6 +3819,7 @@ export default function Home() {
                   <div>
                     <b>{t("notifications")}</b>
                     <small>{t("notifyHint")}</small>
+                    <NotificationStatus lang={lang} enabled={notifyEnabled} />
                   </div>
                   <Button className="secondary" onClick={toggleNotifications}>
                     <Bell size={17} />

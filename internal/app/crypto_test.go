@@ -170,3 +170,66 @@ func TestEncryptedConversations(t *testing.T) {
 		t.Fatal("owner missing")
 	}
 }
+
+func TestEncryptedDefaultsAndFirstOnlyEnrollment(t *testing.T) {
+	_, h, owner, member, ou, mu := adminFixture(t)
+	p := func(path string, data any, c *http.Cookie) requestResult {
+		return do(t, h, "POST", path, data, c, testOrigin)
+	}
+	g := func(path string, c *http.Cookie) requestResult { return do(t, h, "GET", path, nil, c, "") }
+	d1, d2, d3 := "auto-owner-device-01", "auto-member-device-01", "extra-member-device-01"
+	enroll := func(id, password string, firstOnly bool, c *http.Cookie, status int) {
+		want(t, p("/api/v1/crypto/devices", map[string]any{
+			"id": id, "password": password, "label": "Browser", "firstOnly": firstOnly,
+			"encryption": testPublic(t), "signing": testPublic(t),
+		}, c), status)
+	}
+	enroll(d1, "wrong account password", true, owner, 403)
+	enroll(d1, "a good example password", true, owner, 200)
+	enroll(d2, "another example password", true, member, 200)
+
+	// Raw omitted mode is the new default, distinct from legacy plaintext.
+	plain := read[map[string]string](t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}}, owner))["id"]
+	want(t, p("/api/v1/chats/"+plain+"/messages", sendInput{Body: "prior readable history", ClientID: "legacy-clear-message01"}, owner), 200)
+	r := p("/api/v1/chats", map[string]any{"kind": "direct", "members": []string{mu.ID}}, owner)
+	want(t, r, 201)
+	secure := read[map[string]string](t, r)["id"]
+	if secure == plain {
+		t.Fatal("default silently reopened plaintext")
+	}
+	route := "/api/v1/chats/" + secure
+	d := read[CryptoDirectory](t, g(route+"/devices", owner))
+	if !d.FirstContact || len(d.Devices) != 2 {
+		t.Fatalf("default roster missing first-contact mode: %+v", d)
+	}
+	want(t, p(route+"/messages", sendInput{Body: "must refuse clear message", ClientID: "default-clear-message01"}, owner), 409)
+	want(t, p(route+"/encrypted", map[string]any{"clientId": "default-encrypted-01", "senderDeviceId": d1, "envelope": testEnvelope(t, d1, d2)}, owner), 200)
+	r = p("/api/v1/chats", map[string]any{"kind": "direct", "members": []string{ou.ID}}, member)
+	want(t, r, 200)
+	if read[map[string]string](t, r)["id"] != secure {
+		t.Fatal("default direct room duplicated")
+	}
+
+	// Explicit strict encrypted creation still requires independently verified
+	// identities on the client; revisiting it using the new default must not
+	// weaken it. Creating a group without either option defaults to first contact.
+	r = p("/api/v1/chats", chatInput{Kind: "group", Title: "Strict", Members: []string{mu.ID}, Encrypted: true}, owner)
+	want(t, r, 201)
+	strict := read[map[string]string](t, r)["id"]
+	if read[CryptoDirectory](t, g("/api/v1/chats/"+strict+"/devices", owner)).FirstContact {
+		t.Fatal("strict policy automatically weakened")
+	}
+	r = p("/api/v1/chats", map[string]any{"kind": "group", "title": "Auto", "members": []string{mu.ID}}, owner)
+	want(t, r, 201)
+	autoGroup := read[map[string]string](t, r)["id"]
+	if !read[CryptoDirectory](t, g("/api/v1/chats/"+autoGroup+"/devices", owner)).FirstContact {
+		t.Fatal("new group missing default encryption")
+	}
+
+	enroll(d3, "another example password", true, member, 409)
+	enroll(d3, "another example password", false, member, 200)
+	want(t, p(route+"/encrypted", map[string]any{"clientId": "stale-recipient-list01", "senderDeviceId": d1, "envelope": testEnvelope(t, d1, d2)}, owner), 409)
+	want(t, p("/api/v1/crypto/devices/"+d2+"/revoke", map[string]any{"confirm": true, "password": "another example password"}, member), 200)
+	want(t, p("/api/v1/crypto/devices/"+d3+"/revoke", map[string]any{"confirm": true, "password": "another example password"}, member), 200)
+	enroll("new-after-revocation-01", "another example password", true, member, 409)
+}

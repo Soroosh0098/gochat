@@ -98,6 +98,7 @@ func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u Use
 		AccountID  string    `json:"accountId,omitempty"`
 		Label      string    `json:"label"`
 		Password   string    `json:"password,omitempty"`
+		FirstOnly  bool      `json:"firstOnly,omitempty"`
 		Encryption publicJWK `json:"encryption"`
 		Signing    publicJWK `json:"signing"`
 	}
@@ -159,6 +160,13 @@ func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u Use
 		var count, total int
 		if err = tx.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN revoked_at=0 THEN 1 ELSE 0 END),0) FROM crypto_devices WHERE user_id=?", u.ID).Scan(&total, &count); err != nil {
 			a.internal(w, err)
+			return
+		}
+		// Automatic enrollment is limited to the first-ever cryptographic
+		// device, even under concurrent first logins. Additional or replacement
+		// devices continue to require explicit password-confirmed setup.
+		if v.FirstOnly && total != 0 {
+			fail(w, 409, "device_conflict")
 			return
 		}
 		if count >= 4 || total >= 32 {
@@ -256,8 +264,9 @@ func (a *App) notifyCryptoPeers(r *http.Request, userID string) {
 }
 
 type CryptoDirectory struct {
-	Members []Person       `json:"members"`
-	Devices []CryptoDevice `json:"devices"`
+	Members      []Person       `json:"members"`
+	Devices      []CryptoDevice `json:"devices"`
+	FirstContact bool           `json:"firstContact"`
 }
 
 func (a *App) chatCryptoDevices(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -275,6 +284,11 @@ func (a *App) chatCryptoDevices(w http.ResponseWriter, r *http.Request, u User, 
 		return
 	}
 	out := CryptoDirectory{Members: []Person{}, Devices: []CryptoDevice{}}
+	out.FirstContact, err = exists(r.Context(), a.db, "SELECT 1 FROM conversation_first_contact WHERE conversation_id=?", id)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
 	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name FROM members m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=u.id) AND EXISTS(SELECT 1 FROM members viewer WHERE viewer.conversation_id=m.conversation_id AND viewer.user_id=?)`, id, u.ID)
 	if err != nil {
 		a.internal(w, err)

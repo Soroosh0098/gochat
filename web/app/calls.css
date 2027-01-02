@@ -537,3 +537,13 @@
     transition: none !important;
   }
 }
+
+.call-spinner {
+  flex-shrink: 0;
+  animation: call-spin 0.7s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-spinner {
+    animation: none;
+  }
+}

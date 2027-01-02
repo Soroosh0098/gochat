@@ -17,7 +17,7 @@ with sync_playwright() as pw:
     inv=ctx.request.post(URL+"/api/v1/invites",headers=headers,data={}).json()["token"]
     member=peer.request.post(URL+"/api/v1/register",headers=headers,data={"username":"member","name":"Member","password":"another disposable password","token":inv})
     assert member.ok,member.text()
-    chat=ctx.request.post(URL+"/api/v1/chats",headers=headers,data={"kind":"direct","members":["member"]}).json()["id"]
+    chat=ctx.request.post(URL+"/api/v1/chats",headers=headers,data={"kind":"direct","encrypted":False,"members":["member"]}).json()["id"]
     p=ctx.new_page();p.goto(URL);p.get_by_role("button",name=re.compile("Member")).click()
     data=bytes(range(256))*6000
     parts=[]; fail={"part":True,"finish":True}

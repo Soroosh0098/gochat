@@ -1,7 +1,11 @@
 package app
 
 import (
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +157,10 @@ func TestCallsValidationAndExpiry(t *testing.T) {
 			t.Fatal("valid ICE configuration rejected", e)
 		}
 	}
+	if !validCallSignal(callSignal{Type: "restart", Generation: 1}) || !validCallSignal(callSignal{Type: "offer", Generation: 2, SDP: "v=0\r\nrestart"}) ||
+		validCallSignal(callSignal{Type: "restart", Generation: 3}) || validCallSignal(callSignal{Type: "restart", SDP: "v=0\r\nnot empty"}) {
+		t.Fatal("invalid ICE recovery generation validation")
+	}
 	if validCallSignal(callSignal{Type: "offer", SDP: "v=0" + strings.Repeat("x", 49<<10)}) || validCallSignal(callSignal{Type: "answer", SDP: "not SDP"}) || validCallSignal(callSignal{Type: "candidate", Candidate: "candidate:1"}) {
 		t.Fatal("invalid signaling accepted")
 	}
@@ -195,4 +203,53 @@ func TestCallsQueueAndGroupLimit(t *testing.T) {
 	r = callTestPost(t, h, "/api/v1/chats", owner, chatInput{Kind: "group", Title: "Too big", Members: []string{"bob", "eve", "dave", "faye"}}, 201)
 	chat = read[map[string]string](t, r)["id"]
 	callTestPost(t, h, "/api/v1/chats/"+chat+"/call", owner, map[string]string{"client": callTestClientA, "mode": "audio"}, 409)
+}
+
+func TestCallTemporaryRelayCredentials(t *testing.T) {
+	secret := strings.Repeat("x", 48)
+	t.Setenv("GOCHAT_TURN_SECRET", secret)
+	t.Setenv("GOCHAT_ICE_SERVERS", `[{"urls":["stun:relay.example.test:3478"]},{"urls":["turn:relay.example.test:3478"]}]`)
+	_, h, owner, bob, _, eve, _ := callTestSetup(t)
+	group := callTestPost(t, h, "/api/v1/chats", owner, chatInput{Kind: "direct", Members: []string{"bob"}}, 201)
+	chat := read[map[string]string](t, group)["id"]
+	room := read[callRoomView](t, callTestPost(t, h, "/api/v1/chats/"+chat+"/call", owner, map[string]string{"client": callTestClientA, "mode": "audio"}, 201))
+	poll := func(c *http.Cookie, client string) callPollView {
+		return read[callPollView](t, callTestPost(t, h, "/api/v1/calls/poll", c, map[string]any{"client": client, "after": 0}, 200))
+	}
+	if len(poll(eve, callTestClientC).ICE) != 0 || len(poll(bob, callTestClientB).ICE) != 0 {
+		t.Fatal("temporary credential leaked before join")
+	}
+	caller := poll(owner, callTestClientA).ICE
+	if len(caller) != 2 || caller[0].Username != "" || caller[0].Credential != "" {
+		t.Fatal("STUN config must have no credential", caller)
+	}
+	relay := caller[1]
+	if relay.Username == "" || relay.Credential == "" || relay.Credential == secret || relay.Username == secret {
+		t.Fatal("missing or exposed TURN credential")
+	}
+	exp, err := strconv.ParseInt(strings.Split(relay.Username, ":")[0], 10, 64)
+	if err != nil || exp < time.Now().Add(callLifetime).Unix() || exp > time.Now().Add(callLifetime+11*time.Minute).Unix() {
+		t.Fatal("invalid temporary credential expiry", exp)
+	}
+	mac := hmac.New(sha1.New, []byte(secret))
+	mac.Write([]byte(relay.Username))
+	if relay.Credential != base64.StdEncoding.EncodeToString(mac.Sum(nil)) {
+		t.Fatal("credential is not the TURN REST HMAC")
+	}
+	if again := poll(owner, callTestClientA).ICE[1]; again.Username != relay.Username || again.Credential != relay.Credential {
+		t.Fatal("credential changed during same call")
+	}
+	callTestPost(t, h, "/api/v1/calls/"+room.ID+"/action", bob, map[string]string{"client": callTestClientB, "action": "accept"}, 200)
+	if other := poll(bob, callTestClientB).ICE[1]; other.Username == relay.Username || other.Credential == relay.Credential {
+		t.Fatal("joined users must have distinct credentials")
+	}
+	if len(poll(owner, callTestClientC).ICE) != 0 {
+		t.Fatal("unbound tab got temporary credential")
+	}
+	if _, err := parseCallICE(`[{"urls":["turn:relay.example.test:3478"],"username":"static","credential":"static"}]`, secret); err == nil {
+		t.Fatal("mixed static and shared-secret auth accepted")
+	}
+	if _, err := parseCallICE(`[{"urls":["turn:relay.example.test:3478"]}]`, "short"); err == nil {
+		t.Fatal("short shared secret accepted")
+	}
 }

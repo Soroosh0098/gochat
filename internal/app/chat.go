@@ -219,14 +219,25 @@ type chatInput struct {
 	Kind      string   `json:"kind"`
 	Title     string   `json:"title"`
 	Members   []string `json:"members"`
-	Encrypted bool     `json:"encrypted,omitempty"`
+	Encrypted bool     `json:"encrypted"`
 }
 
 func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ string) {
-	var v chatInput
-	if !decode(w, r, &v) {
+	// Omitted mode selects encryption. Older callers sending an explicit bool
+	// retain their chosen mode; explicit encrypted=true remains strict unless
+	// firstContact is requested. Existing rooms are never converted in place.
+	var request struct {
+		Kind         string   `json:"kind"`
+		Title        string   `json:"title"`
+		Members      []string `json:"members"`
+		Encrypted    *bool    `json:"encrypted"`
+		FirstContact bool     `json:"firstContact,omitempty"`
+	}
+	if !decode(w, r, &request) {
 		return
 	}
+	v := chatInput{Kind: request.Kind, Title: request.Title, Members: request.Members, Encrypted: request.Encrypted == nil || *request.Encrypted}
+	firstContact := v.Encrypted && (request.Encrypted == nil || request.FirstContact)
 	if v.Encrypted && !a.encryptedTransportAllowed() {
 		fail(w, 400, "crypto_unavailable")
 		return
@@ -316,6 +327,12 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 		if _, err = tx.Exec("INSERT INTO conversation_security(conversation_id) VALUES(?)", id); err != nil {
 			a.internal(w, err)
 			return
+		}
+		if firstContact {
+			if _, err = tx.Exec("INSERT INTO conversation_first_contact(conversation_id) VALUES(?)", id); err != nil {
+				a.internal(w, err)
+				return
+			}
 		}
 	}
 	for _, member := range ids {

@@ -33,6 +33,7 @@ func TestExplicitHTTPMode(t *testing.T) {
 	want(t, r, 200)
 	u := read[User](t, r)
 	want(t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{u.ID}, Encrypted: true}, owner), 400)
+	want(t, p("/api/v1/chats", map[string]any{"kind": "direct", "members": []string{u.ID}}, owner), 400)
 	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{u.ID}}, owner)
 	want(t, r, 201)
 	id := read[map[string]string](t, r)["id"]

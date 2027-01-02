@@ -88,6 +88,11 @@ CREATE INDEX IF NOT EXISTS admin_events_time_idx ON admin_events(id);
 CREATE TABLE IF NOT EXISTS conversation_security (
  conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE
 );
+-- Newly created encrypted chats can provision provisional first-contact trust.
+-- Legacy strict-verification conversations deliberately have no corresponding row.
+CREATE TABLE IF NOT EXISTS conversation_first_contact (
+ conversation_id TEXT PRIMARY KEY REFERENCES conversation_security(conversation_id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS crypto_devices (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  label TEXT NOT NULL, encryption_jwk TEXT NOT NULL, signing_jwk TEXT NOT NULL,

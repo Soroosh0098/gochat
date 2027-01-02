@@ -63,7 +63,8 @@ type bucket struct {
 }
 
 func Open(cfg Config) (*App, error) {
-	callICE, callErr := parseCallICE(os.Getenv("GOCHAT_ICE_SERVERS"))
+	turnSecret := os.Getenv("GOCHAT_TURN_SECRET")
+	callICE, callErr := parseCallICE(os.Getenv("GOCHAT_ICE_SERVERS"), turnSecret)
 	if callErr != nil {
 		return nil, callErr
 	}
@@ -124,7 +125,7 @@ func Open(cfg Config) (*App, error) {
 		db.Close()
 		return nil, errors.New("first run requires GOCHAT_SETUP_TOKEN (at least 32 characters)")
 	}
-	a := &App{startedAt: time.Now(), db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket), dataLock: lock, calls: newCallService(callICE)}
+	a := &App{startedAt: time.Now(), db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket), dataLock: lock, calls: newCallService(callICE, turnSecret)}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.bgCancel = cancel
 	a.bgCtx = ctx

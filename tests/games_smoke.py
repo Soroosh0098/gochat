@@ -38,6 +38,7 @@ with sync_playwright() as pw:
     owner.get_by_role("button",name="Group",exact=True).click()
     owner.get_by_label("Group name").fill("Game Night")
     for name in names[1:]:owner.get_by_role("dialog").get_by_role("button",name=name).click()
+    owner.get_by_role("dialog").locator("input[type=checkbox]").uncheck()
     owner.get_by_role("button",name="Create conversation (3)").click()
     expect(owner.get_by_role("textbox",name="Write a message…")).to_be_visible()
     for page in pages[1:]:

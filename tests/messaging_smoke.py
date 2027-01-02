@@ -14,8 +14,8 @@ with sync_playwright() as pw:
     assert ctx.request.post(URL+"/api/v1/setup",headers=headers,data={"username":"owner","name":"Owner","password":"disposable password for test","token":TOKEN}).ok
     inv=ctx.request.post(URL+"/api/v1/invites",headers=headers,data={}).json()["token"]
     assert peer.request.post(URL+"/api/v1/register",headers=headers,data={"username":"member","name":"Member","password":"another disposable password","token":inv}).ok
-    chat=ctx.request.post(URL+"/api/v1/chats",headers=headers,data={"kind":"direct","members":["member"]}).json()["id"]
-    group=ctx.request.post(URL+"/api/v1/chats",headers=headers,data={"kind":"group","title":"Study group","members":["member"]}).json()["id"]
+    chat=ctx.request.post(URL+"/api/v1/chats",headers=headers,data={"kind":"direct","encrypted":False,"members":["member"]}).json()["id"]
+    group=ctx.request.post(URL+"/api/v1/chats",headers=headers,data={"kind":"group","encrypted":False,"title":"Study group","members":["member"]}).json()["id"]
     p=ctx.new_page();p.goto(URL);p.get_by_role("button",name=re.compile("Member")).click()
     p.get_by_role("textbox",name="Write a message…").fill("First unread")
     p.get_by_role("button",name="Send",exact=True).click()

@@ -19,8 +19,8 @@ with sync_playwright() as pw:
     post(pctx,"setup",{"username":"presenceowner","name":"Presence Owner","password":"disposable password here","token":TOKEN})
     token=post(pctx,"invites",{})["token"]
     member=post(qctx,"register",{"username":"presencemember","name":"Presence Member","password":"disposable other password here","token":token})
-    direct=post(pctx,"chats",{"kind":"direct","members":[member["id"]]})["id"]
-    group=post(pctx,"chats",{"kind":"group","title":"Presence Group","members":[member["id"]]})["id"]
+    direct=post(pctx,"chats",{"kind":"direct","encrypted":False,"members":[member["id"]]})["id"]
+    group=post(pctx,"chats",{"kind":"group","encrypted":False,"title":"Presence Group","members":[member["id"]]})["id"]
     page=pctx.new_page()
     page.goto(URL)
     expect(page.locator(".chat-row")).to_have_count(2)

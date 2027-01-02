@@ -25,7 +25,7 @@ with sync_playwright() as pw:
     owner=post(p,"setup",{"username":"bandwidthowner","name":"Bandwidth Owner","password":"disposable password here","token":TOKEN})
     token=post(p,"invites",{})["token"]
     member=post(q,"register",{"username":"bandwidthmember","name":"Bandwidth Member","password":"another disposable password","token":token})
-    chat=post(p,"chats",{"kind":"direct","members":[member["id"]]})["id"]
+    chat=post(p,"chats",{"kind":"direct","encrypted":False,"members":[member["id"]]})["id"]
     original_msg=post(p,f"chats/{chat}/messages",{"body":"Initial history","clientId":"bandwidth-history-01"})
     pixels=random.Random(42).randbytes(800*800*3)
     def chunk(name,data): return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data)&0xffffffff)

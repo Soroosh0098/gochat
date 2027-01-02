@@ -37,6 +37,8 @@ import {
   unpinDevice,
   revokeDevice,
   isTrusted,
+  independentlyVerified,
+  trustFirstContacts,
   normalizeFingerprint,
   decryptMessage,
 } from "./crypto-client";
@@ -69,7 +71,8 @@ const labels = {
     verifyConfirmed: "I compared the fingerprint with the person's actual device through an independent trusted channel.",
 
     chatTitle: "Verify chat devices",
-    desc: "New encrypted chats use this device's keys. Verify fingerprints with the other person through an independent channel before sending.",
+    desc: "Start messaging with the first device seen for each recipient in new default encrypted chats. For stronger identity assurance, compare fingerprints independently. A new or changed key must be verified before sending.",
+    firstContact: "First contact · identity not verified",
     own: "My devices",
     roster: "Chat recipient devices",
     setup: "Create keys on this device",
@@ -155,7 +158,8 @@ const labels = {
     verifyConfirmed: "اثرانگشت را با دستگاه واقعی طرف مقابل از راهی مستقل و مورد اعتماد مقایسه کردم.",
 
     chatTitle: "تأیید دستگاه‌های گفتگو",
-    desc: "گفتگوهای رمز‌شده جدید از کلیدهای همین دستگاه استفاده می‌کنند. قبل از ارسال، اثرانگشت را با دستگاه طرف مقابل از راهی مستقل تطبیق دهید.",
+    desc: "در گفت‌وگوهای رمزنگاری‌شدهٔ جدید، اولین دستگاه هر مخاطب به‌صورت موقت پذیرفته می‌شود. برای اطمینان از هویت، اثرانگشت را از راهی مستقل تطبیق دهید. کلید تازه یا تغییرکرده باید تأیید شود.",
+    firstContact: "اولین ارتباط · هویت تأیید نشده",
     own: "دستگاه‌های من",
     roster: "دستگاه‌های گیرنده",
     setup: "ساخت کلید در این دستگاه",
@@ -252,11 +256,12 @@ export function useDeviceCrypto(account: string, chat: string) {
       setOwn(registered);
       if (chat) {
         const d = await chatDirectory(chat);
-        if (
-          current.current.account === account &&
-          current.current.chat === chat
-        )
+        if (current.current.account !== account || current.current.chat !== chat)return;
+        const latest=await trustFirstContacts(account,key,d);
+        if (current.current.account === account && current.current.chat === chat) {
+          setPins(latest);
           setDirectory({ account, chat, value: d });
+        }
       }
     } catch (e) {
       if (current.current.account === account) setError((e as Error).message);
@@ -274,6 +279,15 @@ export function useDeviceCrypto(account: string, chat: string) {
     setDirectory(null);
     if (account) void refresh();
   }, [account, chat, refresh]);
+  useEffect(()=>{
+    if(!account||!chat)return;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const updated=()=>{if(timer)return;timer=setTimeout(()=>{timer=undefined;void refresh();},600);};
+    window.addEventListener("gochat-sync",updated);
+    window.addEventListener("online",updated);
+    window.addEventListener("focus",updated);
+    return()=>{clearTimeout(timer);window.removeEventListener("gochat-sync",updated);window.removeEventListener("online",updated);window.removeEventListener("focus",updated);};
+  },[account,chat,refresh]);
   async function setup(label: string,password:string,recoveryPassphrase?:string) {
     if (!account || busy) return;
     setBusy(true);
@@ -316,7 +330,7 @@ export function useDeviceCrypto(account: string, chat: string) {
   }
   async function forget(d: Device) {
     try {
-      await unpinDevice(account, d.id);
+      await unpinDevice(account, d);
       if (current.current.account === account) setPins(await readPins(account));
     } catch (e) {
       setError((e as Error).message);
@@ -572,7 +586,8 @@ export function CryptoPanel({
           )}
           {!devices.length && <p className="muted">{t("empty")}</p>}
           {devices.map((d) => {
-            const verified = isTrusted(d, crypto.local, crypto.pins),
+            const verified = independentlyVerified(d, crypto.local, crypto.pins),
+              provisional = !verified&&!!crypto.directory?.firstContact&&isTrusted(d, crypto.local, crypto.pins,true),
               my =
                 d.userId === ownCurrent?.userId ||
                 crypto.own.some((x) => x.id === d.id);
@@ -596,7 +611,7 @@ export function CryptoPanel({
                         ? "revoked"
                         : verified
                           ? "verified"
-                          : "unverified",
+                          : provisional ? "firstContact" : "unverified",
                     )}
                   </span>
                 </div>
@@ -618,7 +633,7 @@ export function CryptoPanel({
                       {t("verify")}
                     </button>
                   )}
-                  {chat && d.id !== crypto.local?.id && verified && (
+                  {chat && d.id !== crypto.local?.id && (verified||provisional) && (
                     <button
                       className="secondary"
                       onClick={() => void crypto.forget(d)}
@@ -766,7 +781,7 @@ export function SecureContent({
   const sender = crypto.directory?.devices.find(
     (d) => d.id === meta.senderDeviceId,
   );
-  const trusted = !!sender && sender.userId===meta.senderId && isTrusted(sender, crypto.local, crypto.pins),
+  const trusted = !!sender && sender.userId===meta.senderId && isTrusted(sender, crypto.local, crypto.pins,!!crypto.directory?.firstContact),
     small = (meta.encryptedBytes || 0) <= (lowBandwidth?24:96) * 1024;
   const binding=JSON.stringify([crypto.local?.ownerId,crypto.local?.id,chat,meta.id,meta.senderId,meta.senderDeviceId,meta.clientId,meta.replyTo||0,meta.encryptedBytes||0,sender?.userId,sender?.fingerprint]);
   const clear=trusted&&clearState?.binding===binding?clearState.message:null;
@@ -815,7 +830,7 @@ export function SecureContent({
     setBusy(true);
     sequential(() =>
       alive
-        ? decryptMessage(local, chat, meta, sender, pins, controller.signal,transfer,(n)=>{if(alive)setReceived(n)})
+        ? decryptMessage(local, chat, meta, sender, pins, controller.signal,transfer,(n)=>{if(alive)setReceived(n)},!!crypto.directory?.firstContact)
         : Promise.reject(new Error("cancelled")),
     )
       .then((v) => {

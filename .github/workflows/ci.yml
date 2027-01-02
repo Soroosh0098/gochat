@@ -45,6 +45,19 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/smoke.py
+      - name: Smoke test default encrypted messaging and first-contact identity
+        run: |
+          export GOCHAT_ORIGIN=http://localhost:8795
+          export GOCHAT_ADDR=127.0.0.1:8795
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/default_encryption_smoke.py
       - name: Smoke test offline reliability and resumable uploads
         run: |
           export GOCHAT_ORIGIN=http://localhost:8788
@@ -111,6 +124,32 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/calls_smoke.py
+      - name: Smoke test responsive chat workspace and realtime scroll anchoring
+        run: |
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/chat_workspace_smoke.py
+      - name: Smoke test browser notification onboarding
+        run: |
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/notification_opt_in_smoke.py
       - name: Smoke test enhanced security settings
         run: |
           export GOCHAT_ORIGIN=http://localhost:8788

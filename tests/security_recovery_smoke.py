@@ -127,6 +127,8 @@ with sync_playwright() as pw:
     p.get_by_label("Username").fill("recoveryowner")
     p.get_by_label("Password",exact=True).fill(OWNER_PW)
     p.get_by_label("Setup token").fill(TOKEN)
+    p.get_by_text("Advanced identity verification").click()
+    p.get_by_label("Set up encryption manually (advanced recovery options)").check()
     p.get_by_role("button",name="Create account").click()
     expect(p.get_by_role("heading",name="Messages")).to_be_visible()
     ownerid=p.request.get(URL+"/api/v1/me").json()["id"]
@@ -162,6 +164,8 @@ with sync_playwright() as pw:
     q.get_by_label("Username").fill("recoverypeer")
     q.get_by_label("Password",exact=True).fill(PEER_PW)
     q.get_by_label("Invitation token").fill(token)
+    q.get_by_text("Advanced identity verification").click()
+    q.get_by_label("Set up encryption manually (advanced recovery options)").check()
     q.get_by_role("button",name="Create account").click()
     expect(q.get_by_role("heading",name="Messages")).to_be_visible()
     peerid=q.request.get(URL+"/api/v1/me").json()["id"]
@@ -180,6 +184,8 @@ with sync_playwright() as pw:
 
     p.get_by_role("button",name="Start a conversation").click()
     p.get_by_role("dialog").locator("input[type=checkbox]").check()
+    p.get_by_role("dialog").get_by_text("Advanced identity verification").click()
+    p.get_by_role("dialog").get_by_label("Identity verification").select_option("strict")
     p.get_by_role("dialog").get_by_role("button",name="Recovery Peer").click()
     p.get_by_role("button",name="Create conversation (1)").click()
     expect(p.get_by_role("textbox",name="Write a message…")).to_be_visible()

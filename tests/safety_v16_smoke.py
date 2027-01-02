@@ -33,6 +33,7 @@ with sync_playwright() as pw:
     expect(member.get_by_role("heading",name="Messages")).to_be_visible()
     owner.get_by_role("button",name="Start a conversation").click()
     owner.get_by_role("dialog").get_by_role("button",name="Safety Member").click()
+    owner.get_by_role("dialog").locator("input[type=checkbox]").uncheck()
     owner.get_by_role("button",name="Create conversation (1)").click()
     owner.get_by_role("textbox",name="Write a message…").fill("private message not part of any report")
     owner.get_by_role("button",name="Send",exact=True).click()
@@ -40,6 +41,7 @@ with sync_playwright() as pw:
     expect(member.get_by_text("private message not part of any report",exact=True).last).to_be_visible(timeout=15000)
 
     # Report explicit account metadata. No content/keys are sent.
+    member.get_by_role("button",name="More chat options",exact=True).click()
     member.get_by_role("button",name="Chat safety",exact=True).first.click()
     dialog=member.get_by_role("dialog",name="Chat safety")
     notification=dialog.get_by_label("Conversation notifications")
@@ -63,6 +65,7 @@ with sync_playwright() as pw:
     expect(owner.locator(".chat-blocked-banner")).to_be_visible(timeout=15000)
     expect(owner.get_by_role("textbox",name="Write a message…")).to_have_count(0)
     expect(member.get_by_text("private message not part of any report",exact=True).last).to_be_visible()
+    member.get_by_role("button",name="More chat options",exact=True).click()
     member.get_by_role("button",name="Chat safety",exact=True).first.click()
     dialog=member.get_by_role("dialog",name="Chat safety")
     dialog.get_by_role("button",name="Unblock",exact=True).click()

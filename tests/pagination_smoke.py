@@ -19,9 +19,9 @@ with sync_playwright() as pw:
     post(p, "setup", {"username":"pagerowner","name":"Pager Owner","password":"disposable password here","token":TOKEN})
     token=post(p,"invites",{})["token"]
     member=post(q,"register",{"username":"pagermember","name":"Pager Member","password":"disposable other password here","token":token})
-    main=post(p,"chats",{"kind":"group","title":"Pagination Main","members":[member["id"]]})["id"]
+    main=post(p,"chats",{"kind":"group","encrypted":False,"title":"Pagination Main","members":[member["id"]]})["id"]
     for i in range(101):
-        post(p,"chats",{"kind":"group","title":f"Pagination Group {i:03d}","members":[member["id"]]})
+        post(p,"chats",{"kind":"group","encrypted":False,"title":f"Pagination Group {i:03d}","members":[member["id"]]})
     for i in range(205):
         post(p,f"chats/{main}/messages",{"body":f"Page message {i:03d}","clientId":f"pagination-message-{i:03d}"})
     page=p.new_page()

@@ -18,10 +18,11 @@ with sync_playwright() as pw:
     post(pctx,"setup",{"username":"messageowner","name":"Message Owner","password":ownpass,"token":TOKEN})
     token=post(pctx,"invites",{})["token"]
     member=post(qctx,"register",{"username":"messagemember","name":"Message Member","password":memberpass,"token":token})
-    direct=post(pctx,"chats",{"kind":"direct","members":[member["id"]]})["id"]
+    direct=post(pctx,"chats",{"kind":"direct","encrypted":False,"members":[member["id"]]})["id"]
     p=pctx.new_page();q=qctx.new_page();p.goto(URL);q.goto(URL)
     p.locator(".chat-row").filter(has_text="Message Member").click()
     q.locator(".chat-row").filter(has_text="Message Owner").click()
+    p.get_by_role("button",name="More chat options",exact=True).click()
     p.get_by_role("button",name="Chat organization",exact=True).click()
     dialog=p.get_by_role("dialog");dialog.get_by_label("Folder",exact=True).fill("Family")
     dialog.get_by_label("Archive this chat").check()
@@ -42,6 +43,7 @@ with sync_playwright() as pw:
     q.get_by_role("button",name="Send",exact=True).click()
     expect(p.locator(".message").filter(has_text="@messageowner")).to_be_visible(timeout=10000)
     # Create real poll, vote on mobile, close and confirm edit isn't offered.
+    p.get_by_role("button",name="More message options",exact=True).click()
     p.get_by_role("button",name="Create poll",exact=True).click()
     dialog=p.get_by_role("dialog")
     dialog.get_by_label("Question").fill("Which game?")
@@ -59,6 +61,7 @@ with sync_playwright() as pw:
     expect(p.get_by_role("button",name="Edit message",exact=True)).to_have_count(0)
     # Schedule draft and cancel; ordinary automatic worker delivery separately.
     p.get_by_role("textbox",name="Write a message…").fill("Future UI draft")
+    p.get_by_role("button",name="More message options",exact=True).click()
     p.get_by_role("button",name="Schedule message",exact=True).click()
     dialog=p.get_by_role("dialog")
     expect(dialog.get_by_role("textbox",name="Message",exact=True)).to_have_value("Future UI draft")
@@ -118,6 +121,7 @@ with sync_playwright() as pw:
     # Close search and check ordinary-only creation explicitly disabled in secure chat.
     q.get_by_role("dialog").get_by_role("button",name="Cancel",exact=True).click()
     for feature in ["Schedule message","Create poll"]:
+        q.get_by_role("button",name="More message options",exact=True).click()
         q.get_by_role("button",name=feature,exact=True).click()
         expect(q.get_by_role("dialog").get_by_text("This action needs an ordinary chat.",exact=False)).to_be_visible()
         expect(q.get_by_role("dialog").locator("form")).to_have_count(0)

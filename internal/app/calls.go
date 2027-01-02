@@ -2,12 +2,16 @@ package app
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +41,14 @@ type callICEServer struct {
 	Credential string   `json:"credential,omitempty"`
 }
 
-func parseCallICE(raw string) ([]callICEServer, error) {
+func parseCallICE(raw string, turnSecret ...string) ([]callICEServer, error) {
+	secret := ""
+	if len(turnSecret) != 0 {
+		secret = turnSecret[0]
+	}
+	if secret != "" && (len(secret) < 32 || len(secret) > 256) {
+		return nil, errors.New("GOCHAT_TURN_SECRET must be 32–256 bytes")
+	}
 	out := []callICEServer{}
 	if strings.TrimSpace(raw) == "" {
 		return out, nil
@@ -64,8 +75,16 @@ func parseCallICE(raw string) ([]callICEServer, error) {
 				turn = true
 			}
 		}
-		if turn && (s.Username == "" || s.Credential == "") {
-			return nil, bad
+		if turn {
+			if secret != "" {
+				// Shared-secret credentials are generated for the joined browser;
+				// don't silently mix them with static relay passwords.
+				if s.Username != "" || s.Credential != "" {
+					return nil, bad
+				}
+			} else if s.Username == "" || s.Credential == "" {
+				return nil, bad
+			}
 		}
 		if !turn && (s.Username != "" || s.Credential != "") {
 			return nil, bad
@@ -75,10 +94,11 @@ func parseCallICE(raw string) ([]callICEServer, error) {
 }
 
 type callService struct {
-	mu    sync.Mutex
-	rooms map[string]*callRoom
-	seq   uint64
-	ice   []callICEServer
+	mu         sync.Mutex
+	rooms      map[string]*callRoom
+	seq        uint64
+	ice        []callICEServer
+	turnSecret string
 }
 type callRoom struct {
 	id, chat, kind, title, mode, caller string
@@ -94,6 +114,7 @@ type callPeer struct {
 }
 type callSignal struct {
 	Type             string  `json:"type"`
+	Generation       uint8   `json:"generation,omitempty"`
 	SDP              string  `json:"sdp,omitempty"`
 	Candidate        string  `json:"candidate,omitempty"`
 	SDPMid           *string `json:"sdpMid,omitempty"`
@@ -141,8 +162,36 @@ type callMembership struct {
 	members     map[string]string
 }
 
-func newCallService(ice []callICEServer) *callService {
-	return &callService{rooms: make(map[string]*callRoom), ice: ice}
+func newCallService(ice []callICEServer, turnSecret ...string) *callService {
+	s := &callService{rooms: make(map[string]*callRoom), ice: ice}
+	if len(turnSecret) != 0 {
+		s.turnSecret = turnSecret[0]
+	}
+	return s
+}
+
+// The coturn TURN REST authentication protocol requires HMAC-SHA1 and
+// standard base64, not a password hash. The shared secret never leaves
+// the application. Each joined user receives a scoped, expiring credential
+// stable for the call's lifetime plus time for relay refreshes.
+func (s *callService) iceFor(room *callRoom, user string) []callICEServer {
+	if s.turnSecret == "" {
+		return s.ice
+	}
+	out := make([]callICEServer, 0, len(s.ice))
+	for _, config := range s.ice {
+		for _, url := range config.URLs {
+			if strings.HasPrefix(url, "turn:") || strings.HasPrefix(url, "turns:") {
+				config.Username = strconv.FormatInt(room.created.Add(callLifetime+10*time.Minute).Unix(), 10) + ":" + room.id + ":" + user
+				mac := hmac.New(sha1.New, []byte(s.turnSecret))
+				mac.Write([]byte(config.Username))
+				config.Credential = base64.StdEncoding.EncodeToString(mac.Sum(nil))
+				break
+			}
+		}
+		out = append(out, config)
+	}
+	return out
 }
 
 func (s *callService) sweep(now time.Time) {
@@ -538,7 +587,12 @@ func (a *App) callAction(w http.ResponseWriter, r *http.Request, u User, hash st
 	}
 }
 func validCallSignal(v callSignal) bool {
+	if v.Generation > 2 {
+		return false
+	}
 	switch v.Type {
+	case "restart":
+		return v.SDP == "" && v.Candidate == "" && v.SDPMid == nil && v.SDPMLineIndex == nil && v.UsernameFragment == ""
 	case "offer", "answer":
 		return len(v.SDP) > 3 && len(v.SDP) <= 48<<10 && strings.HasPrefix(v.SDP, "v=0") && v.Candidate == "" && v.SDPMid == nil && v.SDPMLineIndex == nil && v.UsernameFragment == ""
 	case "candidate":
@@ -664,7 +718,7 @@ func (a *App) pollCalls(w http.ResponseWriter, r *http.Request, u User, hash str
 		clear(p.queue[len(n):])
 		p.queue = n
 		if len(s.ice) > 0 {
-			out.ICE = append(out.ICE, s.ice...)
+			out.ICE = append(out.ICE, s.iceFor(room, u.ID)...)
 		}
 	}
 	s.mu.Unlock()

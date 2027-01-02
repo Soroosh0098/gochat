@@ -40,7 +40,8 @@ export type CallRoom = {
   joinedHere: boolean;
 };
 type Signal = {
-  type: "offer" | "answer" | "candidate";
+  type: "offer" | "answer" | "candidate" | "restart";
+  generation?: number;
   sdp?: string;
   candidate?: string;
   sdpMid?: string | null;
@@ -59,12 +60,23 @@ type Peer = {
   audio: RTCRtpSender;
   video: RTCRtpSender;
   stream: MediaStream;
-  pending: RTCIceCandidateInit[];
+  pending: { generation: number; candidate: RTCIceCandidateInit }[];
+  localPending: Signal[];
+  generation: number;
+  remoteGeneration: number;
+  localReady: boolean;
+  negotiation: Promise<void>;
   sending: Promise<void>;
+  reconnecting: boolean;
+  requests: number;
+  restartRequests: number;
+  hasRelay: boolean;
   closed: boolean;
   timeout?: ReturnType<typeof setTimeout>;
   timedOut?: boolean;
 };
+const MAX_ICE_RESTARTS = 2;
+const ICE_TIMEOUT = 15000;
 const tx = (lang: Lang, en: string, fa: string) => (lang === "fa" ? fa : en);
 const labels = {
   call_group_limit: [
@@ -104,8 +116,20 @@ const labels = {
     "ارسال اطلاعات اتصال به مشکل خورد. تماس جدیدی برقرار کنید.",
   ],
   media_unavailable: [
-    "Microphone permission or a supported device is needed.",
-    "مجوز میکروفون یا دستگاه سازگار لازم است.",
+    "Could not access the microphone. Check your browser and system sound settings.",
+    "دسترسی به میکروفون ممکن نبود. تنظیمات صدا در مرورگر و سیستم را بررسی کنید.",
+  ],
+  microphone_denied: [
+    "Microphone access is blocked. Allow microphone access for this site in your browser's site settings (and system privacy settings), then try again.",
+    "دسترسی میکروفون مسدود است. در تنظیمات مجوزهای این سایت در مرورگر و تنظیمات حریم خصوصی سیستم، دسترسی میکروفون را فعال کنید و دوباره تلاش کنید.",
+  ],
+  microphone_missing: [
+    "No microphone was found. Connect a microphone, or check your system audio input, and try again.",
+    "میکروفونی پیدا نشد. میکروفون را وصل کنید یا ورودی صدای سیستم را بررسی کنید و دوباره تلاش کنید.",
+  ],
+  microphone_busy: [
+    "Your microphone could not be opened. Check whether another app is using it and try again.",
+    "باز کردن میکروفون ممکن نبود. بررسی کنید برنامهٔ دیگری از آن استفاده نکند و دوباره تلاش کنید.",
   ],
   camera_unavailable: [
     "Camera unavailable. Continuing with audio only.",
@@ -120,10 +144,25 @@ const labels = {
     "مرورگر از تماس WebRTC پشتیبانی نمی‌کند.",
   ],
   call_connection_failed: [
-    "A media connection failed. Check your network or TURN relay and try a new call.",
+    "Media could not connect. Check your network or configured TURN relay and try a new call.",
     "اتصال رسانه برقرار نشد. شبکه یا رلهٔ TURN را بررسی و تماس جدیدی برقرار کنید.",
   ],
-  chat_unavailable:["Direct contact is unavailable.","ارتباط مستقیم در دسترس نیست."],
+  call_relay_required: [
+    "The invitation was accepted, but media could not connect. Ask your server administrator to configure a TURN relay for calls across networks.",
+    "تماس پذیرفته شد، اما اتصال رسانه برقرار نشد. از مدیر سرور بخواهید رلهٔ TURN را برای تماس بین شبکه‌ها تنظیم کند.",
+  ],
+  call_reconnecting: [
+    "Trying to reconnect media automatically…",
+    "در حال تلاش خودکار برای اتصال دوبارهٔ رسانه…",
+  ],
+  call_signal_reconnecting: [
+    "Connection to the server interrupted. Reconnecting…",
+    "ارتباط با سرور قطع شده است. در حال اتصال دوباره…",
+  ],
+  chat_unavailable: [
+    "Direct contact is unavailable.",
+    "ارتباط مستقیم در دسترس نیست.",
+  ],
   call_ended: ["Call ended.", "تماس پایان یافت."],
   call_disconnected: [
     "Call ended because signaling was lost.",
@@ -151,18 +190,26 @@ async function callPost<T>(
   signal?: AbortSignal,
   keepalive = false,
 ): Promise<T> {
-  const res = await fetch("/api/v1/" + route, {
-    method: "POST",
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-    keepalive,
-  });
-  const data = await res.json().catch(() => ({ error: "error" }));
-  if (!res.ok) throw new Error(data.error || "error");
-  return data as T;
+  const controller = signal ? null : new AbortController();
+  const timer = controller
+    ? setTimeout(() => controller.abort(), 8000)
+    : undefined;
+  try {
+    const res = await fetch("/api/v1/" + route, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: signal || controller?.signal,
+      keepalive,
+    });
+    const data = await res.json().catch(() => ({ error: "error" }));
+    if (!res.ok) throw new Error(data.error || "error");
+    return data as T;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 function stopStream(s: MediaStream | null) {
   s?.getTracks().forEach((t) => t.stop());
@@ -182,49 +229,89 @@ function getVideoConstraints(lowBandwidth: boolean): MediaTrackConstraints {
         facingMode: "user",
       };
 }
+function microphoneError(e: unknown) {
+  const name = (e as { name?: string })?.name;
+  if (
+    name === "NotAllowedError" ||
+    name === "SecurityError" ||
+    name === "PermissionDeniedError"
+  )
+    return "microphone_denied";
+  if (
+    name === "NotFoundError" ||
+    name === "DevicesNotFoundError" ||
+    name === "OverconstrainedError"
+  )
+    return "microphone_missing";
+  if (
+    name === "NotReadableError" ||
+    name === "TrackStartError" ||
+    name === "AbortError"
+  )
+    return "microphone_busy";
+  return "media_unavailable";
+}
+async function captureMicrophone(): Promise<MediaStream> {
+  if (!window.isSecureContext) throw new Error("call_secure_context_required");
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection)
+    throw new Error("rtc_unavailable");
+  let stream: MediaStream;
+  try {
+    // This is invoked synchronously from Start/Accept, never from an effect,
+    // a poll or an invitation. Ask for the essential microphone first.
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: false,
+    });
+  } catch (e) {
+    throw new Error(microphoneError(e));
+  }
+  if (!stream.getAudioTracks().some((track) => track.readyState === "live")) {
+    stopStream(stream);
+    throw new Error("microphone_missing");
+  }
+  return stream;
+}
 async function capture(
   mode: Mode,
   lowBandwidth: boolean,
+  signal: AbortSignal,
 ): Promise<{ stream: MediaStream; fallback: boolean }> {
-  if (
-    !window.isSecureContext ||
-    !navigator.mediaDevices?.getUserMedia ||
-    !window.RTCPeerConnection
-  )
-    throw new Error("rtc_unavailable");
-  if (mode === "video") {
-    try {
-      return {
-        stream: await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: getVideoConstraints(lowBandwidth),
-        }),
-        fallback: false,
-      };
-    } catch {
-      try {
-        return {
-          stream: await navigator.mediaDevices.getUserMedia({
-            audio: true,
-            video: false,
-          }),
-          fallback: true,
-        };
-      } catch {
-        throw new Error("media_unavailable");
-      }
-    }
+  const stream = await captureMicrophone();
+  const stop = () => stopStream(stream);
+  if (signal.aborted) {
+    stop();
+    throw new Error("call_ended");
   }
+  signal.addEventListener("abort", stop, { once: true });
   try {
-    return {
-      stream: await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: false,
-      }),
-      fallback: false,
-    };
-  } catch {
-    throw new Error("media_unavailable");
+    if (mode === "video") {
+      try {
+        const video = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: getVideoConstraints(lowBandwidth),
+        });
+        if (signal.aborted) {
+          stopStream(video);
+          throw new Error("call_ended");
+        }
+        const track = video
+          .getVideoTracks()
+          .find((t) => t.readyState === "live");
+        if (track) {
+          stream.addTrack(track);
+          return { stream, fallback: false };
+        }
+        stopStream(video);
+      } catch {
+        if (signal.aborted) throw new Error("call_ended");
+      }
+      // Camera denial must not discard an already granted microphone.
+      return { stream, fallback: true };
+    }
+    return { stream, fallback: false };
+  } finally {
+    signal.removeEventListener("abort", stop);
   }
 }
 
@@ -278,7 +365,9 @@ class Runtime {
       state:
         p.timedOut && p.pc.connectionState !== "connected"
           ? "failed"
-          : p.pc.connectionState,
+          : p.reconnecting && p.pc.connectionState !== "connected"
+            ? "disconnected"
+            : p.pc.connectionState,
     }));
   }
   send(peerId: string, signal: Signal) {
@@ -302,7 +391,7 @@ class Runtime {
         e.message !== "call_peer_unavailable" &&
         e.message !== "not_found"
       )
-        this.issue("call_connection_failed");
+        this.issue("call_signal_reconnecting");
     });
     return task;
   }
@@ -318,11 +407,11 @@ class Runtime {
         this.closePeer(id, p);
       }
     }
-    for (const id of ids) {
-      if (!this.peers.has(id)) {
-        await this.makePeer(id, iceServers);
-      }
-    }
+    await Promise.all(
+      [...ids]
+        .filter((id) => !this.peers.has(id))
+        .map((id) => this.makePeer(id, iceServers)),
+    );
   }
   closePeer(id: string, p: Peer) {
     p.closed = true;
@@ -330,11 +419,120 @@ class Runtime {
     p.pc.onicecandidate = null;
     p.pc.ontrack = null;
     p.pc.onconnectionstatechange = null;
+    p.pc.oniceconnectionstatechange = null;
     try {
       p.pc.close();
     } catch {}
     this.peers.delete(id);
     this.onMedia();
+  }
+  // Serialize descriptions and ICE restarts with each other. Candidate POSTs
+  // are sent only after the corresponding SDP, preventing a slow candidate
+  // upload from holding the initial offer/answer behind it.
+  serialize(p: Peer, fn: () => Promise<void>) {
+    const task = p.negotiation
+      .catch(() => {})
+      .then(async () => {
+        if (!p.closed) await fn();
+      });
+    p.negotiation = task.catch(() => {});
+    return task;
+  }
+  async localDescription(
+    id: string,
+    p: Peer,
+    description: RTCSessionDescriptionInit,
+  ) {
+    p.localReady = false;
+    p.localPending = [];
+    await p.pc.setLocalDescription(description);
+    if (p.closed) return;
+    const local = p.pc.localDescription;
+    if (!local?.sdp || (local.type !== "offer" && local.type !== "answer"))
+      throw new Error("call_connection_failed");
+    await this.send(id, {
+      type: local.type,
+      sdp: local.sdp,
+      generation: p.generation,
+    });
+    if (p.closed) return;
+    p.localReady = true;
+    for (const candidate of p.localPending.splice(0))
+      void this.send(id, candidate).catch(() => {});
+  }
+  scheduleRecovery(id: string, p: Peer, ms = ICE_TIMEOUT, replace = false) {
+    if (p.closed || p.timedOut) return;
+    if (p.timeout) {
+      if (!replace) return;
+      clearTimeout(p.timeout);
+    }
+    const call = this.id;
+    p.timeout = setTimeout(() => {
+      p.timeout = undefined;
+      if (
+        p.closed ||
+        this.id !== call ||
+        (p.pc.connectionState === "connected" && !p.reconnecting)
+      )
+        return;
+      void this.serialize(p, async () => {
+        if (
+          p.closed ||
+          this.id !== call ||
+          (p.pc.connectionState === "connected" && !p.reconnecting)
+        )
+          return;
+        if (this.user < id) {
+          await this.restart(id, p);
+        } else if (p.requests < MAX_ICE_RESTARTS) {
+          p.requests++;
+          p.reconnecting = true;
+          this.onMedia();
+          this.issue("call_reconnecting");
+          await this.send(id, { type: "restart", generation: p.generation });
+        } else {
+          this.failPeer(p);
+        }
+      })
+        .catch(() => {})
+        .finally(() => {
+          if (!p.closed && !p.timedOut && p.pc.connectionState !== "connected")
+            this.scheduleRecovery(id, p);
+        });
+    }, ms);
+  }
+  failPeer(p: Peer) {
+    if (p.timeout) clearTimeout(p.timeout);
+    p.timeout = undefined;
+    p.timedOut = true;
+    p.reconnecting = false;
+    this.onMedia();
+    this.issue(p.hasRelay ? "call_connection_failed" : "call_relay_required");
+  }
+  async restart(id: string, p: Peer) {
+    if (p.closed) return;
+    if (p.generation >= MAX_ICE_RESTARTS) {
+      this.failPeer(p);
+      return;
+    }
+    p.reconnecting = true;
+    p.localReady = false;
+    p.localPending = [];
+    p.generation++;
+    p.pending = p.pending.filter((c) => c.generation >= p.generation);
+    this.onMedia();
+    this.issue("call_reconnecting");
+    // A previous offer may have lost its answer. Roll back only our own
+    // pending offer, then create a fresh ICE generation. No glare is possible
+    // because this user is the sole offerer for this pair.
+    if (p.pc.signalingState === "have-local-offer") {
+      await p.pc.setLocalDescription({ type: "rollback" });
+    }
+    if (p.pc.signalingState !== "stable")
+      throw new Error("call_connection_failed");
+    const offer = await p.pc.createOffer({ iceRestart: true });
+    if (!p.closed) await this.localDescription(id, p, offer);
+    this.scheduleRecovery(id, p, ICE_TIMEOUT, true);
   }
   async makePeer(id: string, iceServers: RTCIceServer[]) {
     const call = this.id;
@@ -346,35 +544,66 @@ class Runtime {
       video: pc.addTransceiver("video", { direction: "sendrecv" }).sender,
       stream: new MediaStream(),
       pending: [],
+      localPending: [],
+      generation: 0,
+      remoteGeneration: -1,
+      localReady: false,
+      negotiation: Promise.resolve(),
       sending: Promise.resolve(),
+      reconnecting: false,
+      requests: 0,
+      restartRequests: 0,
+      hasRelay: iceServers.some((s) =>
+        (Array.isArray(s.urls) ? s.urls : [s.urls]).some((u) =>
+          /^turns?:/i.test(u),
+        ),
+      ),
       closed: false,
     };
     this.peers.set(id, p);
-    const scheduleTimeout = () => {
-      if (p.timeout) clearTimeout(p.timeout);
-      p.timeout = setTimeout(() => {
-        if (
-          !p.closed &&
-          this.id === call &&
-          pc.connectionState !== "connected"
-        ) {
-          p.timedOut = true;
-          this.onMedia();
-          this.issue("call_connection_failed");
-        }
-      }, 18000);
-    };
-    scheduleTimeout();
+    this.scheduleRecovery(id, p);
     pc.onconnectionstatechange = () => {
       if (p.closed) return;
       if (pc.connectionState === "connected") {
         if (p.timeout) clearTimeout(p.timeout);
+        p.timeout = undefined;
         p.timedOut = false;
-      } else if (pc.connectionState === "disconnected") scheduleTimeout();
-      else if (pc.connectionState === "failed") {
+        p.reconnecting = false;
+        if (
+          [...this.peers.values()].every(
+            (peer) => peer.pc.connectionState === "connected",
+          )
+        )
+          this.issue("call_media_restored");
+      } else if (pc.connectionState === "disconnected") {
+        p.reconnecting = true;
+        this.scheduleRecovery(id, p, 4000, true);
+      } else if (pc.connectionState === "failed") {
+        this.scheduleRecovery(id, p, 1500, true);
+      }
+      this.onMedia();
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (p.closed) return;
+      if (
+        (pc.iceConnectionState === "connected" ||
+          pc.iceConnectionState === "completed") &&
+        pc.connectionState === "connected"
+      ) {
+        // Some implementations hold aggregate connectionState at connected
+        // while ICE switches pairs. The new ICE transition confirms recovery.
         if (p.timeout) clearTimeout(p.timeout);
-        p.timedOut = true;
-        this.issue("call_connection_failed");
+        p.timeout = undefined;
+        p.timedOut = false;
+        p.reconnecting = false;
+        if (
+          [...this.peers.values()].every(
+            (peer) => peer.pc.connectionState === "connected",
+          )
+        )
+          this.issue("call_media_restored");
+      } else if (pc.iceConnectionState === "failed") {
+        this.scheduleRecovery(id, p, 1500, true);
       }
       this.onMedia();
     };
@@ -387,13 +616,25 @@ class Runtime {
     };
     pc.onicecandidate = ({ candidate: c }) => {
       if (!c || p.closed || this.id !== call) return;
-      void this.send(id, {
+      // An old candidate may arrive during a restart. Its username fragment
+      // identifies which SDP it belongs to; never assign it to the new offer.
+      if (
+        c.usernameFragment &&
+        !p.pc.localDescription?.sdp.includes(
+          "a=ice-ufrag:" + c.usernameFragment,
+        )
+      )
+        return;
+      const signal: Signal = {
         type: "candidate",
+        generation: p.generation,
         candidate: c.candidate,
         sdpMid: c.sdpMid,
         sdpMLineIndex: c.sdpMLineIndex,
         usernameFragment: c.usernameFragment ?? undefined,
-      }).catch(() => {});
+      };
+      if (p.localReady) void this.send(id, signal).catch(() => {});
+      else if (p.localPending.length < 64) p.localPending.push(signal);
     };
     await p.audio.replaceTrack(
       this.mic?.readyState === "live" ? this.mic : null,
@@ -405,13 +646,12 @@ class Runtime {
     );
     if (p.closed || this.id !== call) return;
     this.onMedia();
-    // Exactly one initiator per pair. All participants independently compute it.
     if (this.user < id) {
-      const offer = await pc.createOffer();
-      if (p.closed || this.id !== call) return;
-      await pc.setLocalDescription(offer);
-      if (p.closed || this.id !== call) return;
-      if (offer.sdp) await this.send(id, { type: "offer", sdp: offer.sdp });
+      await this.serialize(p, async () => {
+        const offer = await pc.createOffer();
+        if (!p.closed && this.id === call)
+          await this.localDescription(id, p, offer);
+      });
     }
   }
   async event(event: Event) {
@@ -421,49 +661,90 @@ class Runtime {
     const call = this.id,
       v = event.signal,
       pc = p.pc;
-    if (v.type === "candidate") {
-      if (!v.candidate) return;
-      const candidate: RTCIceCandidateInit = {
-        candidate: v.candidate,
-        sdpMid: v.sdpMid,
-        sdpMLineIndex: v.sdpMLineIndex,
-        usernameFragment: v.usernameFragment,
-      };
-      if (pc.remoteDescription) {
-        await pc.addIceCandidate(candidate);
-      } else if (p.pending.length < 64) p.pending.push(candidate);
-      else this.issue("call_connection_failed");
-      return;
-    }
-    if (!v.sdp) return;
-    // A forged glare/duplicate description from another participant cannot
-    // replace a previously established peer description.
+    const generation = v.generation ?? 0;
     if (
-      v.type === "offer" &&
-      !(
-        this.user > event.from &&
-        pc.signalingState === "stable" &&
-        !pc.remoteDescription
-      )
+      !Number.isInteger(generation) ||
+      generation < 0 ||
+      generation > MAX_ICE_RESTARTS
     )
       return;
-    if (
-      v.type === "answer" &&
-      !(this.user < event.from && pc.signalingState === "have-local-offer")
-    )
-      return;
-    await pc.setRemoteDescription({ type: v.type, sdp: v.sdp });
-    for (const c of p.pending.splice(0)) {
+    await this.serialize(p, async () => {
       if (p.closed || this.id !== call) return;
-      await pc.addIceCandidate(c);
-    }
-    if (v.type === "offer" && !p.closed && this.id === call) {
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      if (answer.sdp)
-        await this.send(event.from, { type: "answer", sdp: answer.sdp });
-    }
-    this.onMedia();
+      if (v.type === "restart") {
+        // Only the designated responder can request a restart, with a matching
+        // generation, and requests cannot expand the bounded retry budget.
+        if (
+          this.user < event.from &&
+          generation === p.generation &&
+          p.restartRequests < MAX_ICE_RESTARTS
+        ) {
+          p.restartRequests++;
+          await this.restart(event.from, p);
+        }
+        return;
+      }
+      if (generation < p.generation) return;
+      if (v.type === "candidate") {
+        if (!v.candidate) return;
+        const candidate: RTCIceCandidateInit = {
+          candidate: v.candidate,
+          sdpMid: v.sdpMid,
+          sdpMLineIndex: v.sdpMLineIndex,
+          usernameFragment: v.usernameFragment,
+        };
+        if (pc.remoteDescription && p.remoteGeneration === generation) {
+          // A single invalid/stale candidate must not abort the negotiation.
+          await pc.addIceCandidate(candidate).catch(() => {});
+        } else if (p.pending.length < 64)
+          p.pending.push({ generation, candidate });
+        return;
+      }
+      if (!v.sdp) return;
+      if (v.type === "offer") {
+        if (!(
+          this.user > event.from &&
+          ((!pc.remoteDescription &&
+            generation === 0 &&
+            p.remoteGeneration === -1) ||
+            generation > p.generation)
+        ))
+          return;
+        // A later bounded generation can recover even if the previous offer
+        // was lost, or if our answer failed before it could be sent.
+        if (
+          pc.signalingState === "have-remote-offer" &&
+          generation > p.generation
+        )
+          await pc.setRemoteDescription({ type: "rollback" });
+        if (pc.signalingState !== "stable") return;
+        if (generation > p.generation) {
+          p.generation = generation;
+          p.reconnecting = true;
+          p.timedOut = false;
+          p.localReady = false;
+          p.localPending = [];
+          this.scheduleRecovery(event.from, p, ICE_TIMEOUT, true);
+        }
+      } else if (!(
+        this.user < event.from &&
+        pc.signalingState === "have-local-offer" &&
+        generation === p.generation
+      ))
+        return;
+      await pc.setRemoteDescription({ type: v.type, sdp: v.sdp });
+      p.remoteGeneration = generation;
+      const ready = p.pending.filter((c) => c.generation === generation);
+      p.pending = p.pending.filter((c) => c.generation > generation);
+      for (const c of ready) {
+        if (p.closed || this.id !== call) return;
+        await pc.addIceCandidate(c.candidate).catch(() => {});
+      }
+      if (v.type === "offer" && !p.closed && this.id === call) {
+        const answer = await pc.createAnswer();
+        await this.localDescription(event.from, p, answer);
+      }
+      this.onMedia();
+    });
   }
   async toggleMic() {
     if (this.mic?.readyState === "live") {
@@ -473,15 +754,7 @@ class Runtime {
     }
     const call = this.id;
     if (!call) return;
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: false,
-      });
-    } catch {
-      throw new Error("media_unavailable");
-    }
+    const stream = await captureMicrophone();
     if (this.id !== call) {
       stopStream(stream);
       return;
@@ -595,6 +868,7 @@ class Runtime {
       p.pc.onicecandidate = null;
       p.pc.ontrack = null;
       p.pc.onconnectionstatechange = null;
+      p.pc.oniceconnectionstatechange = null;
       try {
         p.pc.close();
       } catch {}
@@ -616,6 +890,7 @@ export function useCalls(
   const [rooms, setRooms] = useState<CallRoom[]>([]),
     [room, setRoom] = useState<CallRoom | null>(null);
   const [busy, setBusy] = useState(false),
+    [stage, setStage] = useState<"permission" | "signaling" | null>(null),
     [issue, setIssue] = useState(""),
     [expanded, setExpanded] = useState(true);
   const [media, setMedia] = useState<{
@@ -628,10 +903,26 @@ export function useCalls(
   const runtime = useRef<Runtime | null>(null),
     cursor = useRef(0),
     working = useRef(false),
+    captureAttempt = useRef<AbortController | null>(null),
     generation = useRef(0),
     lastCall = useRef(0);
-  const report = (code: string) => setIssue(code);
+  const report = (code: string) => {
+    if (code === "call_media_restored") {
+      setIssue((old) =>
+        [
+          "call_reconnecting",
+          "call_relay_required",
+          "call_connection_failed",
+        ].includes(old)
+          ? ""
+          : old,
+      );
+    } else {
+      setIssue(code);
+    }
+  };
   const finish = (reason: string) => {
+    captureAttempt.current?.abort();
     const rt = runtime.current,
       call = rt?.id;
     if (call) {
@@ -646,6 +937,7 @@ export function useCalls(
     cursor.current = 0;
     setRoom(null);
     setBusy(false);
+    setStage(null);
     working.current = false;
     report(reason);
   };
@@ -656,6 +948,7 @@ export function useCalls(
     setRoom(null);
     setIssue("");
     setBusy(false);
+    setStage(null);
     working.current = false;
     cursor.current = 0;
     lastCall.current = 0;
@@ -714,6 +1007,7 @@ export function useCalls(
         clearTimeout(timeout);
         if (stopped || generation.current !== epoch) return;
         lastOK = Date.now();
+        setIssue((old) => (old === "call_signal_reconnecting" ? "" : old));
         setRooms(data.rooms);
         const active = data.rooms.find((x) => x.id === rt.id && x.joinedHere);
         if (
@@ -746,7 +1040,7 @@ export function useCalls(
           }
         }
       } catch (e) {
-        if (!stopped && rt.id && Date.now() - lastOK > 12000) {
+        if (!stopped && rt.id && Date.now() - lastOK > 25000) {
           const id = rt.id;
           rt.stop();
           setRoom(null);
@@ -758,6 +1052,8 @@ export function useCalls(
             undefined,
             true,
           ).catch(() => {});
+        } else if (!stopped && rt.id && Date.now() - lastOK > 6000) {
+          report("call_signal_reconnecting");
         }
       } finally {
         if (timeout) clearTimeout(timeout);
@@ -766,6 +1062,7 @@ export function useCalls(
     };
     void tick();
     const pagehide = () => {
+      captureAttempt.current?.abort();
       if (rt.id) {
         void callPost(
           "calls/" + encodeURIComponent(rt.id) + "/action",
@@ -796,18 +1093,35 @@ export function useCalls(
     const rt = runtime.current,
       epoch = generation.current;
     if (!rt || working.current || rt.id) {
-      report(!rt ? "rtc_unavailable" : "call_busy");
+      report(
+        !rt
+          ? !window.isSecureContext
+            ? "call_secure_context_required"
+            : "rtc_unavailable"
+          : "call_busy",
+      );
       return;
     }
     working.current = true;
     setBusy(true);
+    setStage("permission");
     setIssue("");
+    const attempt = new AbortController();
+    captureAttempt.current = attempt;
     let stream: MediaStream | null = null,
       createdID = "";
+    const stopCapture = () => stopStream(stream);
     try {
-      const media = await capture(mode, lowBandwidth);
+      const media = await capture(mode, lowBandwidth, attempt.signal);
       stream = media.stream;
-      if (generation.current !== epoch || runtime.current !== rt) return;
+      if (
+        attempt.signal.aborted ||
+        generation.current !== epoch ||
+        runtime.current !== rt
+      )
+        return;
+      attempt.signal.addEventListener("abort", stopCapture, { once: true });
+      setStage("signaling");
       const out = invite
         ? await callPost<CallRoom>(
             "calls/" + encodeURIComponent(invite.id) + "/action",
@@ -818,7 +1132,12 @@ export function useCalls(
             { client: rt.client, mode: media.fallback ? "audio" : mode },
           );
       createdID = out.id;
-      if (generation.current !== epoch || runtime.current !== rt) return;
+      if (
+        attempt.signal.aborted ||
+        generation.current !== epoch ||
+        runtime.current !== rt
+      )
+        return;
       cursor.current = 0;
       lastCall.current = Date.now();
       rt.enter(out.id, stream);
@@ -828,8 +1147,11 @@ export function useCalls(
       setExpanded(true);
       if (media.fallback) report("camera_unavailable");
     } catch (e) {
-      if (generation.current === epoch) report((e as Error).message);
+      if (!attempt.signal.aborted && generation.current === epoch)
+        report((e as Error).message);
     } finally {
+      attempt.signal.removeEventListener("abort", stopCapture);
+      if (captureAttempt.current === attempt) captureAttempt.current = null;
       stopStream(stream);
       if (createdID)
         void callPost(
@@ -841,6 +1163,7 @@ export function useCalls(
       if (generation.current === epoch) {
         working.current = false;
         setBusy(false);
+        setStage(null);
       }
     }
   }
@@ -889,12 +1212,17 @@ export function useCalls(
     room,
     incoming,
     busy,
+    stage,
     expanded,
     media,
     issue,
     userId,
     enabled:
-      enabled && typeof window !== "undefined" && !!window.RTCPeerConnection,
+      enabled &&
+      typeof window !== "undefined" &&
+      window.isSecureContext &&
+      !!window.RTCPeerConnection &&
+      !!navigator.mediaDevices?.getUserMedia,
     canScreen:
       typeof navigator !== "undefined" &&
       !!navigator.mediaDevices?.getDisplayMedia,
@@ -904,6 +1232,12 @@ export function useCalls(
     decline,
     leave: () => finish("call_ended"),
     clearIssue: () => setIssue(""),
+    showUnavailable: () =>
+      report(
+        window.isSecureContext
+          ? "rtc_unavailable"
+          : "call_secure_context_required",
+      ),
     toggleExpand: () => setExpanded((x) => !x),
     toggleMic: () => changeVideo(false, true),
     toggleCamera: () => changeVideo(false),
@@ -941,8 +1275,10 @@ export function CallButton({
               )
             : tx(lang, "Voice or video call", "تماس صوتی یا تصویری")
         }
-        disabled={!calls.enabled || calls.busy || ongoing}
-        onClick={() => setOpen((v) => !v)}
+        disabled={calls.busy || ongoing}
+        onClick={() =>
+          calls.enabled ? setOpen((v) => !v) : calls.showUnavailable()
+        }
       >
         <Phone size={20} />
       </button>
@@ -1022,7 +1358,9 @@ function CallTile({
       ? tx(lang, "Connected", "متصل")
       : state === "failed"
         ? tx(lang, "Connection failed", "اتصال ناموفق")
-        : tx(lang, "Connecting…", "در حال اتصال…");
+        : state === "disconnected"
+          ? tx(lang, "Reconnecting…", "در حال اتصال دوباره…")
+          : tx(lang, "Connecting…", "در حال اتصال…");
   return (
     <div
       className={`call-tile ${visible ? "has-video" : ""} ${state === "connected" ? "connected" : ""}`}
@@ -1064,19 +1402,39 @@ export function CallPanel({
 }) {
   const room = calls.room,
     incoming = calls.incoming;
-  if (!room && !incoming && !calls.issue) return null;
+  if (!room && !incoming && !calls.issue && !calls.stage) return null;
   if (!room && !incoming)
     return (
       <div className="call-toast" role="status">
-        <PhoneOff size={17} />
-        <span>{callError(lang, calls.issue)}</span>
-        <button
-          type="button"
-          aria-label={tx(lang, "Dismiss", "بستن")}
-          onClick={calls.clearIssue}
-        >
-          <X size={17} />
-        </button>
+        {calls.stage ? (
+          <LoaderCircle size={17} className="call-spinner" />
+        ) : (
+          <PhoneOff size={17} />
+        )}
+        <span>
+          {calls.stage === "permission"
+            ? tx(
+                lang,
+                "Waiting for microphone or camera permission…",
+                "در انتظار مجوز میکروفون یا دوربین…",
+              )
+            : calls.stage === "signaling"
+              ? tx(
+                  lang,
+                  "Connecting to call service…",
+                  "در حال اتصال به سرویس تماس…",
+                )
+              : callError(lang, calls.issue)}
+        </span>
+        {!calls.stage && (
+          <button
+            type="button"
+            aria-label={tx(lang, "Dismiss", "بستن")}
+            onClick={calls.clearIssue}
+          >
+            <X size={17} />
+          </button>
+        )}
       </div>
     );
   if (incoming && !room) {
@@ -1135,8 +1493,12 @@ export function CallPanel({
             <LoaderCircle size={16} />
             {tx(
               lang,
-              "Waiting for device permission…",
-              "در انتظار مجوز دستگاه…",
+              calls.stage === "signaling"
+                ? "Connecting to call service…"
+                : "Waiting for device permission…",
+              calls.stage === "signaling"
+                ? "در حال اتصال به سرویس تماس…"
+                : "در انتظار مجوز دستگاه…",
             )}
           </small>
         )}

@@ -43,6 +43,7 @@ export type LocalDevice = {
 export type Directory = {
   members: { id: string; username: string; name: string }[];
   devices: Device[];
+  firstContact: boolean;
 };
 export type EncryptedInput = { senderDeviceId: string; envelope: GeneralJWE };
 export type SecureMetadata = {
@@ -64,7 +65,7 @@ export type ClearMessage = {
     data: Uint8Array;
   };
 };
-export type DevicePin = { fingerprint: string; peerUserId?: string };
+export type DevicePin = { fingerprint: string; peerUserId?: string; mode?: "first-contact" | "verified" | "blocked" };
 export type Pins = Record<string, DevicePin>;
 const DB = "gochat-device-crypto-v1";
 const te = new TextEncoder(),
@@ -118,22 +119,25 @@ export function removeDevice(id: string) {
 }
 export async function readPins(id: string): Promise<Pins> {
   const rows = await request<
-    { userId: string; deviceId: string; fingerprint: string; peerUserId?:string }[]
+    { userId: string; deviceId: string; fingerprint: string; peerUserId?:string; mode?:DevicePin["mode"] }[]
   >("pins", "readonly", (s) =>
     s.getAll(IDBKeyRange.bound([id, ""], [id, "\uffff"])),
   );
   // Legacy pins did not independently bind the peer's account ID. They are
   // retained but intentionally require comparing the fingerprint once more.
-  return Object.fromEntries(rows.map((r) => [r.deviceId, {fingerprint:r.fingerprint,peerUserId:r.peerUserId}]));
+  return Object.fromEntries(rows.map((r) => [r.deviceId, {fingerprint:r.fingerprint,peerUserId:r.peerUserId,mode:r.mode}]));
 }
 export function pinDevice(id: string, device: Device) {
   if(!validAccountId(device.userId)||!validDeviceId(device.id)||!/^[a-f0-9]{64}$/.test(normalizeFingerprint(device.fingerprint)))throw new Error("invalid_device");
   return request("pins", "readwrite", (s) =>
-    s.put({ userId: id, deviceId: device.id, fingerprint: device.fingerprint, peerUserId:device.userId }),
+    s.put({ userId: id, deviceId: device.id, fingerprint: device.fingerprint, peerUserId:device.userId, mode:"verified" }),
   );
 }
-export function unpinDevice(id: string, deviceId: string) {
-  return request("pins", "readwrite", (s) => s.delete([id, deviceId]));
+export function unpinDevice(id: string, device: Device) {
+  // Retain a blocking tombstone. Forgetting a key must never be treated as
+  // a never-before-seen peer and silently auto-trust it again.
+  return request("pins", "readwrite", (s) =>
+    s.put({userId:id,deviceId:device.id,fingerprint:device.fingerprint,peerUserId:device.userId,mode:"blocked"}));
 }
 function publicKey(jwk: JWK): PublicJWK {
   if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y || jwk.d)
@@ -238,13 +242,14 @@ async function api<T>(path: string, body?: object, signal?: AbortSignal): Promis
   if (!res.ok) throw new Error(data.error || "error");
   return data as T;
 }
-export async function registerLocal(d: LocalDevice,password:string) {
+export async function registerLocal(d: LocalDevice,password:string,firstOnly=false) {
   // Only public material is serialized. Never spread the local device into an API request.
   return api("crypto/devices", {
     id: d.id,
     accountId: d.ownerId,
     label: d.label,
     password,
+    ...(firstOnly?{firstOnly:true}:{}),
     encryption: d.encryption,
     signing: d.signing,
   });
@@ -267,6 +272,17 @@ export async function ownDevices() {
     await api<Omit<Device, "fingerprint">[]>("crypto/devices"),
   );
 }
+// The password is the one the user just entered in the sign-in form. Never
+// save it, never skip reauthentication, and never auto-replace an old key.
+// FirstOnly is enforced atomically by the server, including concurrent logins.
+export async function provisionFirstDevice(account:string,password:string,current:()=>boolean) {
+  if(!window.isSecureContext||!crypto.subtle||!password||!current())return;
+  const [existing,registered]=await Promise.all([readDevice(account),ownDevices()]);
+  if(!current()||registered.length!==0)return;
+  const local=existing||await createLocalDevice(account,"Browser");
+  if(!current())return;
+  await registerLocal(local,password,true);
+}
 export async function restoreLocalDevice(account:string,file:File,password:string):Promise<LocalDevice>{
   const existing=await readDevice(account);
   if(existing)throw new Error("recovery_device_present");
@@ -287,8 +303,9 @@ export async function chatDirectory(chat: string): Promise<Directory> {
   const d = await api<{
     members: Directory["members"];
     devices: Omit<Device, "fingerprint">[];
+    firstContact?: boolean;
   }>("chats/" + encodeURIComponent(chat) + "/devices");
-  return { members: d.members, devices: await addFingerprints(d.devices) };
+  return { members: d.members, devices: await addFingerprints(d.devices),firstContact:d.firstContact===true };
 }
 export function revokeDevice(id: string,password:string) {
   return api("crypto/devices/" + encodeURIComponent(id) + "/revoke", {
@@ -296,12 +313,52 @@ export function revokeDevice(id: string,password:string) {
   });
 }
 export function renameDevice(id:string,label:string){return api("crypto/devices/"+encodeURIComponent(id)+"/rename",{label});}
-export function isTrusted(d: Device, local: LocalDevice | null, pins: Pins) {
+export function isTrusted(d: Device, local: LocalDevice | null, pins: Pins, allowFirstContact=false) {
   if(!validAccountId(d.userId)||!validDeviceId(d.id))return false;
-  const match=local?.id===d.id
-    ? (local.ownerId===d.userId?local.fingerprint:undefined)
-    : (pins[d.id]?.peerUserId===d.userId?pins[d.id]?.fingerprint:undefined);
+  const own=local?.id===d.id&&local.ownerId===d.userId;
+  const pin=pins[d.id];
+  const match=own?local.fingerprint:pin?.peerUserId===d.userId&&
+    pin.mode!=="blocked"&&(pin.mode!=="first-contact"||allowFirstContact)?pin.fingerprint:undefined;
   return typeof match==="string"&&normalizeFingerprint(match)===normalizeFingerprint(d.fingerprint);
+}
+export function independentlyVerified(d:Device,local:LocalDevice|null,pins:Pins){
+  return isTrusted(d,local,pins,false);
+}
+// First-contact trust is provisional, not verified. Only an account's first
+// and sole historically known active device is auto-pinned, with no prior
+// peer pins (including deleted/blocked/legacy rows). Later key IDs and changed
+// fingerprints always need an independent comparison. Transactional add
+// prevents concurrent tabs or roster refreshes from overwriting prior trust.
+export async function trustFirstContacts(account:string,local:LocalDevice|null,d:Directory):Promise<Pins>{
+  if(!d.firstContact||!local||local.ownerId!==account)return readPins(account);
+  const members=new Set(d.members.map(m=>m.id));
+  const allIds=new Set(d.devices.map(k=>k.id));
+  const self=d.devices.find(k=>k.active&&k.id===local.id&&k.userId===account&&isTrusted(k,local,{}));
+  if(!self||members.size!==d.members.length||allIds.size!==d.devices.length||
+    !members.has(account)||d.members.length<2||d.members.some(m=>!validAccountId(m.id))||
+    d.devices.some(k=>!validDeviceId(k.id)||!validAccountId(k.userId)||!(/^[a-f0-9]{64}$/.test(normalizeFingerprint(k.fingerprint)))||
+      (k.active&&(!members.has(k.userId)||k.revokedAt!==0))))return readPins(account);
+  const candidates=d.members.filter(m=>m.id!==account).flatMap(m=>{
+    const historical=d.devices.filter(k=>k.userId===m.id);
+    return historical.length===1&&historical[0].active?[historical[0]]:[];
+  });
+  const db=await dbOpen();
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction("pins","readwrite"),s=tx.objectStore("pins");
+      const get=s.getAll(IDBKeyRange.bound([account,""],[account,"\uffff"]));
+      get.onsuccess=()=>{
+        const rows=get.result as {deviceId:string;peerUserId?:string}[];
+        for(const candidate of candidates){
+          if(rows.some(r=>!r.peerUserId||r.deviceId===candidate.id||r.peerUserId===candidate.userId))continue;
+          s.add({userId:account,deviceId:candidate.id,peerUserId:candidate.userId,fingerprint:candidate.fingerprint,mode:"first-contact"});
+        }
+      };
+      tx.oncomplete=()=>resolve();
+      tx.onerror=tx.onabort=()=>reject(new Error("crypto_storage_unavailable"));
+    });
+  }finally{db.close();}
+  return readPins(account);
 }
 function asBase64(data: Uint8Array) {
   let binary = "";
@@ -329,8 +386,11 @@ export async function encryptMessage(
 ): Promise<EncryptedInput> {
   // Always fetch the current member/device roster. The server independently checks
   // the exact recipient set in its message transaction; an old roster cannot send.
-  const dir = await chatDirectory(chat),
-    active = dir.devices.filter((d) => d.active);
+  const dir = await chatDirectory(chat);
+  // Re-read durable trust, including changes made in other tabs. No
+  // ciphertext is sealed for a new/changed key whose identity is unknown.
+  pins = await trustFirstContacts(account,local,dir);
+  const active = dir.devices.filter((d) => d.active);
   const memberIds=new Set(dir.members.map(m=>m.id));
   const deviceIds=new Set(active.map(d=>d.id));
   if (
@@ -344,11 +404,11 @@ export async function encryptMessage(
     dir.members.some((m) => !active.some((d) => d.userId === m.id)) ||
     !active.some(
       (d) =>
-        d.id === local.id && d.userId === account && isTrusted(d, local, pins),
+        d.id === local.id && d.userId === account && isTrusted(d, local, pins,dir.firstContact),
     )
   )
     throw new Error("device_roster_changed");
-  if (active.some((d) => !isTrusted(d, local, pins)))
+  if (active.some((d) => !isTrusted(d, local, pins,dir.firstContact)))
     throw new Error("unverified_devices");
   if (file && (!file.size || file.size > maxSecureFile))
     throw new Error("secure_file_too_large");
@@ -416,9 +476,10 @@ export async function decryptMessage(
   signal?: AbortSignal,
   transfer?:ResumableDownload,
   progress?:(n:number,total:number)=>void,
+  allowFirstContact=false,
 ): Promise<ClearMessage> {
   if (
-    !isTrusted(device, local, pins) ||
+    !isTrusted(device, local, await readPins(local.ownerId),allowFirstContact) ||
     device.id !== meta.senderDeviceId ||
     device.userId !== meta.senderId
   )

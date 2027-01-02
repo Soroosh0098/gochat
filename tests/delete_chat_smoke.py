@@ -18,13 +18,14 @@ with sync_playwright() as pw:
     owner=post(p,"setup",{"username":"deleteowner","name":"Delete Owner","password":"disposable password here","token":TOKEN})
     token=post(p,"invites",{})["token"]
     member=post(q,"register",{"username":"deletemember","name":"Delete Member","password":"another disposable password","token":token})
-    chat=post(p,"chats",{"kind":"direct","members":[member["id"]]})["id"]
+    chat=post(p,"chats",{"kind":"direct","encrypted":False,"members":[member["id"]]})["id"]
     post(p,f"chats/{chat}/messages",{"body":"Old secret chat","clientId":"chat-delete-smoke01"})
     one=p.new_page(); two=q.new_page()
     one.goto(URL);two.goto(URL)
     one.locator(".chat-row").filter(has_text="Delete Member").click()
     two.locator(".chat-row").filter(has_text="Delete Owner").click()
     expect(two.locator(".message-scroll").get_by_text("Old secret chat",exact=True)).to_be_visible()
+    two.get_by_role("button",name="More chat options",exact=True).click()
     two.get_by_role("button",name="Delete conversation",exact=True).click()
     dialog=two.get_by_role("dialog",name="Delete conversation")
     expect(dialog).to_be_visible()
@@ -38,21 +39,23 @@ with sync_playwright() as pw:
     two.locator(".chat-row").filter(has_text="Delete Owner").click(timeout=15000)
     expect(two.locator(".message-scroll").get_by_text("New chat survives",exact=True)).to_be_visible()
     expect(two.locator(".message-scroll").get_by_text("Old secret chat",exact=True)).to_have_count(0)
+    two.get_by_role("button",name="More chat options",exact=True).click()
     two.get_by_role("button",name="Delete conversation",exact=True).click()
     dialog.get_by_role("radio",name="Delete for both of us",exact=False).check()
     dialog.get_by_role("button",name="Confirm deletion · Delete for both of us").click()
     expect(two.locator(".chat-row")).to_have_count(0)
     expect(one.locator(".chat-row")).to_have_count(0,timeout=20000)
-    fresh=post(p,"chats",{"kind":"direct","members":[member["id"]]})["id"]
+    fresh=post(p,"chats",{"kind":"direct","encrypted":False,"members":[member["id"]]})["id"]
     assert fresh!=chat
     post(p,f"chats/{fresh}/messages",{"body":"Fresh chat","clientId":"chat-delete-smoke03"})
     two.locator(".chat-row").filter(has_text="Delete Owner").click(timeout=15000)
     expect(two.locator(".message-scroll").get_by_text("Fresh chat",exact=True)).to_be_visible()
     expect(two.locator(".message-scroll").get_by_text("New chat survives",exact=True)).to_have_count(0)
-    group=post(p,"chats",{"kind":"group","title":"Delete Group","members":[member["id"]]})["id"]
+    group=post(p,"chats",{"kind":"group","encrypted":False,"title":"Delete Group","members":[member["id"]]})["id"]
     post(p,f"chats/{group}/messages",{"body":"Group history","clientId":"chat-delete-smoke04"})
     two.get_by_role("button",name="Back",exact=True).click()
     two.locator(".chat-row").filter(has_text="Delete Group").click(timeout=15000)
+    two.get_by_role("button",name="More chat options",exact=True).click()
     two.get_by_role("button",name="Delete conversation",exact=True).click()
     expect(dialog.get_by_role("radio",name="Delete for both of us",exact=False)).to_have_count(0)
     dialog.get_by_role("button",name="Confirm deletion · Delete for me only").click()

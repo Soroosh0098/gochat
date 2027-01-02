@@ -2,11 +2,11 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v1.7.0).** Core messaging, opt-in encrypted conversations and seventeen multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v1.8.0).** Core messaging, default encrypted new conversations and seventeen multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Download and install
 
-**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.7.0)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
+**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.8.0)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
 
 GoChat installs from a single Linux executable, with SQLite and the complete frontend embedded. No Docker, external database, package manager or Internet connection is required on the destination server. HTTPS is supported but optional on trusted private networks.
 
@@ -25,10 +25,10 @@ GoChat installs from a single Linux executable, with SQLite and the complete fro
 | Conversations | Direct and group chats, admin/member permissions, invites, unread counts, pinned messages | Conversation mute/archive |
 | Messages | Text, emoji, replies, reactions, editing/deletion, forwarding, delivery/read state, typing/presence, search, attachments, images and voice notes | — |
 | Reliability | Reconnect, persistent drafts and outbox, idempotent retry, bounded history, upload progress and authenticated resumable uploads | Richer offline browsing |
-| Notifications | In-app notifications, generic browser notifications while the app remains open | Background push when fully closed |
+| Notifications | In-app notifications, simple browser opt-in and generic alerts while the app remains open | Background push when fully closed |
 | Administration | First-run setup, user management, invite controls, quotas, moderation, retention, health, backup and restore | — |
-| Privacy | HTTPS, access control scoped to every conversation and attachment, session revocation, secure configuration, no mandatory telemetry | Opt-in E2EE preview; independent review and stronger key management remain necessary |
-| Calls | Not part of initial release | Out of scope |
+| Privacy | HTTPS, access control scoped to every conversation and attachment, session revocation, secure configuration, no mandatory telemetry | Default E2EE for new conversations; independent review and stronger key management remain necessary |
+| Calls | Small private and group WebRTC voice/video calls, microphone permission and ICE recovery | Operator-configured relay for restricted networks |
 
 ## Proposed architecture
 
@@ -37,7 +37,7 @@ GoChat installs from a single Linux executable, with SQLite and the complete fro
 - **Storage:** SQLite in WAL mode for a simple single-instance deployment; PostgreSQL as a potential larger-deployment option. Bounded attachment and encrypted payloads are stored in the durable SQLite database behind authenticated access; optional object storage later. Separate durable configuration, database and uploads from the executable for safe upgrades and backups.
 - **Deployment:** Caddy reverse proxy with HTTPS and WebSocket support, a Docker image or Linux executable with a systemd service. Use environment-based configuration, a non-root service and a persistent data directory. No hardcoded domains, credentials or keys. Health/readiness endpoints and release checks.
 - **PWA:** Local fonts, icons and static assets; app manifest, installation instructions and service worker with versioned application-shell caching. Do not cache authenticated response bodies or attachments by default. Offline drafts/outbox, explicit sync and cleanup on logout. Push is optional and depends on browser/platform delivery services.
-- **Security:** Argon2id password hashing, secure session cookies, CSRF and WebSocket origin checks, rate limits, permission checks, upload validation/quotas and backup recovery tests. Self-hosting and HTTPS do not alone provide end-to-end encryption. Clearly distinguish server-readable mode and opt-in encrypted conversations. Do not invent cryptography or advertise unverified protection.
+- **Security:** Argon2id password hashing, secure session cookies, CSRF and WebSocket origin checks, rate limits, permission checks, upload validation/quotas and backup recovery tests. Self-hosting and HTTPS do not alone provide end-to-end encryption. Clearly distinguish server-readable mode and encrypted-by-default new conversations. Do not invent cryptography or advertise unverified protection.
 
 ### Design direction
 
@@ -49,7 +49,7 @@ A quiet three-pane desktop layout (conversation list, chat, optional contextual 
 2. **Messaging:** persistent direct/group chats, WebSocket events, permissions, history, delivery state, reconnect and deduplication.
 3. **Everyday experience:** attachments and voice notes, search, reactions, replies, profile controls, PWA installation, offline outbox and notifications.
 4. **Self-hosting and release:** admin controls, retention, backup/restore, Docker and Linux releases, Caddy example and security/integration testing.
-5. **End-to-end encryption:** opt-in encrypted direct and group conversations using standard JOSE primitives; see the security limits below. Other advanced features are outside the approved scope.
+5. **End-to-end encryption:** encrypted-by-default new direct and group conversations using standard JOSE primitives; see the security limits below. Other advanced features are outside the approved scope.
 
 References: [Next.js static exports](https://nextjs.org/docs/app/guides/static-exports) · [Caddy reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) · [PWA installation](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable).
 
@@ -169,17 +169,42 @@ consistent backup while stopped, replaces only the GoChat executable, checks
 health, and rolls back the executable if startup fails. Supply the actual
 internal health URL and data directory if you customized the unit.
 
-The release remains a preview. Encrypted conversations are opt-in and not independently audited.
+The release remains a preview. New conversations are encrypted by default in secure browser contexts; encryption is not independently audited.
 
 
-## Encrypted conversations (v0.5 preview)
+## Encrypted conversations (v1.8 preview)
 
-Create keys in Settings → Encrypted devices, then create a **new** direct or
-group conversation with the encrypted option checked. Exchange each device's
-fingerprint through an independent trusted channel and enter it in Verify
-devices. Sending is blocked if a current recipient has no active device or
-any current recipient device is unverified. Ordinary conversations and prior
-messages are not migrated or automatically encrypted.
+On HTTPS (or trustworthy loopback), the browser automatically generates and
+registers the first-ever cryptographic device during password sign-in or
+account creation. The password is not retained for enrollment. Existing or
+revoked registrations are never silently replaced. If a browser with an
+existing session lacks keys, open the encryption setup button and confirm the
+account password once; additional devices and replacements still require
+explicit password confirmation. Advanced sign-in options permit deferring
+automatic key creation to use the optional local encrypted recovery mechanism.
+
+New direct/group conversations default to encryption. In the default new-room
+mode, a peer's first and only historically known active device may be pinned
+provisionally for convenient first contact. The app always labels this identity
+as **not independently verified**: a compromised directory/server at first
+contact could substitute a key. Each pin binds the account, device ID and exact
+fingerprint; it is stored locally, not inferred from the server at each send.
+An additional, changed, revoked/replacement device or previously forgotten
+verification requires independent fingerprint confirmation; missing active
+devices block sending. There is no plaintext fallback. Compare fingerprints
+through a trusted independent channel for strong identity assurance. The
+advanced new-chat option requires independent verification of every recipient
+from the start; existing strict encrypted conversations retain their policy.
+
+Ordinary conversations and prior server-readable messages are not migrated,
+rewritten, or advertised as encrypted. The ordinary-chat banner offers
+**Start encrypted chat**, which starts a separate encrypted conversation with
+the same active members; old history remains readable in its original chat.
+An ordinary new chat is an explicit choice with a visible server-readable
+warning; remote HTTP cannot use WebCrypto and requires that explicit ordinary
+choice rather than silently downgrading an encrypted chat. Polls and scheduled
+messages remain ordinary-chat features and do not send plaintext from encrypted
+rooms.
 
 The browser generates non-extractable P-256 signing and encryption keys through
 WebCrypto and keeps them in local IndexedDB. Public keys are registered on the
@@ -201,7 +226,7 @@ post-quantum protection. A compromised device or server that modifies the
 JavaScript it serves can defeat protection; HTTPS and trusted software are
 still required. The server sees identities, membership, timestamps, message
 sizes and delivery/read metadata. Device loss or clearing browser storage can
-make old messages unreadable; there is no key escrow or recovery. New devices
+make old messages unreadable; there is no server key escrow. Optional password-protected local recovery files are available only when creating keys with explicit recovery opt-in. New devices
 and newly added group members receive future messages only; revoked devices
 cannot receive future messages but already decrypted content cannot be recalled.
 Encrypted text/file/voice content (6 MiB maximum original file size) is sealed
@@ -256,16 +281,16 @@ card/board controls. Mobile chat height follows the visual viewport.
 ## Completely offline Linux installation (v0.6.2)
 
 Download or transfer the **single executable** for your server's architecture
-(`gochat-v1.7.0-linux-amd64.run` for standard 64-bit x86 servers, or
-`gochat-v1.7.0-linux-arm64.run` for ARM64). Verify it against the release's
+(`gochat-v1.8.0-linux-amd64.run` for standard 64-bit x86 servers, or
+`gochat-v1.8.0-linux-arm64.run` for ARM64). Verify it against the release's
 `SHA256SUMS`. There is no Docker, Node.js, Go compiler, external database, package
 manager, mirror, CDN, or Internet requirement on the destination server. SQLite,
 the static frontend, icons, fonts, and installer are built into this executable.
 Linux with systemd is required only for system service installation.
 
 ```sh
-chmod +x gochat-v1.7.0-linux-amd64.run
-sudo ./gochat-v1.7.0-linux-amd64.run install
+chmod +x gochat-v1.8.0-linux-amd64.run
+sudo ./gochat-v1.8.0-linux-amd64.run install
 ```
 
 The installer proposes the detected server IP and port 8080, asks you to
@@ -277,7 +302,7 @@ DNS, Caddy, existing service, or external database is modified.
 For a non-interactive private HTTP installation:
 
 ```sh
-sudo ./gochat-v1.7.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+sudo ./gochat-v1.8.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
 ```
 
 **HTTPS is optional.** HTTP exposes credentials and messages on the network; use
@@ -293,7 +318,7 @@ No external CA is contacted. Supply a certificate trusted by users' devices;
 valid public certificates and renewal require advance provisioning.
 
 No root or systemd? Run in the foreground with
-`./gochat-v1.7.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
+`./gochat-v1.8.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
 You can specify a private LAN address instead. The process prints its setup
 token; the same data directory persists accounts and chats.
 
@@ -463,3 +488,11 @@ Ten new games: Chess, Checkers, Battleship, Dots & Boxes, Ludo, Dominoes, Persia
 Chat-member-only matchmaking, opt-in 2/4/8-seat single-elimination tournaments for eligible two-player games, consent-based chat leaderboards, and reconnect-safe bracket state. Tournament spectators and ordinary rematches are disabled, direct contact restrictions remain authoritative, and no global user directory or monetary stakes are introduced.
 
 See [Extended games and competition](docs/GAMES-EXTENDED.md) for rules and scope.
+
+
+## GoChat v1.8.0: a quieter, safer chat experience
+
+- Streamlined chat header and composer, preserved scroll anchors during incoming updates, compact app-version notices, accessible utility menus, and short-landscape layout fixes.
+- Default encrypted new conversations with automatic first-device provisioning and provisional first-contact trust. Existing server-readable history stays intact; explicit trust verification remains necessary for stronger identity assurance and changed devices.
+- Explicit microphone permission, camera-denied voice fallback, bounded ICE reconnection, and an operator-controlled TURN option with time-limited credentials. [See the calls guide](docs/CALLS.md).
+- Dismissible browser notification opt-in after sign-in; generic alerts while GoChat is open.
