@@ -1173,10 +1173,13 @@ export default function Home() {
     if (!account) return false;
     rememberNotificationChoice(account);
     const permission = browserNotificationState();
-    if (permission === "unavailable" || permission === "denied") {
+    if (permission === "unavailable") {
       setError("notifyDenied");
       return false;
     }
+    // A user may have just changed browser site permissions. Re-check via
+    // requestPermission on explicit Enable clicks, even if the cached
+    // permission reads "denied"; the browser still controls the prompt.
     try {
       // Only a user click reaches this function. Do not request permission on mount.
       const result = permission === "granted" ? permission : await Notification.requestPermission();
