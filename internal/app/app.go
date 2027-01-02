@@ -164,6 +164,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("POST /api/v1/logout", a.auth(a.logout))
 	m.HandleFunc("GET /api/v1/sessions", a.auth(a.sessions))
 	m.HandleFunc("POST /api/v1/sessions/revoke-others", a.auth(a.revokeOthers))
+	m.HandleFunc("POST /api/v1/sessions/{session}/revoke", a.auth(a.revokeSession))
 	m.HandleFunc("POST /api/v1/invites", a.auth(a.invite))
 	m.HandleFunc("GET /api/v1/users", a.auth(a.users))
 	m.HandleFunc("GET /api/v1/chats", a.auth(a.chats))
@@ -201,6 +202,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("GET /api/v1/crypto/devices", a.auth(a.myCryptoDevices))
 	m.HandleFunc("POST /api/v1/crypto/devices", a.auth(a.registerCryptoDevice))
 	m.HandleFunc("POST /api/v1/crypto/devices/{device}/revoke", a.auth(a.revokeCryptoDevice))
+	m.HandleFunc("POST /api/v1/crypto/devices/{device}/rename", a.auth(a.renameCryptoDevice))
 	m.HandleFunc("GET /api/v1/chats/{id}/devices", a.auth(a.chatCryptoDevices))
 	m.HandleFunc("POST /api/v1/chats/{id}/encrypted", a.auth(a.sendEncrypted))
 	m.HandleFunc("GET /api/v1/chats/{id}/encrypted/{message}", a.auth(a.getEncrypted))
@@ -286,7 +288,9 @@ func (a *App) limit(r *http.Request, action string, max int, period time.Duratio
 	if err != nil {
 		ip = r.RemoteAddr
 	}
-	key := action + ":" + ip
+	return a.limitKey("ip:"+action+":"+ip, max, period)
+}
+func (a *App) limitKey(key string, max int, period time.Duration) bool {
 	now := time.Now()
 	a.limitsMu.Lock()
 	defer a.limitsMu.Unlock()

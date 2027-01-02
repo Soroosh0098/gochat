@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.8.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v0.9.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Download and install
 
@@ -373,3 +373,14 @@ Direct participants and group admins can pin up to 20 messages; cleared or
 deleted history is never revealed by the pin list. Typing indicators are
 short-lived in-memory status, not transmitted drafts. Jump directly to an
 unread, pinned, replied-to or search-result message, with bounded history.
+
+## GoChat v0.9.0: privacy and security
+
+Active session controls show coarse device/browser labels and timestamps;
+revoke a single other session or all other sessions. Session identifiers are
+not authentication tokens. Invitations are single-use and expire after an
+owner-selected 1–168 hours. New encrypted-device enrollment and revocation
+require the account password; renaming a device never changes its keys or
+fingerprint. Scoped rate limits protect authenticated actions and login and
+reauthentication attempts. See [SECURITY.md](SECURITY.md) for the threat model
+and preview limitations. Project-owned tests are **not an independent audit**.

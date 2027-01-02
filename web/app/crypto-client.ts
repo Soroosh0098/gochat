@@ -147,12 +147,7 @@ export async function fingerprint(encryption: PublicJWK, signing: PublicJWK) {
 export function normalizeFingerprint(s: string) {
   return s.replace(/\s/g, "").toLowerCase();
 }
-export async function createLocalDevice(
-  account: string,
-  label: string,
-): Promise<LocalDevice> {
-  const existing = await readDevice(account);
-  if (existing) return existing;
+export async function generateLocalDevice(label:string): Promise<LocalDevice> {
   // JOSE uses the Web Crypto API. Private CryptoKeys are non-extractable.
   const enc = await generateKeyPair("ECDH-ES+A256KW", { crv: "P-256" });
   const sig = await generateKeyPair("ES256", { crv: "P-256" });
@@ -169,6 +164,15 @@ export async function createLocalDevice(
     signingPrivate: sig.privateKey,
     fingerprint: await fingerprint(encryption, signing),
   };
+  return local;
+}
+export async function storeReplacementDevice(account:string, local:LocalDevice){
+  await request("identity","readwrite",s=>s.put(local,account));
+}
+export async function createLocalDevice(account:string,label:string):Promise<LocalDevice>{
+  const existing=await readDevice(account);
+  if(existing)return existing;
+  const local=await generateLocalDevice(label);
   try {
     await request("identity", "readwrite", (s) => s.add(local, account));
     return local;
@@ -195,11 +199,12 @@ async function api<T>(path: string, body?: object, signal?: AbortSignal): Promis
   if (!res.ok) throw new Error(data.error || "error");
   return data as T;
 }
-export async function registerLocal(d: LocalDevice) {
+export async function registerLocal(d: LocalDevice,password:string) {
   // Only public material is serialized. Never spread the local device into an API request.
   return api("crypto/devices", {
     id: d.id,
     label: d.label,
+    password,
     encryption: d.encryption,
     signing: d.signing,
   });
@@ -229,11 +234,12 @@ export async function chatDirectory(chat: string): Promise<Directory> {
   }>("chats/" + encodeURIComponent(chat) + "/devices");
   return { members: d.members, devices: await addFingerprints(d.devices) };
 }
-export function revokeDevice(id: string) {
+export function revokeDevice(id: string,password:string) {
   return api("crypto/devices/" + encodeURIComponent(id) + "/revoke", {
-    confirm: true,
+    confirm: true,password,
   });
 }
+export function renameDevice(id:string,label:string){return api("crypto/devices/"+encodeURIComponent(id)+"/rename",{label});}
 export function isTrusted(d: Device, local: LocalDevice | null, pins: Pins) {
   const match = local?.id === d.id ? local.fingerprint : pins[d.id];
   return (

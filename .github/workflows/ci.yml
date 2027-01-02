@@ -25,6 +25,8 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: '1'
       - run: go vet ./...
+      - run: npm --prefix web audit --omit=dev --audit-level=high
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - run: go test -race ./...
       - run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/gochat ./cmd/gochat
       - run: python3 -m venv /tmp/gochat-venv && /tmp/gochat-venv/bin/pip install playwright==1.62.0
@@ -69,6 +71,19 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/messaging_smoke.py
+      - name: Smoke test enhanced security settings
+        run: |
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/security_smoke.py
       - name: Test PWA update and version awareness
         run: /tmp/gochat-venv/bin/python tests/pwa_update_smoke.py
       - name: Smoke test multiplayer games

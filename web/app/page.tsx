@@ -284,7 +284,16 @@ const words = {
     cancel: "Cancel",
     settings: "Settings",
     invite: "Create invitation",
-    inviteInfo: "Single-use · expires in 48 hours",
+    inviteInfo: "Single-use · choose expiration",
+    inviteHours:"Expires after",
+    sessions:"Active sessions",
+    currentSession:"This session",
+    revokeSession:"Sign out this session",
+    session_limit:"Too many active sessions. Sign out an existing session first.",
+    sessionCreated:"Signed in",
+    sessionExpires:"Expires",
+    sessionRevokeConfirm:"Sign out this other session?",
+
     copy: "Copy",
     copied: "Copied",
     logout: "Sign out",
@@ -483,7 +492,16 @@ const words = {
     cancel: "انصراف",
     settings: "تنظیمات",
     invite: "ساخت دعوت‌نامه",
-    inviteInfo: "یک‌بار مصرف · اعتبار ۴۸ ساعت",
+    inviteInfo: "یک‌بار مصرف · مدت اعتبار قابل انتخاب",
+    inviteHours:"مدت اعتبار",
+    sessions:"نشست‌های فعال",
+    currentSession:"نشست فعلی",
+    revokeSession:"خروج از این نشست",
+    session_limit:"تعداد نشست‌های فعال زیاد است. ابتدا یک نشست دیگر را ببندید.",
+    sessionCreated:"زمان ورود",
+    sessionExpires:"انقضا",
+    sessionRevokeConfirm:"از این نشست دیگر خارج شود؟",
+
     copy: "کپی",
     copied: "کپی شد",
     logout: "خروج",
@@ -725,7 +743,8 @@ export default function Home() {
     [kind, setKind] = useState<"direct" | "group">("direct"),
     [groupName, setGroupName] = useState(""),
     [loadingPeople, setLoadingPeople] = useState(false),
-    [invite, setInvite] = useState(""),
+    [invite, setInvite] = useState(""),[inviteHours,setInviteHours]=useState(48),[inviteExpiry,setInviteExpiry]=useState(0),
+    [sessionList,setSessionList]=useState<{id:string;label:string;current:boolean;createdAt:number;expiresAt:number}[]>([]),[sessionsLoading,setSessionsLoading]=useState(false),
     [copied, setCopied] = useState(false),
     [actBusy, setActBusy] = useState(false),
     [installEvent, setInstallEvent] = useState<InstallEvent | null>(null);
@@ -932,7 +951,7 @@ export default function Home() {
     setPending([]);
     setSending([]);
     setModal(null);
-    setInvite("");
+    setInvite("");setInviteExpiry(0);setSessionList([]);
     setConnected(false);
     setError("");
     lastRead.current = {};
@@ -1993,8 +2012,8 @@ export default function Home() {
     setActBusy(true);
     setError("");
     try {
-      const v = await api<{ token: string }>("invites", {});
-      setInvite(v.token);
+      const v = await api<{ token: string;expiresAt:number }>("invites", {hours:inviteHours});
+      setInvite(v.token);setInviteExpiry(v.expiresAt);
       setCopied(false);
     } catch (e) {
       setError((e as Error).message);
@@ -2015,11 +2034,21 @@ export default function Home() {
       setActBusy(false);
     }
   }
+  async function loadSessions(){
+    const gen=generation.current;setSessionsLoading(true);
+    try{const values=await api<typeof sessionList>("sessions");if(gen===generation.current)setSessionList(values);}catch(e){if(gen===generation.current)setError((e as Error).message)}finally{if(gen===generation.current)setSessionsLoading(false);}
+  }
+  useEffect(()=>{if(modal==="settings"&&user?.id)void loadSessions();},[modal,user?.id]);
+  async function revokeSession(id:string){
+    if(actBusy||!window.confirm(t("sessionRevokeConfirm")))return;
+    setActBusy(true);setError("");
+    try{await api("sessions/"+encodeURIComponent(id)+"/revoke",{confirm:true});await loadSessions();}catch(e){setError((e as Error).message)}finally{setActBusy(false);}
+  }
   async function revoke() {
     setActBusy(true);
     try {
       await api("sessions/revoke-others", {});
-      setCopied(true);
+      await loadSessions();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -3475,6 +3504,7 @@ export default function Home() {
                     <div>
                       <b>{t("invite")}</b>
                       <small>{t("inviteInfo")}</small>
+                      <label>{t("inviteHours")}<select value={inviteHours} onChange={e=>setInviteHours(Number(e.target.value))}>{[1,6,24,48,168].map(h=><option key={h} value={h}>{h} {lang==="fa"?"ساعت":"hours"}</option>)}</select></label>
                     </div>
                     <Button
                       className="secondary"
@@ -3484,6 +3514,7 @@ export default function Home() {
                       <Plus size={17} />
                       {t("invite")}
                     </Button>
+                    {inviteExpiry>0&&<small>{t("sessionExpires")}: {new Date(inviteExpiry*1000).toLocaleString(lang==="fa"?"fa-IR":"en")}</small>}
                     {invite && (
                       <div className="token">
                         <input
@@ -3510,6 +3541,10 @@ export default function Home() {
                     )}
                   </div>
                 )}
+                <div className="setting-section session-section">
+                  <b>{t("sessions")} ({sessionList.length})</b>
+                  {sessionsLoading?<div className="loading center"><Spin/></div>:sessionList.map(s=><div className="session-row" key={s.id}><div><b dir="auto">{s.label}</b>{s.current&&<small className="session-current">{t("currentSession")}</small>}<small>{t("sessionCreated")}: {new Date(s.createdAt*1000).toLocaleString(lang==="fa"?"fa-IR":"en")}</small><small>{t("sessionExpires")}: {new Date(s.expiresAt*1000).toLocaleString(lang==="fa"?"fa-IR":"en")}</small></div>{!s.current&&<Button className="secondary" busy={actBusy} onClick={()=>void revokeSession(s.id)}>{t("revokeSession")}</Button>}</div>)}
+                </div>
                 <Button className="secondary" busy={actBusy} onClick={revoke}>
                   <ShieldCheck size={17} />
                   {t("revoke")}

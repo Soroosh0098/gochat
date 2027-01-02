@@ -216,6 +216,7 @@ with sync_playwright() as pw:
         page.get_by_role("button", name="Encrypted devices", exact=True).click()
         dialog = page.get_by_role("dialog", name="Encrypted devices")
         dialog.get_by_label("Device name").fill(label)
+        dialog.get_by_label("Confirm account password").fill("a disposable test password" if label=="Owner Browser" else "a different test password")
         dialog.get_by_role("button", name="Create keys on this device").click()
         expect(dialog.locator("[data-current-fingerprint]")).to_be_visible(timeout=15000)
         fp = dialog.locator("[data-current-fingerprint]").inner_text()

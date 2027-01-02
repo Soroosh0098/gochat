@@ -3166,3 +3166,9 @@ svg {
 .quote-jump,.jump-result {text-align:start;cursor:pointer;width:100%;font:inherit;}
 .message-focus .bubble {outline:2px solid #60a5fa;outline-offset:3px;}
 .secure-forward {margin-top:.35rem;}
+
+.session-section{display:grid;gap:.75rem}
+.session-row{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap;padding:.55rem;border:1px solid var(--line);border-radius:.7rem;}
+.session-row>div{display:grid;gap:.25rem;min-width:0;}
+.session-row small{color:var(--muted);font-size:.77rem;}
+.session-row .session-current{color:var(--accent);font-weight:600;}

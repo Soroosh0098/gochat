@@ -169,3 +169,9 @@ CREATE TABLE IF NOT EXISTS conversation_pins (
  pinned_by TEXT NOT NULL REFERENCES users(id), pinned_at INTEGER NOT NULL,
  PRIMARY KEY(conversation_id,message_id)
 );
+
+-- v0.9 descriptive session metadata, not IP addresses or browser fingerprints.
+CREATE TABLE IF NOT EXISTS session_labels (
+ token_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
+ label TEXT NOT NULL
+);

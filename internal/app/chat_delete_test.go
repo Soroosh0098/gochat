@@ -112,7 +112,11 @@ func TestDeleteEncryptedConversationScopes(t *testing.T) {
 	d1, d2 := "owner-device-00001", "member-device-0001"
 	for i, c := range [](*http.Cookie){owner, member} {
 		d := []string{d1, d2}[i]
-		want(t, p("/api/v1/crypto/devices", map[string]any{"id": d, "label": "Device", "encryption": testPublic(t), "signing": testPublic(t)}, c), 200)
+		password := "another example password"
+		if c == owner {
+			password = "a good example password"
+		}
+		want(t, p("/api/v1/crypto/devices", map[string]any{"password": password, "id": d, "label": "Device", "encryption": testPublic(t), "signing": testPublic(t)}, c), 200)
 	}
 	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}, Encrypted: true}, owner)
 	want(t, r, 201)

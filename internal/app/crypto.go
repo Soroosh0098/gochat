@@ -96,6 +96,7 @@ func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u Use
 	var v struct {
 		ID         string    `json:"id"`
 		Label      string    `json:"label"`
+		Password   string    `json:"password,omitempty"`
 		Encryption publicJWK `json:"encryption"`
 		Signing    publicJWK `json:"signing"`
 	}
@@ -107,6 +108,16 @@ func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u Use
 		fail(w, 400, "invalid_device")
 		return
 	}
+	// Existing registrations may be retried idempotently; new public keys
+	// require fresh proof of the account password, outside the DB transaction.
+	registered, e := exists(r.Context(), a.db, "SELECT 1 FROM crypto_devices WHERE id=?", v.ID)
+	if e != nil {
+		a.internal(w, e)
+		return
+	}
+	if !registered && !a.confirmPassword(w, r, u, v.Password) {
+		return
+	}
 	enc, _ := json.Marshal(v.Encryption)
 	sign, _ := json.Marshal(v.Signing)
 	tx, err := a.db.BeginTx(r.Context(), nil)
@@ -115,6 +126,15 @@ func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u Use
 		return
 	}
 	defer tx.Rollback()
+	var enabled int
+	if err = tx.QueryRow("SELECT 1 FROM users WHERE id=? AND NOT EXISTS(SELECT 1 FROM account_state WHERE user_id=?)", u.ID, u.ID).Scan(&enabled); err != nil {
+		if checkRow(err) {
+			fail(w, 401, "unauthorized")
+		} else {
+			a.internal(w, err)
+		}
+		return
+	}
 	var owner, oldEnc, oldSign string
 	var revoked int64
 	err = tx.QueryRow("SELECT user_id,encryption_jwk,signing_jwk,revoked_at FROM crypto_devices WHERE id=?", v.ID).Scan(&owner, &oldEnc, &oldSign, &revoked)
@@ -124,6 +144,10 @@ func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u Use
 			return
 		}
 	} else if checkRow(err) {
+		if registered {
+			fail(w, 409, "device_conflict")
+			return
+		}
 		var count, total int
 		if err = tx.QueryRow("SELECT count(*),COALESCE(sum(CASE WHEN revoked_at=0 THEN 1 ELSE 0 END),0) FROM crypto_devices WHERE user_id=?", u.ID).Scan(&total, &count); err != nil {
 			a.internal(w, err)
@@ -154,8 +178,13 @@ func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u Use
 	reply(w, 200, d)
 }
 func (a *App) revokeCryptoDevice(w http.ResponseWriter, r *http.Request, u User, _ string) {
+	if !a.encryptedTransportAllowed() {
+		fail(w, 400, "crypto_unavailable")
+		return
+	}
 	var v struct {
-		Confirm bool `json:"confirm"`
+		Confirm  bool   `json:"confirm"`
+		Password string `json:"password,omitempty"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -164,7 +193,21 @@ func (a *App) revokeCryptoDevice(w http.ResponseWriter, r *http.Request, u User,
 		fail(w, 400, "invalid_input")
 		return
 	}
-	res, err := a.db.ExecContext(r.Context(), "UPDATE crypto_devices SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at=0", time.Now().UnixMilli(), r.PathValue("device"), u.ID)
+	// Do not leak or touch another user's device. Reauthentication is required
+	// even on a currently authenticated browser for a destructive key change.
+	own, e := exists(r.Context(), a.db, "SELECT 1 FROM crypto_devices WHERE id=? AND user_id=? AND revoked_at=0", r.PathValue("device"), u.ID)
+	if e != nil {
+		a.internal(w, e)
+		return
+	}
+	if !own {
+		fail(w, 404, "not_found")
+		return
+	}
+	if !a.confirmPassword(w, r, u, v.Password) {
+		return
+	}
+	res, err := a.db.ExecContext(r.Context(), "UPDATE crypto_devices SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at=0 AND NOT EXISTS(SELECT 1 FROM account_state WHERE user_id=?)", time.Now().UnixMilli(), r.PathValue("device"), u.ID, u.ID)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -211,7 +254,7 @@ func (a *App) chatCryptoDevices(w http.ResponseWriter, r *http.Request, u User, 
 		return
 	}
 	out := CryptoDirectory{Members: []Person{}, Devices: []CryptoDevice{}}
-	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name FROM members m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=u.id)`, id)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name FROM members m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=u.id) AND EXISTS(SELECT 1 FROM members viewer WHERE viewer.conversation_id=m.conversation_id AND viewer.user_id=?)`, id, u.ID)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -231,7 +274,7 @@ func (a *App) chatCryptoDevices(w http.ResponseWriter, r *http.Request, u User, 
 		a.internal(w, err)
 		return
 	}
-	rows, err = a.db.QueryContext(r.Context(), deviceSelect+`,(d.revoked_at=0 AND EXISTS(SELECT 1 FROM members m WHERE m.conversation_id=? AND m.user_id=d.user_id) AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=d.user_id))`+deviceFrom+`WHERE EXISTS(SELECT 1 FROM members m WHERE m.conversation_id=? AND m.user_id=d.user_id) OR EXISTS(SELECT 1 FROM message_ciphertexts e JOIN messages msg ON msg.id=e.message_id WHERE msg.conversation_id=? AND e.sender_device=d.id AND msg.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=msg.conversation_id AND user_id=?),0)) ORDER BY u.username,d.created_at DESC`, id, id, id, u.ID)
+	rows, err = a.db.QueryContext(r.Context(), deviceSelect+`,(d.revoked_at=0 AND EXISTS(SELECT 1 FROM members m WHERE m.conversation_id=? AND m.user_id=d.user_id) AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=d.user_id))`+deviceFrom+`WHERE EXISTS(SELECT 1 FROM members viewer WHERE viewer.conversation_id=? AND viewer.user_id=?) AND (EXISTS(SELECT 1 FROM members m WHERE m.conversation_id=? AND m.user_id=d.user_id) OR EXISTS(SELECT 1 FROM message_ciphertexts e JOIN messages msg ON msg.id=e.message_id WHERE msg.conversation_id=? AND e.sender_device=d.id AND msg.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=msg.conversation_id AND user_id=?),0))) ORDER BY u.username,d.created_at DESC`, id, id, u.ID, id, id, u.ID)
 	if err != nil {
 		a.internal(w, err)
 		return

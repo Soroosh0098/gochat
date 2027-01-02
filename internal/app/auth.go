@@ -187,7 +187,7 @@ func (a *App) createAccount(w http.ResponseWriter, r *http.Request, c credential
 	a.startSession(w, r, User{ID: id, Username: c.Username, Name: c.Name, Role: role})
 }
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
-	if !a.limit(r, "login", 12, time.Minute) {
+	if !a.limit(r, "login", 60, time.Minute) {
 		fail(w, 429, "try_again")
 		return
 	}
@@ -197,6 +197,11 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(c.Password) > 256 || len(c.Username) > 64 {
 		fail(w, 400, "invalid_input")
+		return
+	}
+	if !a.limitKey("login-account:"+digest(strings.ToLower(strings.TrimSpace(c.Username))), 12, time.Minute) {
+		w.Header().Set("Retry-After", "60")
+		fail(w, 429, "try_again")
 		return
 	}
 	if !readyPassword(w) {
@@ -228,7 +233,26 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	now := time.Now()
-	res, err := a.db.ExecContext(r.Context(), "INSERT INTO sessions(token_hash,user_id,expires_at,created_at) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM account_state WHERE user_id=?)", digest(token), u.ID, now.Add(sessionLife).Unix(), now.Unix(), u.ID)
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM sessions WHERE user_id=? AND expires_at<=?", u.ID, now.Unix()); err != nil {
+		a.internal(w, err)
+		return
+	}
+	var count int
+	if err = tx.QueryRow("SELECT count(*) FROM sessions WHERE user_id=?", u.ID).Scan(&count); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if count >= 32 {
+		fail(w, 429, "session_limit")
+		return
+	}
+	res, err := tx.Exec("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM account_state WHERE user_id=?)", digest(token), u.ID, now.Add(sessionLife).Unix(), now.Unix(), u.ID)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -237,6 +261,15 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, u User) {
 		fail(w, 401, "unauthorized")
 		return
 	}
+	if _, err = tx.Exec("INSERT INTO session_labels(token_hash,label) VALUES(?,?)", digest(token), sessionLabel(r.UserAgent())); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookies, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLife.Seconds())})
 	reply(w, 200, u)
 }
@@ -261,6 +294,9 @@ func (a *App) auth(next authed) http.HandlerFunc {
 			a.internal(w, e)
 			return
 		}
+		if !a.limitAuthenticated(w, r, u.ID) {
+			return
+		}
 		next(w, r, u, h)
 	}
 }
@@ -275,26 +311,29 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request, u User, h string) {
 	reply(w, 200, map[string]bool{"ok": true})
 }
 func (a *App) sessions(w http.ResponseWriter, r *http.Request, u User, h string) {
-	rows, err := a.db.QueryContext(r.Context(), "SELECT token_hash,created_at,expires_at FROM sessions WHERE user_id=? AND expires_at>? ORDER BY created_at DESC", u.ID, time.Now().Unix())
+	rows, err := a.db.QueryContext(r.Context(), "SELECT s.token_hash,s.created_at,s.expires_at,COALESCE(l.label,'Existing session') FROM sessions s LEFT JOIN session_labels l ON l.token_hash=s.token_hash WHERE s.user_id=? AND s.expires_at>? ORDER BY s.created_at DESC,s.token_hash", u.ID, time.Now().Unix())
 	if err != nil {
 		a.internal(w, err)
 		return
 	}
 	defer rows.Close()
 	type info struct {
-		Current bool  `json:"current"`
-		Created int64 `json:"createdAt"`
-		Expires int64 `json:"expiresAt"`
+		ID      string `json:"id"`
+		Label   string `json:"label"`
+		Current bool   `json:"current"`
+		Created int64  `json:"createdAt"`
+		Expires int64  `json:"expiresAt"`
 	}
 	out := []info{}
 	for rows.Next() {
 		var hash string
 		var i info
-		if err = rows.Scan(&hash, &i.Created, &i.Expires); err != nil {
+		if err = rows.Scan(&hash, &i.Created, &i.Expires, &i.Label); err != nil {
 			a.internal(w, err)
 			return
 		}
 		i.Current = hash == h
+		i.ID = sessionID(hash)
 		out = append(out, i)
 	}
 	if err = rows.Err(); err != nil {
@@ -316,7 +355,7 @@ func (a *App) invite(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		fail(w, 403, "forbidden")
 		return
 	}
-	if !a.limit(r, "invite", 30, time.Hour) {
+	if !a.limitKey("invite-account:"+u.ID, 30, time.Hour) {
 		fail(w, 429, "try_again")
 		return
 	}
@@ -325,7 +364,20 @@ func (a *App) invite(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		a.internal(w, err)
 		return
 	}
-	expiry := time.Now().Add(48 * time.Hour).Unix()
+	var options struct {
+		Hours int `json:"hours"`
+	}
+	if !decode(w, r, &options) {
+		return
+	}
+	if options.Hours == 0 {
+		options.Hours = 48
+	}
+	if options.Hours < 1 || options.Hours > 168 {
+		fail(w, 400, "invalid_input")
+		return
+	}
+	expiry := time.Now().Add(time.Duration(options.Hours) * time.Hour).Unix()
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		a.internal(w, err)

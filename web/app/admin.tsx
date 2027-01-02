@@ -301,7 +301,7 @@ export default function Admin({
     [query, setQuery] = useState(""),
     [more, setMore] = useState(false),
     [invites, setInvites] = useState<Invitation[]>([]),
-    [token, setToken] = useState(""),
+    [token, setToken] = useState(""),[inviteHours,setInviteHours]=useState(48),
     [copied, setCopied] = useState(false),
     [policy, setPolicy] = useState<Settings | null>(null),
     [backups, setBackups] = useState<BackupState | null>(null),
@@ -680,11 +680,12 @@ export default function Admin({
             {tab === "invites" && (
               <>
                 <div className="admin-card">
+                  <label>{lang==="fa"?"مدت اعتبار":"Expiration"}<select value={inviteHours} onChange={e=>setInviteHours(Number(e.target.value))}>{[1,6,24,48,168].map(h=><option key={h} value={h}>{h} {lang==="fa"?"ساعت":"hours"}</option>)}</select></label>
                   {button(
                     "newInvite",
                     () =>
                       void act(async () => {
-                        const v = await api<{ token: string }>("invites", {});
+                        const v = await api<{ token: string }>("invites", {hours:inviteHours});
                         setToken(v.token);
                         setCopied(false);
                         await load("invites");

@@ -43,7 +43,13 @@ func TestEncryptedConversations(t *testing.T) {
 	}
 	g := func(path string, c *http.Cookie) requestResult { return do(t, h, "GET", path, nil, c, "") }
 	register := func(id string, c *http.Cookie) {
-		r := p("/api/v1/crypto/devices", map[string]any{"id": id, "label": "Test device", "encryption": testPublic(t), "signing": testPublic(t)}, c)
+		password := "another example password"
+		if c == owner {
+			password = "a good example password"
+		} else if id == "third-device-00001" {
+			password = "third example password"
+		}
+		r := p("/api/v1/crypto/devices", map[string]any{"id": id, "password": password, "label": "Test device", "encryption": testPublic(t), "signing": testPublic(t)}, c)
 		want(t, r, 200)
 	}
 	d1 := "owner-device-00001"
@@ -124,7 +130,7 @@ func TestEncryptedConversations(t *testing.T) {
 	register(d3, member)
 	want(t, p(route+"/encrypted", map[string]any{"clientId": "new-device-missing-01", "senderDeviceId": d1, "envelope": env}, owner), 409)
 	want(t, p("/api/v1/crypto/devices/"+d3+"/revoke", map[string]bool{"confirm": true}, owner), 404)
-	want(t, p("/api/v1/crypto/devices/"+d3+"/revoke", map[string]bool{"confirm": true}, member), 200)
+	want(t, p("/api/v1/crypto/devices/"+d3+"/revoke", map[string]any{"confirm": true, "password": "another example password"}, member), 200)
 	want(t, p(route+"/encrypted", map[string]any{"clientId": "new-device-revoked01", "senderDeviceId": d1, "envelope": testEnvelope(t, d1, d2, d3)}, owner), 409)
 	want(t, p(route+"/encrypted", map[string]any{"clientId": "new-device-valid-001", "senderDeviceId": d1, "envelope": testEnvelope(t, d1, d2)}, owner), 200)
 	want(t, p(action, map[string]string{"action": "delete"}, member), 403)

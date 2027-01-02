@@ -129,7 +129,11 @@ func TestResumableEncryptedEnvelope(t *testing.T) {
 		if i == 1 {
 			c = member
 		}
-		want(t, p("/api/v1/crypto/devices", map[string]any{"id": x, "label": "Test", "encryption": testPublic(t), "signing": testPublic(t)}, c), 200)
+		password := "another example password"
+		if c == owner {
+			password = "a good example password"
+		}
+		want(t, p("/api/v1/crypto/devices", map[string]any{"password": password, "id": x, "label": "Test", "encryption": testPublic(t), "signing": testPublic(t)}, c), 200)
 	}
 	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}, Encrypted: true}, owner)
 	want(t, r, 201)

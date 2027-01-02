@@ -22,7 +22,9 @@ import {
   readDevice,
   createLocalDevice,
   registerLocal,
-  removeDevice,
+  generateLocalDevice,
+  storeReplacementDevice,
+  renameDevice,
   ownDevices,
   chatDirectory,
   readPins,
@@ -44,6 +46,14 @@ const labels = {
     setup: "Create keys on this device",
     register: "Register this device",
     label: "Device name",
+    password: "Confirm account password",
+    password_required: "Your account password is required for key changes.",
+    invalid_credentials: "The account password is incorrect.",
+    try_again: "Too many attempts. Wait briefly and try again.",
+    rename: "Rename device",
+    cancel: "Cancel",
+    created: "Registered",
+
     current: "This browser",
     verified: "Verified",
     unverified: "Not verified",
@@ -98,6 +108,14 @@ const labels = {
     setup: "ساخت کلید در این دستگاه",
     register: "ثبت این دستگاه",
     label: "نام دستگاه",
+    password: "تأیید رمز عبور حساب",
+    password_required: "برای تغییر کلیدها رمز عبور حساب ضروری است.",
+    invalid_credentials: "رمز عبور حساب اشتباه است.",
+    try_again: "تلاش‌های زیاد؛ کمی صبر کنید.",
+    rename: "تغییر نام دستگاه",
+    cancel: "انصراف",
+    created: "زمان ثبت",
+
     current: "این مرورگر",
     verified: "تأییدشده",
     unverified: "تأییدنشده",
@@ -202,14 +220,14 @@ export function useDeviceCrypto(account: string, chat: string) {
     setDirectory(null);
     if (account) void refresh();
   }, [account, chat, refresh]);
-  async function setup(label: string) {
+  async function setup(label: string,password:string) {
     if (!account || busy) return;
     setBusy(true);
     setError("");
     try {
       const key = await createLocalDevice(account, label.trim() || "Browser");
       if (current.current.account !== account) return;
-      await registerLocal(key);
+      await registerLocal(key,password);
       await refresh();
     } catch (e) {
       if (current.current.account === account) setError((e as Error).message);
@@ -242,28 +260,35 @@ export function useDeviceCrypto(account: string, chat: string) {
       setError((e as Error).message);
     }
   }
-  async function revoke(d: Device) {
+  async function revoke(d: Device,password:string) {
     setBusy(true);
     setError("");
     try {
-      await revokeDevice(d.id);
+      await revokeDevice(d.id,password);
       await refresh();
+      return true;
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  async function replace(label: string) {
+  async function rename(d:Device,label:string){
+    if(busy)return false;setBusy(true);setError("");
+    try{await renameDevice(d.id,label);await refresh();return true;}catch(e){setError((e as Error).message);return false;}finally{setBusy(false);}
+  }
+  async function replace(label: string,password:string) {
     if (!local || busy) return;
     setBusy(true);
     setError("");
     try {
       const registered = own.find((d) => d.id === local.id);
-      if (registered?.active) await revokeDevice(local.id);
-      await removeDevice(account);
-      const key = await createLocalDevice(account, label.trim() || "Browser");
-      await registerLocal(key);
+      // Do not discard the old private key if reauthentication or registration fails.
+      const key = await generateLocalDevice(label.trim() || "Browser");
+      await registerLocal(key,password);
+      if (current.current.account !== account) return;
+      await storeReplacementDevice(account,key);
+      if (registered?.active) await revokeDevice(local.id,password);
       await refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -283,6 +308,7 @@ export function useDeviceCrypto(account: string, chat: string) {
     verify,
     forget,
     revoke,
+    rename,
     replace,
   };
 }
@@ -303,7 +329,7 @@ export function CryptoPanel({
     [label, setLabel] = useState("Browser"),
     [verifyID, setVerifyID] = useState(""),
     [phrase, setPhrase] = useState(""),
-    [copied, setCopied] = useState("");
+    [copied, setCopied] = useState(""),[password,setPassword]=useState(""),[revokeID,setRevokeID]=useState(""),[revokePassword,setRevokePassword]=useState(""),[renameID,setRenameID]=useState(""),[newLabel,setNewLabel]=useState("");
   const ownCurrent = crypto.own.find((d) => d.id === crypto.local?.id);
   useEffect(() => {
     void crypto.refresh();
@@ -366,14 +392,15 @@ export function CryptoPanel({
                   />
                 </label>
               ) : null}
+              <label>{t("password")}<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={256}/></label>
               <button
                 className="primary"
-                disabled={crypto.busy}
-                onClick={() => {
+                disabled={crypto.busy||!password}
+                onClick={async () => {
                   if (crypto.local && ownCurrent && !ownCurrent.active) {
-                    if (window.confirm(t("confirmReset")))
-                      void crypto.replace(label);
-                  } else void crypto.setup(label);
+                    if (window.confirm(t("confirmReset"))) await crypto.replace(label,password);
+                  } else await crypto.setup(label,password);
+                  setPassword("");
                 }}
               >
                 {crypto.busy ? (
@@ -394,7 +421,7 @@ export function CryptoPanel({
           {crypto.local && (
             <div className="admin-card">
               <b>{t("current")}</b>
-              <span dir="auto">{crypto.local.label}</span>
+              <span dir="auto">{ownCurrent?.label||crypto.local.label}</span>
               <code dir="ltr" className="fingerprint" data-current-fingerprint>
                 {crypto.local.fingerprint}
               </code>
@@ -459,6 +486,7 @@ export function CryptoPanel({
                     )}
                   </span>
                 </div>
+                <small className="muted">{t("created")}: {new Date(d.createdAt).toLocaleString(lang==="fa"?"fa-IR":"en")}</small>
                 <code dir="ltr" className="fingerprint">
                   {d.fingerprint}
                 </code>
@@ -495,20 +523,20 @@ export function CryptoPanel({
                       {t("forget")}
                     </button>
                   )}
+                  {my&&d.active&&!chat&&<button className="secondary" disabled={crypto.busy} onClick={()=>{setRenameID(d.id);setNewLabel(d.label);setRevokeID("");}}>{t("rename")}</button>}
                   {my && d.active && !chat && (
                     <button
                       className="danger"
                       disabled={crypto.busy}
-                      onClick={() => {
-                        if (window.confirm(t("confirmRevoke")))
-                          void crypto.revoke(d);
-                      }}
+                      onClick={()=>{setRevokeID(d.id);setRevokePassword("");setRenameID("");}}
                     >
                       <Trash2 size={16} />
                       {t("revoke")}
                     </button>
                   )}
                 </div>
+                {renameID===d.id&&<form className="form" onSubmit={async e=>{e.preventDefault();if(await crypto.rename(d,newLabel)){setRenameID("");setNewLabel("");}}}><label>{t("label")}<input value={newLabel} maxLength={60} onChange={e=>setNewLabel(e.target.value)} required/></label><div className="row wrap-actions"><button className="primary" disabled={crypto.busy||!newLabel.trim()}>{t("rename")}</button><button type="button" className="secondary" onClick={()=>setRenameID("")}>{t("cancel")}</button></div></form>}
+                {revokeID===d.id&&<form className="form" onSubmit={async e=>{e.preventDefault();if(await crypto.revoke(d,revokePassword))setRevokeID("");setRevokePassword("");}}><p className="muted">{t("confirmRevoke")}</p><label>{t("password")}<input type="password" autoComplete="current-password" value={revokePassword} onChange={e=>setRevokePassword(e.target.value)} required maxLength={256}/></label><div className="row wrap-actions"><button className="danger" disabled={crypto.busy||!revokePassword}>{t("revoke")}</button><button type="button" className="secondary" onClick={()=>{setRevokeID("");setRevokePassword("");}}>{t("cancel")}</button></div></form>}
                 {verifyID === d.id && (
                   <form
                     className="form"
