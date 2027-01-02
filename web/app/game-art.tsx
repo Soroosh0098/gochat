@@ -1,6 +1,6 @@
 "use client";
 /** Original lightweight game illustrations. Every path is local SVG; no art requests. */
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 const shapes: Record<string, string> = {
   S: "M26 3C20 11 5 19 5 30c0 12 13 16 21 7 8 9 21 5 21-7C47 19 32 11 26 3ZM22 34c0 9-4 13-9 16h26c-5-3-9-7-9-16Z",
@@ -581,7 +581,7 @@ export function GameArtIcon({ kind }: { kind: string }) {
             />
             <path d="M-7 0H7" stroke="#6e5c4c" />
             {[-4, 4].flatMap((x) =>
-              [-10, -5].map((y) => dot(x, y, 1.8, "#393139",x*100+y)),
+              [-10, -5].map((y) => dot(x, y, 1.8, "#393139", x * 100 + y)),
             )}
             {dot(-4, 7, 1.9, "#393139")}
             {dot(4, 12, 1.9, "#393139")}
@@ -733,4 +733,93 @@ export function GameArtIcon({ kind }: { kind: string }) {
 }
 
 /** Original raised X/O tokens, rendered with layered highlights. */
-export function TicToken({seat}:{seat:number}){const cross=seat===0;const path="M19 19L45 45M45 19L19 45";return <svg viewBox="0 0 64 64" className="tic-physical-token" aria-hidden="true"><g transform="translate(0 3)" stroke="#513827" strokeWidth="11" fill="none" strokeLinecap="round">{cross?<path d={path}/>:<circle cx="32" cy="32" r="18"/>}</g><g stroke={cross?"#216d80":"#b65b42"} strokeWidth="10" fill="none" strokeLinecap="round">{cross?<path d={path}/>:<circle cx="32" cy="32" r="18"/>}</g><g transform="translate(-1 -2)" stroke={cross?"#83ccce":"#efb081"} strokeOpacity=".8" strokeWidth="2" fill="none" strokeLinecap="round">{cross?<path d={path}/>:<circle cx="32" cy="32" r="18"/>}</g></svg>}
+export function TicToken({ seat }: { seat: number }) {
+  const cross = seat === 0;
+  const path = "M19 19L45 45M45 19L19 45";
+  return (
+    <svg viewBox="0 0 64 64" className="tic-physical-token" aria-hidden="true">
+      <g
+        transform="translate(0 3)"
+        stroke="#513827"
+        strokeWidth="11"
+        fill="none"
+        strokeLinecap="round"
+      >
+        {cross ? <path d={path} /> : <circle cx="32" cy="32" r="18" />}
+      </g>
+      <g
+        stroke={cross ? "#216d80" : "#b65b42"}
+        strokeWidth="10"
+        fill="none"
+        strokeLinecap="round"
+      >
+        {cross ? <path d={path} /> : <circle cx="32" cy="32" r="18" />}
+      </g>
+      <g
+        transform="translate(-1 -2)"
+        stroke={cross ? "#83ccce" : "#efb081"}
+        strokeOpacity=".8"
+        strokeWidth="2"
+        fill="none"
+        strokeLinecap="round"
+      >
+        {cross ? <path d={path} /> : <circle cx="32" cy="32" r="18" />}
+      </g>
+    </svg>
+  );
+}
+
+/** The visible artwork remains circular even when the responsive hit area is narrower. */
+export function ConnectCellArt({ seat }: { seat: number }) {
+  const gradient = useId();
+  const empty = seat < 0;
+  const colors = empty
+    ? ["#09172e", "#173e64", "#476b9a"]
+    : seat === 0
+      ? ["#fff4af", "#eab13a", "#b06a15"]
+      : ["#ffad94", "#d84543", "#92232f"];
+  return (
+    <svg
+      className={empty ? "connect-hole-art" : "connect-disc-art"}
+      viewBox="0 0 64 64"
+      preserveAspectRatio="xMidYMid meet"
+      aria-hidden="true"
+    >
+      <defs>
+        <radialGradient id={gradient} cx="34%" cy="28%" r="74%">
+          <stop offset="0" stopColor={colors[0]} />
+          <stop offset=".68" stopColor={colors[1]} />
+          <stop offset="1" stopColor={colors[2]} />
+        </radialGradient>
+      </defs>
+      <circle
+        className={empty ? "hole-solid" : "disc-solid"}
+        cx="32"
+        cy="32"
+        r="29"
+        fill={`url(#${gradient})`}
+        stroke={empty ? "#7695b7" : "#0006"}
+        strokeWidth="1.5"
+      />
+      {!empty && (
+        <>
+          <circle
+            cx="32"
+            cy="32"
+            r="22.5"
+            fill="none"
+            stroke="#fff5"
+            strokeWidth="2"
+          />
+          <path
+            d="M14 24a21 21 0 0 1 17-11"
+            fill="none"
+            stroke="#fff8"
+            strokeLinecap="round"
+            strokeWidth="3"
+          />
+        </>
+      )}
+    </svg>
+  );
+}

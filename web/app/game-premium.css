@@ -299,9 +299,22 @@
 /* Filled Connect Four holes retain their exact geometry. A disc is a painted
    overlay, not a grid sizing contribution; the last row stays on-screen. */
 .game-center-playing .connect-board .grid-cells {aspect-ratio:auto;grid-template-rows:none;grid-auto-rows:auto;}
-.game-center-playing .connect-board .grid-cell {position:relative;min-width:0;min-height:0;padding:0;width:100%;height:auto;aspect-ratio:1;align-self:start;container-type:size;}
+.game-center-playing .connect-board .grid-cell {position:relative;min-width:0;min-height:0;padding:0;width:100%;height:auto;aspect-ratio:1;align-self:start;}
 .game-center-playing .connect-board .physical-disc {position:absolute;inset:0;width:100%;height:100%;aspect-ratio:1;box-sizing:border-box;}
-@supports (width:1cqh){.game-center-playing .connect-board .physical-disc {inset:auto;top:50%;left:50%;width:min(100cqw,100cqh);height:min(100cqw,100cqh);translate:-50% -50%;}}
+
+.game-center-playing .connect-board .grid-cell,
+.game-center-playing .connect-board .grid-cell.filled,
+.game-center-playing .connect-board .grid-cell .physical-disc {
+ background:transparent!important;box-shadow:none!important;border:0!important;
+}
+.game-center-playing .connect-board .connect-hole-art,
+.game-center-playing .connect-board .connect-disc-art {
+ position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;
+}
+.game-center-playing .connect-board .physical-disc {filter:drop-shadow(0 2px 2px #0005);}
+.game-center-playing .connect-board .won-cell .disc-solid {stroke:#5eead4;stroke-width:3;}
+.game-center-playing .connect-board .ghost-cell .hole-solid {stroke:#f9d56e;stroke-width:2.5;}
+
 @media (min-width:650px) and (orientation:landscape) and (max-height:520px){
  .game-center-full .game-content-playing .grid-game.connect-board {max-width:min(520px,calc((100dvh - 150px)*1.12));}
 }

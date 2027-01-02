@@ -9,7 +9,7 @@ import {QuizBoard, ScattergoriesBoard} from "./round-games";
 import "./game-interactive.css";
 import "./game-fullscreen.css";
 import "./game-premium.css";
-import { GameArtIcon, CardFaceArt, TicToken } from "./game-art";
+import { GameArtIcon, CardFaceArt, TicToken, ConnectCellArt } from "./game-art";
 import { GameCompetition } from "./game-competition";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -883,7 +883,7 @@ function GridBoard({
                 if (action) move(action);
               }}
             >
-              {cell >= 0 && (
+              {cell >= 0 ? (
                 <span
                   key={v.last === i ? room.revision : 0}
                   className="physical-disc"
@@ -891,9 +891,9 @@ function GridBoard({
                     { "--fall": Math.floor(i / w) + 1 } as React.CSSProperties
                   }
                 >
-                  {piece}
+                  <ConnectCellArt seat={cell} />
                 </span>
-              )}
+              ) : <ConnectCellArt seat={-1} />}
             </button>
           ) : (
             <button

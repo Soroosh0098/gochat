@@ -107,10 +107,10 @@ with sync_playwright() as pw:
         document.querySelectorAll('.connect-board .grid-cell').length===42;
     }""",timeout=5000)
     board_rect=page.locator(".grid-cells").bounding_box()
-    disc_rect=page.locator(".physical-disc").first.bounding_box()
+    disc_rect=page.locator(".physical-disc .disc-solid").first.bounding_box()
     assert board_rect and board_rect['y']+board_rect['height']<=392,board_rect
     assert disc_rect and abs(disc_rect['width']-disc_rect['height'])<=3,disc_rect
-    hole=page.locator('.connect-board .grid-cell').first.bounding_box()
+    hole=page.locator('.connect-board .hole-solid').first.bounding_box()
     assert hole and abs(hole['width']-hole['height'])<=3,hole
     page.set_viewport_size(old_viewport)
     close_all(2);pages[1].reload();pages[1].locator(".chat-row").filter(has_text="Game Night").click()
