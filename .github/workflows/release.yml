@@ -2,6 +2,7 @@ name: Build versioned GoChat release
 on:
   push:
     tags: ['v*.*.*']
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -13,15 +14,69 @@ on:
         required: true
         type: boolean
         default: false
-env:
-  RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
 permissions:
   contents: read
 jobs:
+  resolve:
+    # A main push is a release request only when explicitly marked. The target
+    # is its direct parent, with a successful CI run on that exact commit.
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/') || startsWith(github.event.head_commit.message, 'Publish GoChat ')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      source: ${{ steps.target.outputs.source }}
+      version: ${{ steps.target.outputs.version }}
+      publish: ${{ steps.target.outputs.publish }}
+      create_tag: ${{ steps.target.outputs.create_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: target
+        name: Resolve the exact release source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          REQUEST_VERSION: ${{ inputs.version }}
+          REQUEST_PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          source="$GITHUB_SHA"
+          version="$GITHUB_REF_NAME"
+          publish=false
+          create_tag=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            version="$REQUEST_VERSION"
+            publish="$REQUEST_PUBLISH"
+            create_tag=true
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            [[ "$COMMIT_MESSAGE" =~ ^Publish\ GoChat\ (v[0-9]+\.[0-9]+\.[0-9]+)\ from\ ([0-9a-f]{40})$ ]]
+            version="${BASH_REMATCH[1]}"
+            source="${BASH_REMATCH[2]}"
+            [[ "$(git rev-parse HEAD^)" == "$source" ]]
+            # The marker must be empty or solely change release automation.
+            [[ -z "$(git diff --name-only "$source" HEAD -- . ':!.github/workflows/release.yml')" ]]
+            gh api --method GET "repos/$GH_REPO/actions/runs" -f head_sha="$source" -f event=push --jq '.workflow_runs' | jq -e --arg sha "$source" 'any(.[]; .name == "CI" and .head_branch == "main" and .head_sha == $sha and .conclusion == "success")' >/dev/null
+            publish=true
+            create_tag=true
+          fi
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$source" =~ ^[0-9a-f]{40}$ ]]
+          printf 'source=%s\nversion=%s\npublish=%s\ncreate_tag=%s\n' "$source" "$version" "$publish" "$create_tag" >> "$GITHUB_OUTPUT"
   package:
+    needs: resolve
+    env:
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.source }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -76,7 +131,7 @@ jobs:
           path: dist/release/
           if-no-files-found: error
   release:
-    needs: package
+    needs: [resolve, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -89,7 +144,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+          PUBLISH: ${{ needs.resolve.outputs.publish }}
+          CREATE_TAG: ${{ needs.resolve.outputs.create_tag }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -100,13 +158,13 @@ jobs:
             exit 0
           fi
           args=(--prerelease --title "GoChat $RELEASE_VERSION")
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+          if [[ "$CREATE_TAG" == "true" ]]; then
             # The tag and all assets refer to the exact source built above.
             if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_VERSION" >/dev/null 2>&1; then
               echo "Tag $RELEASE_VERSION exists already; use its tag workflow instead."
               exit 1
             fi
-            args+=(--target "$GITHUB_SHA")
+            args+=(--target "$SOURCE_SHA")
           else
             args+=(--verify-tag)
           fi
