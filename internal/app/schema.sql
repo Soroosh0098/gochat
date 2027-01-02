@@ -195,3 +195,52 @@ CREATE TABLE IF NOT EXISTS game_room_options (
  allow_spectators INTEGER NOT NULL DEFAULT 0 CHECK(allow_spectators IN (0,1)),
  rematch_of TEXT UNIQUE REFERENCES game_rooms(id) ON DELETE SET NULL
 );
+-- v1.3 user-scoped chat organization and notifications.
+CREATE TABLE IF NOT EXISTS member_chat_preferences (
+ conversation_id TEXT NOT NULL, user_id TEXT NOT NULL,
+ folder TEXT NOT NULL DEFAULT '' CHECK(length(folder)<=48),
+ archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+ notifications TEXT NOT NULL DEFAULT 'all' CHECK(notifications IN ('all','mentions','none')),
+ PRIMARY KEY(conversation_id,user_id),
+ FOREIGN KEY(conversation_id,user_id) REFERENCES members(conversation_id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS member_chat_preferences_idx ON member_chat_preferences(user_id,archived,folder);
+-- Scheduled plain messages are private drafts; deletion/leave cascades before sending.
+CREATE TABLE IF NOT EXISTS scheduled_messages (
+ conversation_id TEXT NOT NULL, user_id TEXT NOT NULL, client_id TEXT NOT NULL,
+ body TEXT NOT NULL, due_at INTEGER NOT NULL, created_at INTEGER NOT NULL,
+ PRIMARY KEY(conversation_id,user_id,client_id),
+ FOREIGN KEY(conversation_id,user_id) REFERENCES members(conversation_id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS scheduled_messages_due ON scheduled_messages(due_at);
+-- Poll events are ordinary-chat records and never written in encrypted chats.
+CREATE TABLE IF NOT EXISTS message_polls (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ options TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0 CHECK(closed IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS poll_votes (
+ message_id INTEGER NOT NULL REFERENCES message_polls(message_id) ON DELETE CASCADE,
+ voter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ choice INTEGER NOT NULL CHECK(choice BETWEEN 0 AND 7),
+ PRIMARY KEY(message_id,voter_id)
+);
+-- Mentions are parsed only for ordinary messages; encrypted metadata is untouched.
+CREATE TABLE IF NOT EXISTS message_mentions (
+ message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ PRIMARY KEY(message_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS message_mentions_user ON message_mentions(user_id,message_id);
+-- Delivery receipts make scheduled POST retries idempotent even after dispatch.
+CREATE TABLE IF NOT EXISTS scheduled_message_receipts (
+ conversation_id TEXT NOT NULL, user_id TEXT NOT NULL, client_id TEXT NOT NULL,
+ body_hash TEXT NOT NULL, due_at INTEGER NOT NULL, created_at INTEGER NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('queued','sent','canceled','blocked')),
+ completed_at INTEGER,
+ message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+ PRIMARY KEY(conversation_id,user_id,client_id),
+ FOREIGN KEY(conversation_id,user_id) REFERENCES members(conversation_id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS scheduled_receipts_completed ON scheduled_message_receipts(completed_at);
+
+CREATE INDEX IF NOT EXISTS scheduled_receipts_user ON scheduled_message_receipts(user_id,status);

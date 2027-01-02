@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"time"
 )
 
 // Clearing only for oneself records a durable per-member high-water mark,
@@ -74,6 +75,12 @@ func (a *App) deleteChat(w http.ResponseWriter, r *http.Request, u User, _ strin
     ON CONFLICT(conversation_id,user_id) DO UPDATE SET through=max(through,excluded.through),hidden=1`, id, u.ID, id)
 		if err == nil {
 			_, err = tx.Exec("DELETE FROM resumable_uploads WHERE conversation_id=? AND user_id=?", id, u.ID)
+		}
+		if err == nil {
+			_, err = tx.Exec("UPDATE scheduled_message_receipts SET status='canceled',completed_at=? WHERE conversation_id=? AND user_id=? AND status='queued'", time.Now().UnixMilli(), id, u.ID)
+		}
+		if err == nil {
+			_, err = tx.Exec("DELETE FROM scheduled_messages WHERE conversation_id=? AND user_id=?", id, u.ID)
 		}
 		if err == nil {
 			_, err = tx.Exec("INSERT INTO conversation_revisions(conversation_id,revision) VALUES(?,1) ON CONFLICT(conversation_id) DO UPDATE SET revision=revision+1", id)

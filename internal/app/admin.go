@@ -193,9 +193,19 @@ func (a *App) adminUserAction(w http.ResponseWriter, r *http.Request, u User, _ 
 		fail(w, 403, "forbidden")
 		return
 	}
+	var voteChats []string
 	switch input.Action {
 	case "disable":
 		_, err = tx.Exec("INSERT INTO account_state(user_id,disabled_at) VALUES(?,?) ON CONFLICT DO NOTHING", target, time.Now().UnixMilli())
+		if err == nil {
+			_, err = tx.Exec("UPDATE scheduled_message_receipts SET status='blocked',completed_at=? WHERE user_id=? AND status='queued'", time.Now().UnixMilli(), target)
+		}
+		if err == nil {
+			_, err = tx.Exec("DELETE FROM scheduled_messages WHERE user_id=?", target)
+		}
+		if err == nil {
+			voteChats, err = invalidateOpenPollVotes(tx, target, "")
+		}
 		if err == nil {
 			_, err = tx.Exec("DELETE FROM sessions WHERE user_id=?", target)
 		}
@@ -220,6 +230,9 @@ func (a *App) adminUserAction(w http.ResponseWriter, r *http.Request, u User, _ 
 		return
 	}
 	a.hub.notify(target)
+	for _, chat := range voteChats {
+		a.notifyMembers(r.Context(), chat)
+	}
 	reply(w, 200, map[string]bool{"ok": true})
 }
 

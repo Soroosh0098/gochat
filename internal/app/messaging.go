@@ -10,7 +10,7 @@ func (a *App) listPins(w http.ResponseWriter, r *http.Request, u User, _ string)
 	if !a.member(w, r, u, id) {
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), messageSelect+` JOIN conversation_pins p ON p.message_id=m.id AND p.conversation_id=m.conversation_id WHERE m.conversation_id=? AND COALESCE(d.deleted_at,0)=0 AND EXISTS(SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0)) ORDER BY p.pinned_at DESC,m.id DESC LIMIT 20`, u.ID, u.ID, u.ID, id, u.ID)
+	rows, err := a.db.QueryContext(r.Context(), messageSelect+` JOIN conversation_pins p ON p.message_id=m.id AND p.conversation_id=m.conversation_id WHERE m.conversation_id=? AND COALESCE(d.deleted_at,0)=0 AND EXISTS(SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0)) ORDER BY p.pinned_at DESC,m.id DESC LIMIT 20`, u.ID, u.ID, u.ID, u.ID, u.ID, id, u.ID)
 	if err != nil {
 		a.internal(w, err)
 		return

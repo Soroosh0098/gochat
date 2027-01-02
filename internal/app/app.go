@@ -122,8 +122,9 @@ func Open(cfg Config) (*App, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.bgCancel = cancel
 	a.bgCtx = ctx
-	a.bg.Add(1)
+	a.bg.Add(2)
 	go a.maintenance(ctx)
+	go a.scheduledLoop(ctx)
 	success = true
 	return a, nil
 }
@@ -169,6 +170,15 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("POST /api/v1/invites", a.auth(a.invite))
 	m.HandleFunc("GET /api/v1/users", a.auth(a.users))
 	m.HandleFunc("GET /api/v1/chats", a.auth(a.chats))
+	m.HandleFunc("GET /api/v1/chat-folders", a.auth(a.listChatFolders))
+	m.HandleFunc("GET /api/v1/chat-notifications", a.auth(a.notificationCursor))
+	m.HandleFunc("POST /api/v1/chats/{id}/preferences", a.auth(a.setChatPreferences))
+	m.HandleFunc("GET /api/v1/chats/{id}/scheduled", a.auth(a.listScheduledMessages))
+	m.HandleFunc("POST /api/v1/chats/{id}/scheduled", a.auth(a.scheduleMessage))
+	m.HandleFunc("POST /api/v1/chats/{id}/scheduled/{client}/cancel", a.auth(a.cancelScheduledMessage))
+	m.HandleFunc("GET /api/v1/chats/{id}/polls", a.auth(a.listPolls))
+	m.HandleFunc("POST /api/v1/chats/{id}/polls", a.auth(a.createPoll))
+	m.HandleFunc("POST /api/v1/chats/{id}/polls/{message}/action", a.auth(a.pollAction))
 	m.HandleFunc("GET /api/v1/chats/presence", a.auth(a.getChatPresence))
 	m.HandleFunc("POST /api/v1/chats", a.auth(a.createChat))
 	m.HandleFunc("POST /api/v1/chats/{id}/delete", a.auth(a.deleteChat))

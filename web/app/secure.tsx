@@ -637,6 +637,7 @@ export function SecureContent({
   crypto,
   onVerify,
   onForward,
+  onSearchText,
   lowBandwidth=false,
 }: {
   lang: Lang;
@@ -645,6 +646,7 @@ export function SecureContent({
   crypto: CryptoState;
   onVerify: () => void;
   onForward?: (clear:ClearMessage)=>void;
+  onSearchText?:(chat:string,id:number,text:string|null)=>void;
   lowBandwidth?:boolean;
 }) {
   const t = (k: Key) => labels[lang][k],
@@ -689,6 +691,7 @@ export function SecureContent({
     let alive = true;
     const controller = new AbortController();
     setClear(null);
+    onSearchText?.(chat,meta.id,null);
     setError("");
     setBusy(false);
     if (
@@ -710,7 +713,7 @@ export function SecureContent({
         : Promise.reject(new Error("cancelled")),
     )
       .then((v) => {
-        if (alive) setClear(v);
+        if (alive) {setClear(v);onSearchText?.(chat,meta.id,[v.body,v.file?.name||""].filter(Boolean).join(" "));}
       })
       .catch((e) => {
         if (alive) setError((e as Error).message);
@@ -721,6 +724,7 @@ export function SecureContent({
     return () => {
       alive = false;
       controller.abort();
+      onSearchText?.(chat,meta.id,null);
     };
   }, [
     meta.id,

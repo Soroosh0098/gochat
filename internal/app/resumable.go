@@ -221,7 +221,7 @@ func (a *App) finishUpload(w http.ResponseWriter, r *http.Request, u User, hash 
 		return
 	}
 	if s.Complete {
-		m, e := scanMessage(a.db.QueryRowContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.sender_id=? AND m.client_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=? AND user_id=?),0)", u.ID, u.ID, u.ID, id, u.ID, cid, id, u.ID))
+		m, e := scanMessage(a.db.QueryRowContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.sender_id=? AND m.client_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=? AND user_id=?),0)", u.ID, u.ID, u.ID, u.ID, u.ID, id, u.ID, cid, id, u.ID))
 		if e == sql.ErrNoRows {
 			fail(w, 409, "chat_cleared")
 			return

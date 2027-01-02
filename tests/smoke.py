@@ -338,8 +338,8 @@ with sync_playwright() as pw:
     expect(q.get_by_role("button",name="Disable",exact=True)).to_be_visible()
     q.get_by_role("button",name="Disable",exact=True).click()
     expect(q.get_by_role("button",name="Enable",exact=True)).to_be_visible()
-    q.get_by_role("combobox").nth(1).select_option("fa")
-    q.get_by_role("combobox").nth(0).select_option("dark")
+    q.get_by_role("dialog").get_by_role("combobox",name="Language").select_option("fa")
+    q.get_by_role("dialog").get_by_role("combobox",name="ظاهر").select_option("dark")
     assert q.locator("html").get_attribute("dir")=="rtl"
     q.get_by_role("button",name="انصراف").click()
     assert q.evaluate("document.documentElement.scrollWidth <= innerWidth")

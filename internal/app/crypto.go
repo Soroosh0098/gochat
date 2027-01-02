@@ -525,7 +525,7 @@ func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ st
 		a.internal(w, err)
 		return
 	}
-	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, u.ID, existing))
+	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, u.ID, u.ID, u.ID, existing))
 	if err != nil {
 		a.internal(w, err)
 		return

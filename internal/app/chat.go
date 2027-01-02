@@ -24,27 +24,29 @@ type Person struct {
 	Name     string `json:"name"`
 }
 type Chat struct {
-	ID               string `json:"id"`
-	Kind             string `json:"kind"`
-	Title            string `json:"title"`
-	Preview          string `json:"preview"`
-	PreviewDeleted   bool   `json:"previewDeleted"`
-	PreviewKind      string `json:"previewKind,omitempty"`
-	Encrypted        bool   `json:"encrypted"`
-	UpdatedAt        int64  `json:"updatedAt"`
-	Unread           int    `json:"unread"`
-	ReadThrough      int64  `json:"readThrough"`
-	DeliveredThrough int64  `json:"deliveredThrough"`
-	Revision         int64  `json:"revision"`
-	LastMessageID    int64  `json:"lastMessageId"`
-	OnlineCount      int    `json:"onlineCount"`
-	FirstUnread      int64  `json:"firstUnread"`
-	PinnedCount      int    `json:"pinnedCount"`
-	CanPin           bool   `json:"canPin"`
+	ID               string          `json:"id"`
+	Kind             string          `json:"kind"`
+	Title            string          `json:"title"`
+	Preview          string          `json:"preview"`
+	PreviewDeleted   bool            `json:"previewDeleted"`
+	PreviewKind      string          `json:"previewKind,omitempty"`
+	Encrypted        bool            `json:"encrypted"`
+	UpdatedAt        int64           `json:"updatedAt"`
+	Unread           int             `json:"unread"`
+	ReadThrough      int64           `json:"readThrough"`
+	DeliveredThrough int64           `json:"deliveredThrough"`
+	Revision         int64           `json:"revision"`
+	LastMessageID    int64           `json:"lastMessageId"`
+	OnlineCount      int             `json:"onlineCount"`
+	FirstUnread      int64           `json:"firstUnread"`
+	PinnedCount      int             `json:"pinnedCount"`
+	CanPin           bool            `json:"canPin"`
+	Preferences      ChatPreferences `json:"preferences"`
 }
 type Message struct {
 	Forwarded      bool            `json:"forwarded,omitempty"`
 	Pinned         bool            `json:"pinned,omitempty"`
+	Poll           *Poll           `json:"poll,omitempty"`
 	ID             int64           `json:"id"`
 	SenderID       string          `json:"senderId"`
 	SenderName     string          `json:"senderName"`
@@ -123,6 +125,15 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	kind := r.URL.Query().Get("kind")
 	id := r.URL.Query().Get("id")
+	folder := strings.TrimSpace(r.URL.Query().Get("folder"))
+	archive := r.URL.Query().Get("archive")
+	if archive == "" {
+		archive = "0"
+	}
+	if utf8.RuneCountInString(folder) > 48 || (archive != "0" && archive != "1" && archive != "all") {
+		fail(w, 400, "invalid_input")
+		return
+	}
 	offset := 0
 	if s := r.URL.Query().Get("offset"); s != "" {
 		n, err := strconv.Atoi(s)
@@ -136,7 +147,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		fail(w, 400, "invalid_input")
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,delivered_through,revision,preview_deleted,preview_kind,encrypted,last_message_id,first_unread,pinned_count,can_pin) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
+	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,delivered_through,revision,preview_deleted,preview_kind,encrypted,last_message_id,first_unread,pinned_count,can_pin,folder,archived,notifications) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
  COALESCE((SELECT CASE WHEN x.body<>'' THEN x.body WHEN f.content IS NOT NULL THEN f.filename ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
  COALESCE((SELECT created_at FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0) ORDER BY id DESC LIMIT 1),c.created_at),
  (SELECT count(*) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>max(m.last_read,COALESCE(cc.through,0)) AND z.sender_id<>? AND COALESCE(d.deleted_at,0)=0),
@@ -149,10 +160,10 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
  COALESCE((SELECT max(id) FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0)),0),
  COALESCE((SELECT min(z.id) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>max(m.last_read,COALESCE(cc.through,0)) AND z.sender_id<>m.user_id AND COALESCE(d.deleted_at,0)=0),0),
  (SELECT count(*) FROM conversation_pins p LEFT JOIN message_details d ON d.message_id=p.message_id WHERE p.conversation_id=c.id AND p.message_id>COALESCE(cc.through,0) AND COALESCE(d.deleted_at,0)=0),
- (c.kind='direct' OR m.role='admin')
- FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? LEFT JOIN conversation_clears cc ON cc.conversation_id=c.id AND cc.user_id=m.user_id WHERE (COALESCE(cc.hidden,0)=0 OR EXISTS(SELECT 1 FROM messages z WHERE z.conversation_id=c.id AND z.id>cc.through)) AND (?='' OR c.id=?))
- SELECT * FROM listed WHERE (?='' OR kind=?) AND (?='' OR instr(lower(title || ' ' || preview),lower(?))>0)
- ORDER BY updated_at DESC,id LIMIT 100 OFFSET ?`, u.ID, u.ID, u.ID, id, id, kind, kind, q, q, offset)
+ (c.kind='direct' OR m.role='admin'), COALESCE(prefs.folder,''), COALESCE(prefs.archived,0), COALESCE(prefs.notifications,'all')
+ FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? LEFT JOIN conversation_clears cc ON cc.conversation_id=c.id AND cc.user_id=m.user_id LEFT JOIN member_chat_preferences prefs ON prefs.conversation_id=c.id AND prefs.user_id=m.user_id WHERE (COALESCE(cc.hidden,0)=0 OR EXISTS(SELECT 1 FROM messages z WHERE z.conversation_id=c.id AND z.id>cc.through)) AND (?='' OR c.id=?))
+ SELECT * FROM listed WHERE (?<>'' OR ((?='all' OR archived=CASE WHEN ?='1' THEN 1 ELSE 0 END) AND (?='' OR folder=?))) AND (?='' OR kind=?) AND (?='' OR instr(lower(title || ' ' || preview),lower(?))>0)
+ ORDER BY updated_at DESC,id LIMIT 100 OFFSET ?`, u.ID, u.ID, u.ID, id, id, id, archive, archive, folder, folder, kind, kind, q, q, offset)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -161,7 +172,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	out := []Chat{}
 	for rows.Next() {
 		var c Chat
-		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.DeliveredThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted, &c.LastMessageID, &c.FirstUnread, &c.PinnedCount, &c.CanPin); err != nil {
+		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.DeliveredThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted, &c.LastMessageID, &c.FirstUnread, &c.PinnedCount, &c.CanPin, &c.Preferences.Folder, &c.Preferences.Archived, &c.Preferences.Notifications); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -346,7 +357,12 @@ const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.clie
    'players',json(CASE WHEN gm.user_id IS NOT NULL THEN COALESCE((SELECT json_group_array(json_object(
      'name',gp.name,'accepted',json(CASE WHEN gp.accepted=1 THEN 'true' ELSE 'false' END))) FROM
      (SELECT gu.name,gpp.accepted FROM game_players gpp JOIN users gu ON gu.id=gpp.user_id WHERE gpp.game_id=gr.id ORDER BY gpp.seat) gp),'[]') ELSE '[]' END)
- ) ELSE '' END, EXISTS(SELECT 1 FROM message_forwards fw WHERE fw.message_id=m.id), EXISTS(SELECT 1 FROM conversation_pins pin WHERE pin.message_id=m.id)
+ ) ELSE '' END, EXISTS(SELECT 1 FROM message_forwards fw WHERE fw.message_id=m.id), EXISTS(SELECT 1 FROM conversation_pins pin WHERE pin.message_id=m.id),
+ CASE WHEN mp.message_id IS NOT NULL AND COALESCE(d.deleted_at,0)=0 THEN json_object(
+ 'messageId',m.id,'question',m.body,'options',json(mp.options),
+ 'counts',json(COALESCE((SELECT json_group_array(n) FROM (SELECT (SELECT count(*) FROM poll_votes pv2 WHERE pv2.message_id=m.id AND pv2.choice=CAST(opt.key AS INTEGER) AND (mp.closed=1 OR (EXISTS(SELECT 1 FROM members pm WHERE pm.conversation_id=m.conversation_id AND pm.user_id=pv2.voter_id) AND NOT EXISTS(SELECT 1 FROM account_state WHERE user_id=pv2.voter_id)))) n FROM json_each(mp.options) opt ORDER BY CAST(opt.key AS INTEGER))),'[]')),
+ 'myChoice',COALESCE(pv.choice,-1),'closed',json(CASE WHEN mp.closed=1 THEN 'true' ELSE 'false' END),'canClose',json(CASE WHEN m.sender_id=? THEN 'true' ELSE 'false' END)
+ ) ELSE '' END
  FROM messages m JOIN users u ON u.id=m.sender_id
  LEFT JOIN message_details d ON d.message_id=m.id
  LEFT JOIN messages parent ON parent.id=d.reply_to AND parent.conversation_id=m.conversation_id AND parent.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=m.conversation_id AND user_id=?),0)
@@ -358,7 +374,9 @@ const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.clie
  LEFT JOIN game_invitation_messages gi ON gi.message_id=m.id
  LEFT JOIN game_rooms gr ON gr.id=gi.game_id AND gr.conversation_id=m.conversation_id
  LEFT JOIN game_room_options go ON go.game_id=gr.id
- LEFT JOIN game_players gm ON gm.game_id=gr.id AND gm.user_id=?`
+ LEFT JOIN game_players gm ON gm.game_id=gr.id AND gm.user_id=?
+ LEFT JOIN message_polls mp ON mp.message_id=m.id
+ LEFT JOIN poll_votes pv ON pv.message_id=m.id AND pv.voter_id=?`
 
 type Reaction struct {
 	Emoji string `json:"emoji"`
@@ -370,8 +388,8 @@ type scanner interface{ Scan(...any) error }
 func scanMessage(row scanner) (Message, error) {
 	var m Message
 	var replyDeleted int64
-	var reactions, attachment, gameInvite string
-	err := row.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID, &m.ReplyTo, &m.ReplyBody, &m.ReplyName, &replyDeleted, &m.EditedAt, &m.DeletedAt, &reactions, &attachment, &m.Secure, &m.SenderDeviceID, &m.EncryptedBytes, &gameInvite, &m.Forwarded, &m.Pinned)
+	var reactions, attachment, gameInvite, poll string
+	err := row.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID, &m.ReplyTo, &m.ReplyBody, &m.ReplyName, &replyDeleted, &m.EditedAt, &m.DeletedAt, &reactions, &attachment, &m.Secure, &m.SenderDeviceID, &m.EncryptedBytes, &gameInvite, &m.Forwarded, &m.Pinned, &poll)
 	if err != nil {
 		return m, err
 	}
@@ -383,6 +401,9 @@ func scanMessage(row scanner) (Message, error) {
 	}
 	if err == nil && gameInvite != "" {
 		err = json.Unmarshal([]byte(gameInvite), &m.GameInvite)
+	}
+	if err == nil && poll != "" {
+		err = json.Unmarshal([]byte(poll), &m.Poll)
 	}
 	return m, err
 }
@@ -410,6 +431,17 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User, _ string)
 		fail(w, 400, "invalid_input")
 		return
 	}
+	if q != "" {
+		secure, e := exists(r.Context(), a.db, "SELECT 1 FROM conversation_security WHERE conversation_id=?", id)
+		if e != nil {
+			a.internal(w, e)
+			return
+		}
+		if secure {
+			fail(w, 409, "encrypted_action_unavailable")
+			return
+		}
+	}
 	scope := " AND EXISTS (SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0))"
 	if after != "" {
 		n, e := strconv.ParseInt(after, 10, 64)
@@ -417,9 +449,9 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User, _ string)
 			fail(w, 400, "invalid_input")
 			return
 		}
-		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id>?"+scope+" ORDER BY m.id ASC LIMIT 100", u.ID, u.ID, u.ID, id, n, u.ID)
+		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id>?"+scope+" ORDER BY m.id ASC LIMIT 100", u.ID, u.ID, u.ID, u.ID, u.ID, id, n, u.ID)
 	} else {
-		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id<?"+scope+" AND (?='' OR (COALESCE(d.deleted_at,0)=0 AND (instr(lower(m.body),lower(?))>0 OR (f.content IS NOT NULL AND instr(lower(f.filename),lower(?))>0)))) ORDER BY m.id DESC LIMIT 100", u.ID, u.ID, u.ID, id, before, u.ID, q, q, q)
+		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id<?"+scope+" AND (?='' OR (COALESCE(d.deleted_at,0)=0 AND (instr(lower(m.body),lower(?))>0 OR (f.content IS NOT NULL AND instr(lower(f.filename),lower(?))>0)))) ORDER BY m.id DESC LIMIT 100", u.ID, u.ID, u.ID, u.ID, u.ID, id, before, u.ID, q, q, q)
 	}
 	if err != nil {
 		a.internal(w, err)
@@ -496,12 +528,19 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 		fail(w, 409, "encryption_required")
 		return
 	}
+	if reserved, e := scheduledIDReserved(tx, id, u.ID, v.ClientID); e != nil {
+		a.internal(w, e)
+		return
+	} else if reserved {
+		fail(w, 409, "client_id_conflict")
+		return
+	}
 	// An idempotent retry may arrive after an edit or deletion. Compare the original hash.
 	var existing int64
 	var original, current, previousFileHash, previousFileName, previousFileKind string
 	var originalReply int64
-	var originalForwarded bool
-	err = tx.QueryRow(`SELECT m.id,COALESCE(d.original_hash,''),m.body,COALESCE(d.reply_to,0),COALESCE(f.digest,''),COALESCE(f.filename,''),COALESCE(f.kind,''),EXISTS(SELECT 1 FROM message_forwards fw WHERE fw.message_id=m.id) FROM messages m LEFT JOIN message_details d ON d.message_id=m.id LEFT JOIN message_attachments f ON f.message_id=m.id WHERE m.conversation_id=? AND m.sender_id=? AND m.client_id=?`, id, u.ID, v.ClientID).Scan(&existing, &original, &current, &originalReply, &previousFileHash, &previousFileName, &previousFileKind, &originalForwarded)
+	var originalForwarded, originalPoll bool
+	err = tx.QueryRow(`SELECT m.id,COALESCE(d.original_hash,''),m.body,COALESCE(d.reply_to,0),COALESCE(f.digest,''),COALESCE(f.filename,''),COALESCE(f.kind,''),EXISTS(SELECT 1 FROM message_forwards fw WHERE fw.message_id=m.id),EXISTS(SELECT 1 FROM message_polls p WHERE p.message_id=m.id) FROM messages m LEFT JOIN message_details d ON d.message_id=m.id LEFT JOIN message_attachments f ON f.message_id=m.id WHERE m.conversation_id=? AND m.sender_id=? AND m.client_id=?`, id, u.ID, v.ClientID).Scan(&existing, &original, &current, &originalReply, &previousFileHash, &previousFileName, &previousFileKind, &originalForwarded, &originalPoll)
 	if err == nil {
 		var through int64
 		if err = tx.QueryRow("SELECT COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=? AND user_id=?),0)", id, u.ID).Scan(&through); err != nil {
@@ -516,7 +555,7 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 			original = bodyHash(current)
 		}
 		fileConflict := (file == nil && previousFileHash != "") || (file != nil && (file.hash != previousFileHash || file.Name != previousFileName || file.Kind != previousFileKind))
-		if original != bodyHash(v.Body) || originalReply != v.ReplyTo || originalForwarded != v.Forwarded || fileConflict {
+		if originalPoll || original != bodyHash(v.Body) || originalReply != v.ReplyTo || originalForwarded != v.Forwarded || fileConflict {
 			fail(w, 409, "client_id_conflict")
 			return
 		}
@@ -546,6 +585,10 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 			return
 		}
 		if _, e = tx.Exec("INSERT INTO message_details(message_id,reply_to,original_hash) VALUES(?,?,?)", existing, parent, bodyHash(v.Body)); e != nil {
+			a.internal(w, e)
+			return
+		}
+		if e = syncMentions(tx, id, existing, v.Body); e != nil {
 			a.internal(w, e)
 			return
 		}
@@ -589,7 +632,7 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 		a.internal(w, err)
 		return
 	}
-	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, u.ID, existing))
+	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, u.ID, u.ID, u.ID, existing))
 	if err != nil {
 		a.internal(w, err)
 		return

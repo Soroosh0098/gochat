@@ -1,6 +1,7 @@
 package app
 
 import (
+	"database/sql"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,8 +33,8 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 	defer tx.Rollback()
 	var sender, body string
 	var deleted int64
-	var hasFile, secure, gameEvent bool
-	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0),EXISTS(SELECT 1 FROM message_attachments f WHERE f.message_id=m.id AND f.content IS NOT NULL),EXISTS(SELECT 1 FROM message_ciphertexts e WHERE e.message_id=m.id),EXISTS(SELECT 1 FROM game_invitation_messages gi WHERE gi.message_id=m.id) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted, &hasFile, &secure, &gameEvent)
+	var hasFile, secure, gameEvent, pollEvent bool
+	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0),EXISTS(SELECT 1 FROM message_attachments f WHERE f.message_id=m.id AND f.content IS NOT NULL),EXISTS(SELECT 1 FROM message_ciphertexts e WHERE e.message_id=m.id),EXISTS(SELECT 1 FROM game_invitation_messages gi WHERE gi.message_id=m.id),EXISTS(SELECT 1 FROM message_polls p WHERE p.message_id=m.id) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted, &hasFile, &secure, &gameEvent, &pollEvent)
 	if checkRow(err) {
 		fail(w, 404, "not_found")
 		return
@@ -44,6 +45,10 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 	}
 	if gameEvent {
 		fail(w, 409, "game_event_read_only")
+		return
+	}
+	if pollEvent && v.Action == "edit" {
+		fail(w, 409, "poll_read_only")
 		return
 	}
 	if secure && v.Action != "delete" && v.Action != "pin" {
@@ -76,6 +81,9 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 				if _, err = tx.Exec("UPDATE messages SET body=? WHERE id=?", v.Body, mid); err == nil {
 					_, err = tx.Exec("UPDATE message_details SET edited_at=? WHERE message_id=?", time.Now().UnixMilli(), mid)
 				}
+				if err == nil {
+					err = syncMentions(tx, id, mid, v.Body)
+				}
 			} else {
 				if _, err = tx.Exec("UPDATE messages SET body='' WHERE id=?", mid); err == nil {
 					_, err = tx.Exec("UPDATE message_details SET deleted_at=? WHERE message_id=?", time.Now().UnixMilli(), mid)
@@ -91,6 +99,15 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 				}
 				if err == nil {
 					_, err = tx.Exec("DELETE FROM conversation_pins WHERE message_id=?", mid)
+				}
+				if err == nil {
+					_, err = tx.Exec("DELETE FROM message_mentions WHERE message_id=?", mid)
+				}
+				if err == nil {
+					_, err = tx.Exec("DELETE FROM poll_votes WHERE message_id=?", mid)
+				}
+				if err == nil {
+					_, err = tx.Exec("UPDATE message_polls SET options='[]',closed=1 WHERE message_id=?", mid)
 				}
 
 			}
@@ -151,7 +168,7 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 		a.internal(w, err)
 		return
 	}
-	msg, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, u.ID, mid))
+	msg, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, u.ID, u.ID, u.ID, mid))
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -274,7 +291,15 @@ func (a *App) changeMembers(w http.ResponseWriter, r *http.Request, u User, _ st
 		// New members may access group history, but must actually read it before a receipt is recorded.
 		_, err = tx.Exec("INSERT INTO members(conversation_id,user_id,role) VALUES(?,?,'member') ON CONFLICT DO NOTHING", id, target)
 	case "remove":
-		_, err = tx.Exec("DELETE FROM members WHERE conversation_id=? AND user_id=? AND role='member'", id, target)
+		var changed sql.Result
+		changed, err = tx.Exec("DELETE FROM members WHERE conversation_id=? AND user_id=? AND role='member'", id, target)
+		if err == nil {
+			var n int64
+			n, err = changed.RowsAffected()
+			if err == nil && n > 0 {
+				_, err = invalidateOpenPollVotes(tx, target, id)
+			}
+		}
 	default:
 		fail(w, 400, "invalid_input")
 		return

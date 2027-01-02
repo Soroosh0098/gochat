@@ -3,6 +3,7 @@ import {useBandwidth,type BandwidthMode} from "./network-mode";
 import {canOptimizeMedia,optimizeMedia} from "./media-optimize";
 import "./network-mode.css";
 import Admin from "./admin";
+import {ChatPreferencesPanel,ScheduledMessagesPanel,PollComposer,PollCard,type Poll,type ChatPreferences} from "./messaging-more";
 import "./presence.css";
 import { cancelResumable } from "./resumable";
 import { useAppVersion, AppVersionPanel, AppVersionLabel } from "./app-version";
@@ -69,6 +70,7 @@ import {
   Plus,
   Paperclip,
   Bell,
+  Folder, Archive, CalendarClock, ChartNoAxesColumn,
   Search,
   Send,
   Settings2,
@@ -105,8 +107,10 @@ type Chat = {
   revision: number;
   lastMessageId: number;
   onlineCount?: number;
+  preferences?:ChatPreferences;
 };
 type Msg = {
+  poll?:Poll;
   forwarded?:boolean;
   pinned?:boolean;
   id: number;
@@ -185,6 +189,7 @@ const words = {
     disable: "Disable",
     notifyDenied: "Notifications are blocked or unavailable in this browser.",
     newMessages: "You have new GoChat messages.",
+    chatPreferences:"Chat organization",folderFilter:"Filter by folder",allFolders:"All folders",archivedChats:"Archived chats",activeChats:"Active chats",scheduleMessage:"Schedule message",createPoll:"Create poll",poll_read_only:"Poll questions cannot be edited once published.",mentionPicker:"Mention a member",localSecureSearch:"Search only decrypted messages currently loaded on this device. Nothing is sent to the server.",localSearchMissing:"No matches among opened/decrypted messages.",folder_limit:"Maximum 20 folders.",scheduled_limit:"Schedule limit reached.",poll_closed:"Poll is closed.",already_delivered:"This scheduled message was already sent.",
 
     reply: "Reply",
     edit: "Edit message",
@@ -411,6 +416,7 @@ const words = {
     disable: "غیرفعال‌کردن",
     notifyDenied: "اعلان‌ها در این مرورگر مسدود یا غیرفعال هستند.",
     newMessages: "پیام جدیدی در گوچت دارید.",
+    chatPreferences:"سازماندهی گفتگو",folderFilter:"فیلتر پوشه",allFolders:"همه پوشه‌ها",archivedChats:"گفتگوهای بایگانی‌شده",activeChats:"گفتگوهای فعال",scheduleMessage:"زمان‌بندی پیام",createPoll:"ایجاد نظرسنجی",poll_read_only:"سؤال نظرسنجی پس از انتشار قابل ویرایش نیست.",mentionPicker:"اشاره به عضو گفتگو",localSecureSearch:"جستجو فقط در پیام‌های رمزگشایی‌شدهٔ همین صفحه و همین دستگاه است؛ چیزی به سرور ارسال نمی‌شود.",localSearchMissing:"در پیام‌های بازشده و رمزگشایی‌شده نتیجه‌ای نیست.",folder_limit:"حداکثر ۲۰ پوشه مجاز است.",scheduled_limit:"ظرفیت پیام‌های زمان‌بندی‌شده پر شده است.",poll_closed:"نظرسنجی بسته شده است.",already_delivered:"این پیام زمان‌بندی‌شده قبلاً ارسال شده است.",
 
     reply: "پاسخ",
     edit: "ویرایش پیام",
@@ -753,6 +759,7 @@ export default function Home() {
     [loadingOlder, setLoadingOlder] = useState(false),
     [hasOlder, setHasOlder] = useState(false),
     [historyDepth, setHistoryDepth] = useState(0);
+  const [folders,setFolders]=useState<string[]>([]),[folderFilter,setFolderFilter]=useState(""),[archiveFilter,setArchiveFilter]=useState<"0"|"1">("0");
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState<"all" | "group" | "direct">("all"),
     [drafts, setDrafts] = useState<Record<string, string>>({}),
@@ -774,7 +781,7 @@ export default function Home() {
     sealBusy = useRef(false);
   const closeAdmin = useCallback(() => setAdminOpen(false), []);
   const [modal, setModal] = useState<
-      "new" | "settings" | "search" | "members" | "deleteChat" | "forward" | "pins" | null
+      "new" | "settings" | "search" | "members" | "deleteChat" | "forward" | "pins" | "chatPreferences" | "scheduleMessage" | "createPoll" | null
     >(null),
     [people, setPeople] = useState<Person[]>([]),
     [selectedPeople, setSelectedPeople] = useState<Person[]>([]),
@@ -815,6 +822,8 @@ export default function Home() {
     [membersOnlineOnly, setMembersOnlineOnly] = useState(false),
     [addUsername, setAddUsername] = useState(""),
     [membersLoading, setMembersLoading] = useState(false);
+  const [secureIndex,setSecureIndex]=useState<Record<number,string>>({});
+  const [mentionToken,setMentionToken]=useState<{start:number;end:number;query:string}|null>(null),[mentionPeople,setMentionPeople]=useState<ChatMember[]>([]);
   const [pickedFile, setPickedFile] = useState<{
       file: File;
       kind: "file" | "voice";
@@ -835,7 +844,7 @@ export default function Home() {
   const localOwner = useRef(""),
     fileInput = useRef<HTMLInputElement>(null),
     uploadControllers = useRef(new Map<string, AbortController>()),
-    unreadSnapshot = useRef<Record<string, number> | null>(null),
+    notificationLatest = useRef<number|null>(null), notificationSeq=useRef(0),
     notifyRef = useRef(false),
     languageRef = useRef<Lang>("en");
   notifyRef.current = notifyEnabled;
@@ -847,8 +856,8 @@ export default function Home() {
   const presenceSeq = useRef(0);
   const modalRef = useRef(modal);
   modalRef.current = modal;
-  const listOptions = useRef({ page: chatPage, search, filter });
-  listOptions.current = { page: chatPage, search, filter };
+  const listOptions = useRef({ page: chatPage, search, filter,folderFilter,archiveFilter });
+  listOptions.current = { page: chatPage, search, filter,folderFilter,archiveFilter };
   const serverRevisions = useRef<Record<string, number>>({}),
     syncedRevision = useRef<Record<string, number>>({});
   const serverLatest = useRef<Record<string, number>>({}),
@@ -883,6 +892,13 @@ export default function Home() {
   const remainingSlots = 100 - visiblePending.length;
   const visibleMessages = remainingSlots ? messages.slice(-remainingSlots) : [];
   const activeSecure = !!active?.encrypted || knownSecure.current.has(selected);
+  const localResults=activeSecure&&messageQuery.trim()?visibleMessages.filter(m=>m.secure&&!m.deletedAt&&(secureIndex[m.id]||"").toLocaleLowerCase().includes(messageQuery.trim().toLocaleLowerCase())).map(m=>({...m,body:secureIndex[m.id]})): [];
+  const displaySearchResults=activeSecure?localResults:searchResults;
+  const onSearchText=useCallback((chat:string,id:number,text:string|null)=>{
+    if(activeUser.current?.id!==user?.id||selectedRef.current!==chat)return;
+    setSecureIndex(old=>{if(text===null){if(!(id in old))return old;const next={...old};delete next[id];return next;}if(old[id]===text)return old;return {...old,[id]:text};});
+  },[user?.id]);
+
   const deviceCrypto = useDeviceCrypto(
     secureContext ? user?.id || "" : "",
     secureContext && activeSecure ? selected : "",
@@ -897,7 +913,7 @@ export default function Home() {
     Object.fromEntries(
       Object.entries(v).filter(([id]) => !knownSecure.current.has(id)),
     );
-  const updateBlocked = Boolean(busy || (modal==="forward"&&!!forwardSource?.clear) || actBusy || recording || sealing || sending.length || storing.length || pickedFile || editing ||
+  const updateBlocked = Boolean(modal==="scheduleMessage"||modal==="createPoll"||modal==="chatPreferences"||busy || (modal==="forward"&&!!forwardSource?.clear) || actBusy || recording || sealing || sending.length || storing.length || pickedFile || editing ||
     Object.entries(drafts).some(([id, value]) => value.trim() && knownSecure.current.has(id)));
   const updateSnapshot = useRef({ blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending });
   updateSnapshot.current = { blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending };
@@ -947,7 +963,8 @@ export default function Home() {
       controller.abort();
     uploadControllers.current.clear();
     localOwner.current = "";
-    unreadSnapshot.current = null;
+    notificationLatest.current = null;notificationSeq.current++;
+    setSecureIndex({});setMentionToken(null);setMentionPeople([]);setMessageQuery("");setFolders([]);setFolderFilter("");setArchiveFilter("0");
     setLoadedLocal("");
     setStorageFailed(false);
     setPendingErrors({});
@@ -1015,7 +1032,8 @@ export default function Home() {
   const onAuth = useCallback((u: User) => {
     generation.current++;
     activeUser.current = u;
-    unreadSnapshot.current = null;
+    notificationLatest.current = null;notificationSeq.current++;
+    setSecureIndex({});setMentionToken(null);setMentionPeople([]);setMessageQuery("");setFolders([]);setFolderFilter("");setArchiveFilter("0");
     setUser(u);
     setScreen("chat");
     setForm({ username: "", name: "", password: "", token: "" });
@@ -1146,7 +1164,7 @@ export default function Home() {
     const gen = generation.current;
     const requestId = ++chatRefreshSeq.current;
     const opts = listOptions.current;
-    const params = new URLSearchParams({ offset: String(opts.page * 100), q: opts.search.trim(), kind: opts.filter === "all" ? "" : opts.filter });
+    const params = new URLSearchParams({ offset: String(opts.page * 100), q: opts.search.trim(), kind: opts.filter === "all" ? "" : opts.filter,folder:opts.folderFilter,archive:opts.archiveFilter });
     const started=performance.now();
     const load=async(route:string)=>{
       const cache=metadataCache.current.get(route);
@@ -1171,7 +1189,7 @@ export default function Home() {
         gen === generation.current &&
         activeUser.current &&
         requestId === chatRefreshSeq.current &&
-        opts.page === listOptions.current.page && opts.search === listOptions.current.search && opts.filter === listOptions.current.filter
+        opts.page === listOptions.current.page && opts.search === listOptions.current.search && opts.filter === listOptions.current.filter && opts.folderFilter===listOptions.current.folderFilter && opts.archiveFilter===listOptions.current.archiveFilter
       ) {
         setSyncLatency(old=>old?Math.round(old*.7+(performance.now()-started)*.3):Math.round(performance.now()-started));
         const all = selectedChat ? [...v, selectedChat] : v;
@@ -1179,40 +1197,6 @@ export default function Home() {
         chatsRef.current = v;
         setChats(v);
         if (selectedRef.current === id) setSelectedMetadata(selectedChat || null);
-        const oldUnread = unreadSnapshot.current;
-        unreadSnapshot.current = Object.fromEntries(
-          v.map((c) => [c.id, c.unread]),
-        );
-        if (
-          oldUnread &&
-          notifyRef.current &&
-          typeof Notification !== "undefined" &&
-          Notification.permission === "granted" &&
-          document.visibilityState === "hidden" &&
-          v.some((c) => c.id in oldUnread && c.unread > oldUnread[c.id])
-        ) {
-          const text = words[languageRef.current].newMessages;
-          void navigator.serviceWorker
-            ?.getRegistration()
-            .then((reg) => {
-              if (reg)
-                void reg
-                  .showNotification("GoChat", {
-                    body: text,
-                    tag: "gochat-unread",
-                    icon: "/icon-192.png",
-                  })
-                  .catch(() => {});
-              else
-                try {
-                  new Notification("GoChat", {
-                    body: text,
-                    tag: "gochat-unread",
-                  });
-                } catch {}
-            })
-            .catch(() => {});
-        }
         serverRevisions.current = Object.fromEntries(
           all.map((c) => [c.id, c.revision]),
         );
@@ -1221,6 +1205,7 @@ export default function Home() {
           id && selectedRef.current === id && !selectedChat
         ) {
           selectedRef.current = "";
+          setSecureIndex({});setMentionToken(null);setMentionPeople([]);setMessageQuery("");
           setSelected("");
           setMessages([]);
           setReplying(null);
@@ -1240,6 +1225,25 @@ export default function Home() {
       else if (gen === generation.current && requestId === chatRefreshSeq.current) clearPresence();
     }
   }, [reset, clearPresence]);
+  const refreshNotificationCursor=useCallback(async()=>{
+    if(!notifyRef.current||typeof Notification==="undefined"||Notification.permission!=="granted"||!activeUser.current){notificationLatest.current=null;return;}
+    const gen=generation.current,seq=++notificationSeq.current;
+    try{
+      const data=await api<{latest:number}>("chat-notifications");
+      if(gen!==generation.current||seq!==notificationSeq.current||!notifyRef.current)return;
+      const previous=notificationLatest.current;
+      notificationLatest.current=Math.max(previous||0,data.latest);
+      if(previous===null||data.latest<=previous||document.visibilityState!=="hidden")return;
+      const body=words[languageRef.current].newMessages;
+      try{const reg=await navigator.serviceWorker?.getRegistration();if(gen!==generation.current||!notifyRef.current)return;
+        if(reg)await reg.showNotification("GoChat",{body,tag:"gochat-unread",icon:"/icon-192.png"});
+        else new Notification("GoChat",{body,tag:"gochat-unread",icon:"/icon-192.png"});
+      }catch{}
+    }catch{}
+  },[]);
+  const refreshFolders=useCallback(async()=>{const gen=generation.current;try{const rows=await api<string[]>("chat-folders");if(gen===generation.current){setFolders(rows);setFolderFilter(f=>f&&!rows.includes(f)?"":f);}}catch{}},[]);
+  useEffect(()=>{if(user?.id)void refreshFolders();},[user?.id,refreshFolders]);
+  useEffect(()=>{if(notifyEnabled)void refreshNotificationCursor();else {notificationLatest.current=null;notificationSeq.current++;}},[notifyEnabled,refreshNotificationCursor]);
   const refreshPresence = useCallback(async () => {
     const gen = generation.current;
     const request = ++presenceSeq.current;
@@ -1265,7 +1269,7 @@ export default function Home() {
     setLoadingChats(true);
     const timer = setTimeout(() => { void refreshChats().finally(() => setLoadingChats(false)); }, 180);
     return () => clearTimeout(timer);
-  }, [user, chatPage, search, filter, refreshChats]);
+  }, [user, chatPage, search, filter, folderFilter, archiveFilter, refreshChats]);
   const fetchMessages = useCallback(
     async (id: string, navigate = false) => {
       const gen = generation.current;
@@ -1348,6 +1352,7 @@ export default function Home() {
         else if (selectedRef.current === id) {
           if ((e as Error).message === "not_found") {
             selectedRef.current = "";
+            setSecureIndex({});setMentionToken(null);setMentionPeople([]);setMessageQuery("");
             setSelected("");
             setMessages([]);
             setModal(null);
@@ -1382,6 +1387,7 @@ export default function Home() {
       refreshPending.current = true;
       try {
         await refreshChats();
+        void refreshNotificationCursor();
         if (modalRef.current === "members") void refreshPresence();
         if (selectedRef.current) await fetchMessages(selectedRef.current);
       } finally {
@@ -1456,12 +1462,13 @@ export default function Home() {
       window.removeEventListener("online",reconnect);
       socket?.close();
     };
-  }, [user, refreshChats, fetchMessages, refreshPresence]);
+  }, [user, refreshChats, fetchMessages, refreshPresence, refreshNotificationCursor]);
   const choose = useCallback(
     (id: string) => {
       messageRequest.current?.abort();
       messageRequest.current = null;
       selectedRef.current = id;
+      setSecureIndex({});setMentionToken(null);setMentionPeople([]);setMessageQuery("");setSearchResults([]);
       setUnreadAnchor(chatsRef.current.find(c=>c.id===id)?.firstUnread||0);setFocusID(0);setTypingPeople([]);setForwardSource(null);setPins([]);
       setSelectedMetadata(chatsRef.current.find((c) => c.id === id) || null);
       setPickedFile(null);
@@ -1494,6 +1501,7 @@ export default function Home() {
     messageRequest.current?.abort();
     messageRequest.current = null;
     selectedRef.current = "";
+    setSecureIndex({});setMentionToken(null);setMentionPeople([]);setMessageQuery("");
     setSelected("");
     setSelectedMetadata(null);
     setMessages([]);
@@ -1602,7 +1610,7 @@ export default function Home() {
     if(modal!=="forward"){setForwardSource(null);setForwardTarget(null);return;}
     let live=true;setForwardLoading(true);
     const timer=setTimeout(()=>{
-      api<Chat[]>("chats?q="+encodeURIComponent(forwardQuery)+"&offset="+(forwardPage*100)).then(v=>{if(live)setForwardTargets(v);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setForwardLoading(false);});
+      api<Chat[]>("chats?archive=all&q="+encodeURIComponent(forwardQuery)+"&offset="+(forwardPage*100)).then(v=>{if(live)setForwardTargets(v);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setForwardLoading(false);});
     },150);
     return()=>{live=false;clearTimeout(timer)};
   },[modal,forwardQuery,forwardPage]);
@@ -1819,6 +1827,7 @@ export default function Home() {
         }
       }
     }
+    setMentionToken(null);
     storingRef.current.add(item.clientId);
     setStoring((v) => [...v, item.clientId]);
     setReplying(null);
@@ -1908,7 +1917,7 @@ export default function Home() {
     setSearchResults([]);
     setSearchMore(false);
     setSearchBefore(0);
-    if (!messageQuery.trim()) {
+    if (activeSecure || !messageQuery.trim()) {
       setSearchLoading(false);
       return;
     }
@@ -1937,11 +1946,11 @@ export default function Home() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [modal, selected, messageQuery]);
+  }, [modal, selected, messageQuery,activeSecure]);
   const searchRequest = useRef({ chat: selected, q: messageQuery, modal });
   searchRequest.current = { chat: selected, q: messageQuery, modal };
   async function loadMoreSearch(newest = false) {
-    if (!selected || !searchResults.length) return;
+    if (activeSecure || !selected || !searchResults.length) return;
     const chat = selected,
       q = messageQuery.trim(),
       gen = generation.current;
@@ -1971,6 +1980,30 @@ export default function Home() {
     } finally {
       setSearchLoading(false);
     }
+  }
+  useEffect(()=>{
+    if(activeSecure||!selected||!mentionToken){setMentionPeople([]);return;}
+    const gen=generation.current,chat=selected;let live=true;
+    const timer=setTimeout(()=>{api<ChatMember[]>("chats/"+encodeURIComponent(chat)+"/members").then(rows=>{if(live&&gen===generation.current&&selectedRef.current===chat)setMentionPeople(rows.filter(m=>m.id!==activeUser.current?.id));}).catch(()=>{});},150);
+    return()=>{live=false;clearTimeout(timer);};
+  },[selected,activeSecure,!!mentionToken]);
+  function updateMention(text:string,caret:number){
+    if(activeSecure||editing){setMentionToken(null);return;}
+    const match=/(?:^|[^a-zA-Z0-9_.@-])@([a-zA-Z0-9_.-]{0,32})$/.exec(text.slice(0,caret));
+    if(match){setMentionToken({start:caret-match[1].length-1,end:caret,query:match[1].toLowerCase()});}else setMentionToken(null);
+  }
+  function insertMention(username:string){
+    if(!mentionToken||activeSecure||!selected)return;
+    const text=drafts[selected]||"",replacement="@"+username+" ";
+    setDrafts(v=>({...v,[selected]:text.slice(0,mentionToken.start)+replacement+text.slice(mentionToken.end)}));
+    const caret=mentionToken.start+replacement.length;setMentionToken(null);
+    requestAnimationFrame(()=>{composer.current?.focus();composer.current?.setSelectionRange(caret,caret);});
+  }
+  function afterPollChange(chat:string,owner:string,close=false){
+    if(activeUser.current?.id!==owner||selectedRef.current!==chat)return;
+    if(close)setModal(null);
+    delete syncedRevision.current[chat];
+    void refreshChats().then(()=>fetchMessages(chat,true));
   }
   async function loadMembers(chat: string) {
     const gen = generation.current;
@@ -2163,7 +2196,7 @@ export default function Home() {
   const shown = chats;
   const toggleLang = () => setLang(lang === "en" ? "fa" : "en");
   const modalTitle: Word =
-    modal === "forward" ? "forward" : modal==="pins" ? "pins" : modal === "deleteChat" ? "deleteChat" :
+    modal === "forward" ? "forward" : modal==="pins" ? "pins" : modal === "deleteChat" ? "deleteChat" : modal==="chatPreferences" ? "chatPreferences" : modal==="scheduleMessage" ? "scheduleMessage" : modal==="createPoll" ? "createPoll" :
     modal === "new"
       ? "newChat"
       : modal === "search"
@@ -2473,6 +2506,10 @@ export default function Home() {
             </button>
           ))}
         </div>
+        <div className="mm-chat-filters">
+          <label><Folder size={14}/><select aria-label={t("folderFilter")} value={folderFilter} onFocus={()=>void refreshFolders()} onChange={e=>{setFolderFilter(e.target.value);setChatPage(0);}}><option value="">{t("allFolders")}</option>{folders.map(f=><option key={f} value={f}>{f}</option>)}</select></label>
+          <button type="button" className={archiveFilter==="1"?"chosen":""} aria-pressed={archiveFilter==="1"} aria-label={t("archivedChats")} title={t(archiveFilter==="1"?"activeChats":"archivedChats")} onClick={()=>{setArchiveFilter(v=>v==="0"?"1":"0");setChatPage(0);}}><Archive size={16}/><span>{t(archiveFilter==="1"?"archivedChats":"activeChats")}</span></button>
+        </div>
         <div className="chat-list">
           {loadingChats && !shown.length ? <div className="loading center"><Spin />{t("loading")}</div> : shown.length ? (
             shown.map((c) => (
@@ -2491,6 +2528,7 @@ export default function Home() {
                       <LockKeyhole size={13} className="chat-lock" />
                     )}
                     {c.title}
+                    {c.preferences?.notifications==="none"&&<span className="mm-muted-badge"><Bell size={12}/></span>}
                   </b>
                   <span dir="auto">
                     {c.previewDeleted
@@ -2576,14 +2614,14 @@ export default function Home() {
               </div>
               {activeSecure ? (
                 <button
-                  className="icon"
+                  className="icon mm-verify"
                   title={t("verifyDevices")}
                   aria-label={t("verifyDevices")}
                   onClick={() => setCryptoPanel("chat")}
                 >
                   <ShieldCheck size={22} />
                 </button>
-              ) : (
+              ) : null}
                 <button
                   className="icon"
                   title={t("searchMessages")}
@@ -2597,7 +2635,7 @@ export default function Home() {
                 >
                   <Search size={20} />
                 </button>
-              )}
+              <button className="icon mm-chat-preferences" title={t("chatPreferences")} aria-label={t("chatPreferences")} onClick={()=>{setError("");setModal("chatPreferences");}}><Folder size={19}/></button>
               <button
                 className="icon"
                 title={t("members")}
@@ -2726,6 +2764,8 @@ export default function Home() {
                             <GameInviteCard invitation={m.gameInvite} sender={m.senderName} lang={lang} onOpen={(id)=>{
                               setInitialGameRoom(id); setGamesOpen(true);
                             }}/>
+                          ) : !m.deletedAt && m.poll ? (
+                            <PollCard poll={m.poll} chat={selected} lang={lang} onUpdate={()=>afterPollChange(selected,user?.id||"")}/>
                           ) : !m.deletedAt && m.secure ? (
                             <SecureContent
                               lang={lang}
@@ -2735,6 +2775,7 @@ export default function Home() {
                               lowBandwidth={lowBandwidth}
                               onVerify={() => setCryptoPanel("chat")}
                               onForward={(clear)=>openForward(m,clear)}
+                              onSearchText={onSearchText}
                             />
                           ) : (
                             <p
@@ -2856,11 +2897,11 @@ export default function Home() {
                                   <Reply size={15} />
                                   {t("reply")}
                                 </button>
-                                {!m.secure&&<button type="button" className="small-action" onClick={()=>openForward(m)}><Forward size={15}/>{t("forward")}</button>}
+                                {!m.secure&&!m.poll&&<button type="button" className="small-action" onClick={()=>openForward(m)}><Forward size={15}/>{t("forward")}</button>}
                                 {active.canPin&&<button type="button" className="small-action" disabled={messageBusy!==null} onClick={()=>void actOnMessage(m,"pin",{active:!m.pinned})}><Pin size={15}/>{t(m.pinned?"unpin":"pin")}</button>}
                                 {mine && (
                                   <>
-                                    {!m.secure && (
+                                    {!m.secure && !m.poll && (
                                       <button
                                         type="button"
                                         className="small-action"
@@ -3027,6 +3068,14 @@ export default function Home() {
                 {pickedFile.file.size>(activeSecure?maxSecureFile:maxFileSize)&&<small className="optimize-error">{t("originalTooLarge")}</small>}
               </div>
             )}
+            {!editing&&<div className="mm-compose-tools">
+              <button type="button" className="small-action mm-mobile-pref" aria-label={t("chatPreferences")} onClick={()=>{setMentionToken(null);setModal("chatPreferences");}}><Folder size={17}/><span>{t("chatPreferences")}</span></button>
+              <button type="button" className="small-action" aria-label={t("scheduleMessage")} onClick={()=>{setMentionToken(null);setModal("scheduleMessage");}}><CalendarClock size={17}/><span>{t("scheduleMessage")}</span></button>
+              <button type="button" className="small-action" aria-label={t("createPoll")} onClick={()=>{setMentionToken(null);setModal("createPoll");}}><ChartNoAxesColumn size={17}/><span>{t("createPoll")}</span></button>
+            </div>}
+            {mentionToken&&!activeSecure&&mentionPeople.filter(m=>m.username.startsWith(mentionToken.query)).length>0&&<div className="mm-mentions" aria-label={t("mentionPicker")}>
+              {mentionPeople.filter(m=>m.username.startsWith(mentionToken.query)).slice(0,8).map(m=><button type="button" key={m.id} onMouseDown={e=>e.preventDefault()} onClick={()=>insertMention(m.username)}><b dir="auto">{m.name}</b><small dir="ltr">@{m.username}</small></button>)}
+            </div>}
             <form
               className="composer"
               onSubmit={send}
@@ -3100,10 +3149,11 @@ export default function Home() {
                 value={editing ? editText : drafts[selected] || ""}
                 onChange={(e) => {
                   if(editing) setEditText(e.target.value);
-                  else {setDrafts(v=>({...v,[selected]:e.target.value}));notifyTyping(selected,!!e.target.value.trim());}
+                  else {setDrafts(v=>({...v,[selected]:e.target.value}));notifyTyping(selected,!!e.target.value.trim());updateMention(e.target.value,e.target.selectionStart);}
                 }}
                 onBlur={()=>notifyTyping(selected,false)}
                 onKeyDown={(e) => {
+                  if(e.key==="Escape"&&mentionToken){e.preventDefault();e.stopPropagation();setMentionToken(null);return;}
                   if (
                     e.key === "Enter" &&
                     !e.shiftKey &&
@@ -3203,7 +3253,13 @@ export default function Home() {
                 <X />
               </button>
             </div>
-            {modal === "deleteChat" ? (
+            {modal==="chatPreferences"&&active&&user ? (
+              <ChatPreferencesPanel key={user.id+":"+selected} chat={selected} lang={lang} secure={activeSecure} initial={active.preferences||{folder:"",archived:false,notifications:"all"}} onDone={()=>{if(activeUser.current?.id!==user.id||selectedRef.current!==selected)return;setModal(null);metadataCache.current.clear();void refreshFolders();void refreshChats();}}/>
+            ) : modal==="scheduleMessage"&&active&&user ? (
+              <ScheduledMessagesPanel key={user.id+":"+selected} chat={selected} lang={lang} secure={activeSecure} initialBody={activeSecure||pickedFile||replying?"":drafts[selected]||""} onSent={(body)=>{if(activeUser.current?.id!==user.id||selectedRef.current!==selected)return;setDrafts(v=>(v[selected]||"").trim()===body&&!pickedFile&&!replying?{...v,[selected]:""}:v);}}/>
+            ) : modal==="createPoll"&&active&&user ? (
+              <PollComposer key={user.id+":"+selected} chat={selected} lang={lang} secure={activeSecure} onDone={()=>afterPollChange(selected,user.id,true)}/>
+            ) : modal === "deleteChat" ? (
               <form className="form" onSubmit={(e)=>{e.preventDefault();void deleteConversation();}}>
                 <b dir="auto">{active?.title}</b>
                 <label className="secure-toggle" style={{alignItems:"start"}}>
@@ -3344,6 +3400,7 @@ export default function Home() {
               <div className="form">{pinsLoading?<div className="loading center"><Spin/></div>:<div className="search-results">{pins.map(m=><button type="button" key={m.id} className="search-result jump-result" onClick={()=>void focusMessage(m.id)}><b dir="auto">{m.senderName}</b><p dir="auto">{m.secure?t("encryptedMessage"):m.body||m.attachment?.name}</p><small>{t("jumpMessage")}</small></button>)}{!pins.length&&<p className="muted">{t("none")}</p>}</div>}{visibleError}</div>
             ) : modal === "search" ? (
               <div className="form">
+                {activeSecure&&<p className="mm-notice"><LockKeyhole size={15}/>{t("localSecureSearch")}</p>}
                 <div className="search">
                   <Search size={18} />
                   <input
@@ -3371,7 +3428,7 @@ export default function Home() {
                 )}
                 {searchBefore > 0 && <Button busy={searchLoading} className="secondary" onClick={() => void loadMoreSearch(true)}>{t("newest")}</Button>}
                 <div className="search-results">
-                  {searchResults.map((m) => (
+                  {displaySearchResults.map((m) => (
                     <button type="button" key={m.id} className="search-result jump-result" onClick={()=>void focusMessage(m.id)}>
                       <b dir="auto">{m.senderName}</b>
                       <p dir="auto">{m.body || m.attachment?.name}</p>
@@ -3384,8 +3441,8 @@ export default function Home() {
                   ))}
                   {!searchLoading &&
                     messageQuery.trim() &&
-                    !searchResults.length && (
-                      <p className="muted">{t("noResults")}</p>
+                    !displaySearchResults.length && (
+                      <p className="muted">{t(activeSecure?"localSearchMissing":"noResults")}</p>
                     )}
                 </div>
                 {visibleError}
@@ -3579,6 +3636,7 @@ export default function Home() {
                 <div className="setting-item">
                   <span>{t("theme")}</span>
                   <select
+                    aria-label={t("theme")}
                     value={theme}
                     onChange={(e) => setTheme(e.target.value as Theme)}
                   >
@@ -3592,6 +3650,7 @@ export default function Home() {
                 <div className="setting-item">
                   <span>{t("language")}</span>
                   <select
+                    aria-label={t("language")}
                     value={lang}
                     onChange={(e) => setLang(e.target.value as Lang)}
                   >
