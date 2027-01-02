@@ -4,6 +4,12 @@ A modern, open-source, self-hosted messenger for individuals, families, and team
 
 > **Status: development preview (v0.6.3).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
+## Download and install
+
+**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v0.6.3)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
+
+GoChat installs from a single Linux executable, with SQLite and the complete frontend embedded. No Docker, external database, package manager or Internet connection is required on the destination server. HTTPS is supported but optional on trusted private networks.
+
 ## Product vision
 
 - Fast, approachable, mobile-first chat with light, dark and system themes.

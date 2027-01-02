@@ -2,6 +2,19 @@ name: Build versioned GoChat release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, e.g. v0.6.3 (must match the built app)'
+        required: true
+        type: string
+      publish:
+        description: 'Publish the tested prerelease immediately (otherwise create a draft)'
+        required: true
+        type: boolean
+        default: false
+env:
+  RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
 permissions:
   contents: read
 jobs:
@@ -30,14 +43,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mkdir -p dist/release
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/gochat ./cmd/gochat
-          [[ "v$(dist/gochat version)" == "$GITHUB_REF_NAME" ]]
+          [[ "v$(dist/gochat version)" == "$RELEASE_VERSION" ]]
           for target in linux/amd64 linux/arm64 windows/amd64; do
             os="${target%/*}"
             arch="${target#*/}"
-            name="gochat-$GITHUB_REF_NAME-$os-$arch"
+            name="gochat-$RELEASE_VERSION-$os-$arch"
             mkdir -p "dist/$name"
             binary=gochat
             if [[ "$os" == windows ]]; then binary=gochat.exe; fi
@@ -45,6 +58,7 @@ jobs:
             cp README.md LICENSE NOTICE "dist/$name/"
             cp -R licenses "dist/$name/"
             cp -R deploy "dist/$name/"
+            if [ -d docs ]; then cp -R docs "dist/$name/"; fi
             if [[ "$os" == windows ]]; then
               (cd dist && zip -qr "release/$name.zip" "$name")
             else
@@ -52,13 +66,16 @@ jobs:
               cp "dist/$name/$binary" "dist/release/$name.run"
             fi
           done
-          (cd dist/release && sha256sum *.tar.gz *.zip *.run > SHA256SUMS)
+          if [ -f docs/INSTALL.en.md ]; then cp docs/INSTALL.en.md dist/release/; fi
+          if [ -f docs/INSTALL.fa.md ]; then cp docs/INSTALL.fa.md dist/release/; fi
+          if [ -f "docs/RELEASE-$RELEASE_VERSION.md" ]; then cp "docs/RELEASE-$RELEASE_VERSION.md" dist/release/RELEASE-NOTES.md; fi
+          (cd dist/release && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: gochat-release
           path: dist/release/
           if-no-files-found: error
-  draft:
+  release:
     needs: package
     runs-on: ubuntu-latest
     permissions:
@@ -68,11 +85,35 @@ jobs:
         with:
           name: gochat-release
           path: release
-      - name: Draft release for maintainer review
+      - name: Create tagged release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
         run: |
           set -euo pipefail
+          [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           (cd release && sha256sum -c SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --title "GoChat $GITHUB_REF_NAME" --generate-notes release/*
+          # Never replace or silently overwrite an existing published release.
+          if gh release view "$RELEASE_VERSION" >/dev/null 2>&1; then
+            echo "Release $RELEASE_VERSION already exists; leaving its assets and tag unchanged."
+            exit 0
+          fi
+          args=(--prerelease --title "GoChat $RELEASE_VERSION")
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            # The tag and all assets refer to the exact source built above.
+            if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_VERSION" >/dev/null 2>&1; then
+              echo "Tag $RELEASE_VERSION exists already; use its tag workflow instead."
+              exit 1
+            fi
+            args+=(--target "$GITHUB_SHA")
+          else
+            args+=(--verify-tag)
+          fi
+          if [[ "$PUBLISH" != "true" ]]; then args+=(--draft); fi
+          if [[ -f release/RELEASE-NOTES.md ]]; then
+            args+=(--notes-file release/RELEASE-NOTES.md)
+          else
+            args+=(--generate-notes)
+          fi
+          gh release create "$RELEASE_VERSION" "${args[@]}" release/*
