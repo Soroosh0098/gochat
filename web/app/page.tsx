@@ -171,6 +171,15 @@ const words = {
     actions: "Message actions",
     reactions: "Reactions",
     confirmDelete: "Delete for everyone?",
+    deleteChat: "Delete conversation",
+    deleteChatSelf: "Delete for me only",
+    deleteChatBoth: "Delete for both of us",
+    deleteChatSelfHint: "Your history, drafts and local unsent messages will be cleared. Other participants keep their history. A new message can bring this conversation back without old messages.",
+    deleteChatBothHint: "This permanently removes the entire private conversation, shared files and games from the server for both participants. Copies or previous backups cannot be erased. You can start a new conversation afterward.",
+    deleteChatBusy: "Wait for active sends to finish before deleting the conversation.",
+    delete_both_direct_only: "Deleting for both is only available in private conversations.",
+    chat_cleared: "This message belongs to conversation history you cleared.",
+    confirmChatDelete: "Confirm deletion",
     searchMessages: "Search messages",
     messageSearchHint: "Search this conversation",
     members: "Chat members",
@@ -251,6 +260,8 @@ const words = {
     serverDown:
       "Cannot reach this server. Check your connection and try again.",
     retry: "Try again",
+    insecureHTTP: "HTTP mode: your password and messages are not encrypted in transit. Use a trusted private network. Encryption, voice recording and PWA installation need a secure browser context.",
+    httpsNeeded: "HTTPS or localhost is required for this feature.",
     privacy:
       "Self-hosted · ordinary chats server-readable; encrypted chats are opt-in",
     you: "You",
@@ -336,6 +347,15 @@ const words = {
     actions: "عملیات پیام",
     reactions: "واکنش‌ها",
     confirmDelete: "برای همه حذف شود؟",
+    deleteChat: "حذف گفتگو",
+    deleteChatSelf: "حذف فقط برای من",
+    deleteChatBoth: "حذف برای هر دو طرف",
+    deleteChatSelfHint: "تمام تاریخچه، پیش‌نویس و پیام‌های ارسال‌نشدهٔ شما پاک می‌شود. طرف مقابل تاریخچه‌اش را حفظ می‌کند. با پیام جدید گفتگو بدون پیام‌های قدیمی دوباره نمایش داده می‌شود.",
+    deleteChatBothHint: "این کار تمام گفتگوی خصوصی، فایل‌ها و بازی‌های مشترک را برای هر دو طرف از سرور حذف می‌کند. نسخه‌های ذخیره‌شده یا بکاپ‌های قبلی قابل حذف نیستند. بعداً می‌توانید گفتگوی جدیدی بسازید.",
+    deleteChatBusy: "قبل از حذف گفتگو، صبر کنید تا ارسال‌های در حال انجام تمام شوند.",
+    delete_both_direct_only: "حذف دوطرفه فقط در گفتگوهای خصوصی امکان‌پذیر است.",
+    chat_cleared: "این پیام متعلق به تاریخچه‌ای است که حذف کرده‌اید.",
+    confirmChatDelete: "تأیید حذف",
     searchMessages: "جست‌وجوی پیام‌ها",
     messageSearchHint: "جست‌وجو در این گفتگو",
     members: "اعضای گفتگو",
@@ -414,6 +434,8 @@ const words = {
     error: "خطایی رخ داد",
     serverDown: "اتصال به سرور برقرار نشد. دوباره تلاش کنید.",
     retry: "تلاش مجدد",
+    insecureHTTP: "حالت HTTP: گذرواژه و پیام‌ها در مسیر رمزنگاری نمی‌شوند. فقط در شبکهٔ مورداعتماد استفاده کنید. رمزنگاری، ضبط صدا و نصب PWA به بستر امن نیاز دارند.",
+    httpsNeeded: "این قابلیت به HTTPS یا localhost نیاز دارد.",
     privacy:
       "خودمیزبان · گفتگوهای عادی برای سرور خواناست؛ رمزنگاری اختیاری است",
     you: "شما",
@@ -522,7 +544,31 @@ function ClockStamp({ n, lang }: { n: number; lang: Lang }) {
   );
 }
 
+function newClientID() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+async function copyText(value: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value);
+    return;
+  }
+  // HTTP browsers do not expose the async Clipboard API. A user-triggered
+  // legacy copy is best-effort; the original read-only input stays selectable.
+  const input = document.createElement("textarea");
+  input.value = value;
+  input.style.position = "fixed";
+  input.style.opacity = "0";
+  input.setAttribute("readonly", "");
+  document.body.appendChild(input);
+  try {
+    input.select();
+    if (!document.execCommand("copy")) throw new Error("copy_failed");
+  } finally { input.remove(); }
+}
+
 export default function Home() {
+  const [secureContext, setSecureContext] = useState<boolean | null>(null);
   const [lang, setLang] = useState<Lang>("en"),
     [theme, setTheme] = useState<Theme>("system");
   const t = (key: Word) => words[lang][key];
@@ -598,7 +644,7 @@ export default function Home() {
     sealBusy = useRef(false);
   const closeAdmin = useCallback(() => setAdminOpen(false), []);
   const [modal, setModal] = useState<
-      "new" | "settings" | "search" | "members" | null
+      "new" | "settings" | "search" | "members" | "deleteChat" | null
     >(null),
     [people, setPeople] = useState<Person[]>([]),
     [selectedPeople, setSelectedPeople] = useState<Person[]>([]),
@@ -612,6 +658,9 @@ export default function Home() {
     [copied, setCopied] = useState(false),
     [actBusy, setActBusy] = useState(false),
     [installEvent, setInstallEvent] = useState<InstallEvent | null>(null);
+  const [chatDeleteScope, setChatDeleteScope] = useState<"self" | "both">("self");
+  const clearingChats = useRef(new Set<string>());
+  const discardedClients = useRef(new Set<string>());
   const [replying, setReplying] = useState<Msg | null>(null),
     [editing, setEditing] = useState<Msg | null>(null),
     [editText, setEditText] = useState(""),
@@ -678,8 +727,8 @@ export default function Home() {
   const visibleMessages = remainingSlots ? messages.slice(-remainingSlots) : [];
   const activeSecure = !!active?.encrypted || knownSecure.current.has(selected);
   const deviceCrypto = useDeviceCrypto(
-    user?.id || "",
-    activeSecure ? selected : "",
+    secureContext ? user?.id || "" : "",
+    secureContext && activeSecure ? selected : "",
   );
   const persistDrafts = (v: Record<string, string>) =>
     Object.fromEntries(
@@ -693,6 +742,7 @@ export default function Home() {
         : t("error");
   }
   useEffect(() => {
+    setSecureContext(window.isSecureContext && Boolean(window.crypto?.subtle));
     const l = localStorage.getItem("gochat-lang");
     if (l === "fa" || l === "en") setLang(l);
     const th = localStorage.getItem("gochat-theme");
@@ -776,6 +826,8 @@ export default function Home() {
     setError("");
     lastRead.current = {};
     sendBusy.current.clear();
+    clearingChats.current.clear();
+    discardedClients.current.clear();
     setScreen("login");
   }, []);
   const onAuth = useCallback((u: User) => {
@@ -1176,6 +1228,30 @@ export default function Home() {
     historyStack.current = [];
     setHistoryDepth(0);
   }
+  async function deleteConversation() {
+    const chat = selectedRef.current, owner = activeUser.current?.id;
+    if (!chat || !owner || actBusy || clearingChats.current.has(chat)) return;
+    if (loadedLocal!==owner || sealBusy.current || recording || pending.some(p=>p.chat===chat && (sendBusy.current.has(p.clientId)||storingRef.current.has(p.clientId)))) {
+      setError("deleteChatBusy"); return;
+    }
+    clearingChats.current.add(chat);
+    setActBusy(true); setError("");
+    try {
+      await api("chats/"+encodeURIComponent(chat)+"/delete",{scope:chatDeleteScope});
+      if(activeUser.current?.id!==owner) return;
+      for(const p of pending) if(p.chat===chat) discardedClients.current.add(p.clientId);
+      setPending(v=>v.filter(p=>p.chat!==chat));
+      setDrafts(v=>{const next={...v};delete next[chat];return next});
+      setPendingErrors(v=>{const next={...v};for(const p of pending) if(p.chat===chat) delete next[p.clientId];return next});
+      if (selectedRef.current===chat) {
+        setPickedFile(null); setRecording(false); setActionMenu(null); setConfirmDelete(null);
+        closeChat();
+      }
+      void refreshChats();
+    } catch(e) {
+      if(activeUser.current?.id===owner) setError((e as Error).message);
+    } finally { clearingChats.current.delete(chat); if(activeUser.current?.id===owner) setActBusy(false); }
+  }
   async function navigateMessages(direction: "older" | "newer" | "latest") {
     if (!selected || loadingOlder) return;
     const id = selected;
@@ -1204,7 +1280,9 @@ export default function Home() {
   async function sendPending(item: Pending) {
     if (
       sendBusy.current.has(item.clientId) ||
-      storingRef.current.has(item.clientId)
+      storingRef.current.has(item.clientId) ||
+      clearingChats.current.has(item.chat) ||
+      discardedClients.current.has(item.clientId)
     )
       return;
     const gen = generation.current;
@@ -1259,7 +1337,10 @@ export default function Home() {
     } catch (e) {
       if (gen !== generation.current) return;
       if ((e as Error).message === "unauthorized") reset();
-      else
+      else if (["not_found","chat_cleared"].includes((e as Error).message)) {
+        discardedClients.current.add(item.clientId);
+        setPending(v=>v.filter(x=>x.clientId!==item.clientId));
+      } else
         setPendingErrors((v) => ({
           ...v,
           [item.clientId]: (e as Error).message,
@@ -1286,6 +1367,7 @@ export default function Home() {
     }
     if (
       !selected ||
+      clearingChats.current.has(selected) ||
       sealBusy.current ||
       recording ||
       loadedLocal !== user?.id ||
@@ -1302,12 +1384,13 @@ export default function Home() {
     let item: Pending = {
       chat: selected,
       body: (drafts[selected] || "").trim(),
-      clientId: crypto.randomUUID(),
+      clientId: newClientID(),
       replyTo: replying?.id,
       file: pickedFile?.file,
       kind: pickedFile?.kind,
     };
     if (activeSecure) {
+      if (!secureContext) { setError("httpsNeeded"); return; }
       const local = deviceCrypto.local,
         account = user?.id,
         chat = selected,
@@ -1626,7 +1709,7 @@ export default function Home() {
         kind,
         title: groupName,
         members: chosen,
-        encrypted: newEncrypted,
+        encrypted: newEncrypted && !!secureContext,
       });
       if (newEncrypted) knownSecure.current.add(result.id);
       await refreshChats();
@@ -1678,6 +1761,7 @@ export default function Home() {
   const shown = chats;
   const toggleLang = () => setLang(lang === "en" ? "fa" : "en");
   const modalTitle: Word =
+    modal === "deleteChat" ? "deleteChat" :
     modal === "new"
       ? "newChat"
       : modal === "search"
@@ -1755,6 +1839,7 @@ export default function Home() {
           </section>
           <section className="auth-panel">
             <div className="auth-box">
+              {secureContext === false && <p className="http-mode-warning" role="status">{t("insecureHTTP")}</p>}
               {screen === "loading" ? (
                 <div className="loading center">
                   <Spin />
@@ -1932,6 +2017,7 @@ export default function Home() {
         </div>
       </aside>
       <aside className="sidebar">
+        {secureContext === false && <div className="http-mode-warning" role="status">{t("insecureHTTP")}</div>}
         <header className="sidebar-head">
           <div>
             <p className="eyebrow">
@@ -2118,6 +2204,9 @@ export default function Home() {
               >
                 <Users size={20} />
               </button>
+              <button className="icon" title={t("deleteChat")} aria-label={t("deleteChat")} onClick={()=>{
+                setError("");setChatDeleteScope("self");setModal("deleteChat");
+              }}><Trash2 size={19}/></button>
               <GameButton
                 lang={lang}
                 count={
@@ -2136,10 +2225,11 @@ export default function Home() {
                 <span>{t(connected ? "online" : "offline")}</span>
               </span>
             </header>
+            {secureContext === false && <div className="http-mode-warning" title={t("insecureHTTP")}>{lang === "fa" ? "اتصال HTTP، بدون رمزنگاری مسیر" : "HTTP connection, not encrypted in transit"}</div>}
             {activeSecure && (
               <div className="secure-banner">
                 <LockKeyhole size={15} />
-                <span>{t("secureChatHint")}</span>
+                <span>{t(secureContext ? "secureChatHint" : "httpsNeeded")}</span>
                 <button
                   className="text-button"
                   onClick={() => setCryptoPanel("chat")}
@@ -2204,7 +2294,7 @@ export default function Home() {
                               {m.senderName}
                             </b>
                           )}
-                          {!m.deletedAt && !!m.replyTo && (
+                          {!m.deletedAt && !!m.replyTo && !!m.replyName && (
                             <div className="quoted">
                               <b dir="auto">{m.replyName}</b>
                               <span dir="auto">
@@ -2545,7 +2635,7 @@ export default function Home() {
                   <VoiceRecorder
                     key={selected}
                     disabled={
-                      !!pickedFile || sealing || loadedLocal !== user?.id
+                      !secureContext || !!pickedFile || sealing || loadedLocal !== user?.id
                     }
                     onRecording={setRecording}
                     onFile={(f) => pickFile(f, "voice")}
@@ -2677,7 +2767,22 @@ export default function Home() {
                 <X />
               </button>
             </div>
-            {modal === "new" ? (
+            {modal === "deleteChat" ? (
+              <form className="form" onSubmit={(e)=>{e.preventDefault();void deleteConversation();}}>
+                <b dir="auto">{active?.title}</b>
+                <label className="secure-toggle" style={{alignItems:"start"}}>
+                  <input type="radio" name="delete-chat-scope" checked={chatDeleteScope==="self"} disabled={actBusy} onChange={()=>setChatDeleteScope("self")}/>
+                  <span><b>{t("deleteChatSelf")}</b><small>{t("deleteChatSelfHint")}</small></span>
+                </label>
+                {active?.kind==="direct" && <label className="secure-toggle" style={{alignItems:"start"}}>
+                  <input type="radio" name="delete-chat-scope" checked={chatDeleteScope==="both"} disabled={actBusy} onChange={()=>setChatDeleteScope("both")}/>
+                  <span><b>{t("deleteChatBoth")}</b><small>{t("deleteChatBothHint")}</small></span>
+                </label>}
+                {visibleError}
+                <Button className="danger" busy={actBusy}><Trash2 size={17}/>{t("confirmChatDelete")} · {t(chatDeleteScope==="self"?"deleteChatSelf":"deleteChatBoth")}</Button>
+                <Button className="secondary" type="button" disabled={actBusy} onClick={()=>{setModal(null);setError("");}}>{t("cancel")}</Button>
+              </form>
+            ) : modal === "new" ? (
               <form className="form" onSubmit={createChat}>
                 <div className="segmented">
                   <button
@@ -2706,14 +2811,15 @@ export default function Home() {
                 <label className="secure-toggle">
                   <input
                     type="checkbox"
-                    checked={newEncrypted}
+                    disabled={!secureContext}
+                    checked={newEncrypted && !!secureContext}
                     onChange={(e) => setNewEncrypted(e.target.checked)}
                   />
                   <span>
                     <b>
                       <LockKeyhole size={16} /> {t("encryptedChat")}
                     </b>
-                    <small>{t("encryptedHint")}</small>
+                    <small>{t(secureContext ? "encryptedHint" : "httpsNeeded")}</small>
                   </span>
                 </label>
                 {kind === "group" && (
@@ -2930,7 +3036,7 @@ export default function Home() {
                       <input aria-label={t("myUserID")} value={user?.id || ""} readOnly dir="ltr" />
                       <button className="icon" title={t("copyID")} aria-label={t("copyID")} onClick={async () => {
                         try {
-                          await navigator.clipboard.writeText(user?.id || "");
+                          await copyText(user?.id || "");
                           setIDCopied(true);
                         } catch { setError("error"); }
                       }}>{idCopied ? <Check size={18} /> : <Copy size={18} />}</button>
@@ -2940,6 +3046,7 @@ export default function Home() {
                 </div>
                 <Button
                   className="secondary"
+                  disabled={!secureContext}
                   onClick={() => {
                     setModal(null);
                     setCryptoPanel("own");
@@ -3077,7 +3184,7 @@ export default function Home() {
                           className="icon"
                           onClick={async () => {
                             try {
-                              await navigator.clipboard.writeText(invite);
+                              await copyText(invite);
                               setCopied(true);
                             } catch {
                               setError("error");

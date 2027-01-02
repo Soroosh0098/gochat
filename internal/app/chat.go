@@ -113,16 +113,16 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		return
 	}
 	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,revision,preview_deleted,preview_kind,encrypted,last_message_id) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
- COALESCE((SELECT CASE WHEN x.body<>'' THEN x.body WHEN f.content IS NOT NULL THEN f.filename ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),''),
- COALESCE((SELECT created_at FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1),c.created_at),
- (SELECT count(*) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>m.last_read AND z.sender_id<>? AND COALESCE(d.deleted_at,0)=0),
+ COALESCE((SELECT CASE WHEN x.body<>'' THEN x.body WHEN f.content IS NOT NULL THEN f.filename ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
+ COALESCE((SELECT created_at FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0) ORDER BY id DESC LIMIT 1),c.created_at),
+ (SELECT count(*) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>max(m.last_read,COALESCE(cc.through,0)) AND z.sender_id<>? AND COALESCE(d.deleted_at,0)=0),
  COALESCE((SELECT min(other.last_read) FROM members other WHERE other.conversation_id=c.id AND other.user_id<>m.user_id),0),
  COALESCE((SELECT revision FROM conversation_revisions WHERE conversation_id=c.id),0),
- COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),0),
- COALESCE((SELECT CASE WHEN e.envelope IS NOT NULL THEN 'encrypted' WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id LEFT JOIN message_ciphertexts e ON e.message_id=x.id WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1),''),
+ COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),0),
+ COALESCE((SELECT CASE WHEN e.envelope IS NOT NULL THEN 'encrypted' WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id LEFT JOIN message_ciphertexts e ON e.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
  EXISTS(SELECT 1 FROM conversation_security WHERE conversation_id=c.id),
- COALESCE((SELECT max(id) FROM messages WHERE conversation_id=c.id),0)
- FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? WHERE (?='' OR c.id=?))
+ COALESCE((SELECT max(id) FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0)),0)
+ FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? LEFT JOIN conversation_clears cc ON cc.conversation_id=c.id AND cc.user_id=m.user_id WHERE (COALESCE(cc.hidden,0)=0 OR EXISTS(SELECT 1 FROM messages z WHERE z.conversation_id=c.id AND z.id>cc.through)) AND (?='' OR c.id=?))
  SELECT * FROM listed WHERE (?='' OR kind=?) AND (?='' OR instr(lower(title || ' ' || preview),lower(?))>0)
  ORDER BY updated_at DESC,id LIMIT 100 OFFSET ?`, u.ID, u.ID, u.ID, id, id, kind, kind, q, q, offset)
 	if err != nil {
@@ -156,6 +156,10 @@ type chatInput struct {
 func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	var v chatInput
 	if !decode(w, r, &v) {
+		return
+	}
+	if v.Encrypted && !a.encryptedTransportAllowed() {
+		fail(w, 400, "crypto_unavailable")
 		return
 	}
 	v.Title = strings.TrimSpace(v.Title)
@@ -204,6 +208,15 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 		var existing string
 		err = tx.QueryRow("SELECT id FROM conversations WHERE direct_key=?", k).Scan(&existing)
 		if err == nil {
+			if _, err = tx.Exec("UPDATE conversation_clears SET hidden=0 WHERE conversation_id=? AND user_id=?", existing, u.ID); err != nil {
+				a.internal(w, err)
+				return
+			}
+			if err = tx.Commit(); err != nil {
+				a.internal(w, err)
+				return
+			}
+			a.hub.notify(u.ID)
 			reply(w, 200, map[string]string{"id": existing})
 			return
 		}
@@ -260,7 +273,7 @@ func (a *App) member(w http.ResponseWriter, r *http.Request, u User, id string) 
 }
 
 const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.client_id,
- COALESCE(d.reply_to,0),COALESCE(substr(CASE WHEN parent.body<>'' THEN parent.body WHEN pf.content IS NOT NULL THEN pf.filename ELSE '' END,1,160),''),COALESCE(pu.name,''),COALESCE(pd.deleted_at,0),
+ CASE WHEN e.message_id IS NOT NULL THEN COALESCE(d.reply_to,0) ELSE COALESCE(parent.id,0) END,COALESCE(substr(CASE WHEN parent.body<>'' THEN parent.body WHEN pf.content IS NOT NULL THEN pf.filename ELSE '' END,1,160),''),COALESCE(pu.name,''),COALESCE(pd.deleted_at,0),
  COALESCE(d.edited_at,0),COALESCE(d.deleted_at,0),
  COALESCE((SELECT json_group_array(json_object('emoji', g.emoji,'count',g.n,'mine',g.mine)) FROM
    (SELECT emoji,count(*) n,max(CASE WHEN user_id=? THEN 1 ELSE 0 END) mine FROM message_reactions WHERE message_id=m.id GROUP BY emoji ORDER BY emoji) g),'[]'),
@@ -268,7 +281,7 @@ const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.clie
  e.message_id IS NOT NULL,COALESCE(e.sender_device,''),CASE WHEN e.envelope IS NOT NULL THEN e.size ELSE 0 END
  FROM messages m JOIN users u ON u.id=m.sender_id
  LEFT JOIN message_details d ON d.message_id=m.id
- LEFT JOIN messages parent ON parent.id=d.reply_to AND parent.conversation_id=m.conversation_id
+ LEFT JOIN messages parent ON parent.id=d.reply_to AND parent.conversation_id=m.conversation_id AND parent.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=m.conversation_id AND user_id=?),0)
  LEFT JOIN users pu ON pu.id=parent.sender_id
  LEFT JOIN message_details pd ON pd.message_id=parent.id
  LEFT JOIN message_attachments f ON f.message_id=m.id
@@ -322,16 +335,16 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User, _ string)
 		fail(w, 400, "invalid_input")
 		return
 	}
-	scope := " AND EXISTS (SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=?)"
+	scope := " AND EXISTS (SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0))"
 	if after != "" {
 		n, e := strconv.ParseInt(after, 10, 64)
 		if e != nil || n < 0 || r.URL.Query().Get("before") != "" || q != "" {
 			fail(w, 400, "invalid_input")
 			return
 		}
-		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id>?"+scope+" ORDER BY m.id ASC LIMIT 100", u.ID, id, n, u.ID)
+		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id>?"+scope+" ORDER BY m.id ASC LIMIT 100", u.ID, u.ID, id, n, u.ID)
 	} else {
-		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id<?"+scope+" AND (?='' OR (COALESCE(d.deleted_at,0)=0 AND (instr(lower(m.body),lower(?))>0 OR (f.content IS NOT NULL AND instr(lower(f.filename),lower(?))>0)))) ORDER BY m.id DESC LIMIT 100", u.ID, id, before, u.ID, q, q, q)
+		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id<?"+scope+" AND (?='' OR (COALESCE(d.deleted_at,0)=0 AND (instr(lower(m.body),lower(?))>0 OR (f.content IS NOT NULL AND instr(lower(f.filename),lower(?))>0)))) ORDER BY m.id DESC LIMIT 100", u.ID, u.ID, id, before, u.ID, q, q, q)
 	}
 	if err != nil {
 		a.internal(w, err)
@@ -413,6 +426,15 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 	var originalReply int64
 	err = tx.QueryRow(`SELECT m.id,COALESCE(d.original_hash,''),m.body,COALESCE(d.reply_to,0),COALESCE(f.digest,''),COALESCE(f.filename,''),COALESCE(f.kind,'') FROM messages m LEFT JOIN message_details d ON d.message_id=m.id LEFT JOIN message_attachments f ON f.message_id=m.id WHERE m.conversation_id=? AND m.sender_id=? AND m.client_id=?`, id, u.ID, v.ClientID).Scan(&existing, &original, &current, &originalReply, &previousFileHash, &previousFileName, &previousFileKind)
 	if err == nil {
+		var through int64
+		if err = tx.QueryRow("SELECT COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=? AND user_id=?),0)", id, u.ID).Scan(&through); err != nil {
+			a.internal(w, err)
+			return
+		}
+		if existing <= through {
+			fail(w, 409, "chat_cleared")
+			return
+		}
 		if original == "" {
 			original = bodyHash(current)
 		}
@@ -425,7 +447,7 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 		var parent any
 		if v.ReplyTo != 0 {
 			var ok int
-			err = tx.QueryRow("SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND COALESCE(d.deleted_at,0)=0", v.ReplyTo, id).Scan(&ok)
+			err = tx.QueryRow("SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND COALESCE(d.deleted_at,0)=0 AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=m.conversation_id AND user_id=?),0)", v.ReplyTo, id, u.ID).Scan(&ok)
 			if checkRow(err) {
 				fail(w, 400, "invalid_reply")
 				return
@@ -484,7 +506,7 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 		a.internal(w, err)
 		return
 	}
-	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, existing))
+	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, existing))
 	if err != nil {
 		a.internal(w, err)
 		return

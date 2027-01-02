@@ -42,15 +42,17 @@ jobs:
             binary=gochat
             if [[ "$os" == windows ]]; then binary=gochat.exe; fi
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/$name/$binary" ./cmd/gochat
-            cp README.md LICENSE "dist/$name/"
+            cp README.md LICENSE NOTICE "dist/$name/"
+            cp -R licenses "dist/$name/"
             cp -R deploy "dist/$name/"
             if [[ "$os" == windows ]]; then
               (cd dist && zip -qr "release/$name.zip" "$name")
             else
               tar -C dist -czf "dist/release/$name.tar.gz" "$name"
+              cp "dist/$name/$binary" "dist/release/$name.run"
             fi
           done
-          (cd dist/release && sha256sum *.tar.gz *.zip > SHA256SUMS)
+          (cd dist/release && sha256sum *.tar.gz *.zip *.run > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: gochat-release

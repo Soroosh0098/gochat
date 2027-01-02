@@ -31,6 +31,7 @@ type Config struct {
 	Origin        string
 	SetupToken    string
 	SecureCookies bool
+	AllowHTTP     bool
 }
 
 type App struct {
@@ -60,11 +61,12 @@ func Open(cfg Config) (*App, error) {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("GOCHAT_ORIGIN must be an absolute origin without path")
 	}
-	if !cfg.SecureCookies && (u.Scheme != "http" || (u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" && u.Hostname() != "::1")) {
-		return nil, errors.New("insecure cookies are only allowed for a loopback HTTP development origin")
+	loopback := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
+	if !cfg.SecureCookies && (u.Scheme != "http" || (!loopback && !cfg.AllowHTTP)) {
+		return nil, errors.New("HTTP outside loopback requires explicit GOCHAT_ALLOW_HTTP=true")
 	}
 	if cfg.SecureCookies && u.Scheme != "https" {
-		return nil, errors.New("HTTPS origin required")
+		return nil, errors.New("HTTPS origin required (or explicitly allow HTTP)")
 	}
 	if err = os.MkdirAll(cfg.DataDir, 0700); err != nil {
 		return nil, err
@@ -121,6 +123,12 @@ func Open(cfg Config) (*App, error) {
 	success = true
 	return a, nil
 }
+// Browser WebCrypto is available on HTTPS and trustworthy loopback origins only.
+func (a *App) encryptedTransportAllowed() bool {
+	u, err := url.Parse(a.origin)
+	return err == nil && (u.Scheme == "https" || u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")
+}
+
 func (a *App) Close() error {
 	if a.bgCancel != nil {
 		a.bgCancel()
@@ -155,6 +163,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("GET /api/v1/users", a.auth(a.users))
 	m.HandleFunc("GET /api/v1/chats", a.auth(a.chats))
 	m.HandleFunc("POST /api/v1/chats", a.auth(a.createChat))
+	m.HandleFunc("POST /api/v1/chats/{id}/delete", a.auth(a.deleteChat))
 	m.HandleFunc("GET /api/v1/chats/{id}/messages", a.auth(a.messages))
 	m.HandleFunc("POST /api/v1/chats/{id}/messages", a.auth(a.send))
 	m.HandleFunc("POST /api/v1/chats/{id}/files", a.auth(a.sendFile))

@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.6.1).** Core messaging, opt-in encrypted conversations and six multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v0.6.2).** Core messaging, opt-in encrypted conversations and six multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Product vision
 
@@ -245,3 +245,71 @@ decrypted near the visible scroll region (large encrypted attachments still
 require an explicit action). The six games use server-authoritative moves with
 interactive boards, animated dice/tokens, and touch- and keyboard-accessible
 card/board controls. Mobile chat height follows the visual viewport.
+
+## Completely offline Linux installation (v0.6.2)
+
+Download or transfer the **single executable** for your server's architecture
+(`gochat-v0.6.2-linux-amd64.run` for standard 64-bit x86 servers, or
+`gochat-v0.6.2-linux-arm64.run` for ARM64). Verify it against the release's
+`SHA256SUMS`. There is no Docker, Node.js, Go compiler, external database, package
+manager, mirror, CDN, or Internet requirement on the destination server. SQLite,
+the static frontend, icons, fonts, and installer are built into this executable.
+Linux with systemd is required only for system service installation.
+
+```sh
+chmod +x gochat-v0.6.2-linux-amd64.run
+sudo ./gochat-v0.6.2-linux-amd64.run install
+```
+
+The installer proposes the detected server IP and port 8080, asks you to
+explicitly accept HTTP if selected, creates a restricted systemd service and
+private configuration, initializes its database, starts it, checks health, and
+prints the setup URL and first-owner token. Don't share the token. No firewall,
+DNS, Caddy, existing service, or external database is modified.
+
+For a non-interactive private HTTP installation:
+
+```sh
+sudo ./gochat-v0.6.2-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+```
+
+**HTTPS is optional.** HTTP exposes credentials and messages on the network; use
+it only on a trusted private network. Browser E2EE, voice capture and installable
+PWA require a secure context (HTTPS or localhost). The remote HTTP UI warns
+users and disables those unavailable features; normal messaging, files, games
+and accounts still work. No encrypted conversation is silently downgraded.
+If you already have Caddy or another HTTPS proxy, use
+`--origin https://chat.example.com` (defaults to backend 127.0.0.1:8080).
+The installer does not change the proxy. For native TLS with an existing
+certificate/key, use `--origin https://chat.example.com --tls-cert fullchain.pem --tls-key privkey.pem`.
+No external CA is contacted. Supply a certificate trusted by users' devices;
+valid public certificates and renewal require advance provisioning.
+
+No root or systemd? Run in the foreground with
+`./gochat-v0.6.2-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
+You can specify a private LAN address instead. The process prints its setup
+token; the same data directory persists accounts and chats.
+
+Offline updates for installer-managed services:
+```sh
+sudo ./gochat-new-version-linux-amd64.run upgrade
+```
+This stops only GoChat briefly, verifies a SQLite snapshot and previous
+executable backup under `/var/backups/gochat`, preserves configuration,
+atomically replaces the binary, and restores the previous binary if startup
+fails. It refuses to overwrite a manually installed service or downgrade.
+Existing manually managed deployments keep their original deployment procedure.
+Use `gochat status`, `gochat version`, `gochat licenses` or the existing backup
+and restore commands when needed.
+
+### Delete a conversation
+Use the conversation's delete control and choose **Delete for me only** or,
+for a direct conversation, **Delete for both of us**. The first hides the
+conversation and makes its previous messages and attachments unavailable to
+your account without affecting the other participants. New messages can make
+the conversation visible again, starting after the cleared history. The second
+permanently deletes the live server-held direct conversation, including its
+messages, attachments and game rooms for both participants, after explicit
+confirmation; a new conversation can still be started. Group conversations
+only allow clearing your own history. Existing downloads, screenshots, local
+offline copies and older backups cannot be remotely erased.

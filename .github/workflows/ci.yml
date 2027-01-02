@@ -71,4 +71,72 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/pagination_smoke.py
+      - name: Smoke test one-sided and both-sided conversation deletion
+        shell: bash
+        run: |
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/delete_chat_smoke.py
+      - name: Smoke test remote-style HTTP without HTTPS
+        shell: bash
+        run: |
+          echo '127.0.0.1 gochat.test' | sudo tee -a /etc/hosts >/dev/null
+          export GOCHAT_ADDR=127.0.0.1:8790
+          export GOCHAT_ORIGIN=http://gochat.test:8790
+          export GOCHAT_ALLOW_HTTP=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8790/healthz && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/http_mode_smoke.py
+      - name: Verify the offline single-file Linux installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo /tmp/gochat install --yes --origin http://192.0.2.1:8791 --listen 127.0.0.1:8791 >/tmp/gochat-install-local.log
+          trap 'sudo systemctl disable --now gochat.service' EXIT
+          sudo systemctl is-active --quiet gochat.service
+          curl -fsS http://127.0.0.1:8791/healthz | grep -F '"status":"ok"'
+          sudo test -f /var/lib/gochat/gochat.sqlite
+          sudo /tmp/gochat upgrade --yes
+          sudo systemctl is-active --quiet gochat.service
+      - name: Verify portable binary in isolated network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net bash -c '
+            set -e
+            ip link set lo up
+            data="$(mktemp -d)"
+            /tmp/gochat run --origin http://localhost:8792 --data-dir "$data" >/tmp/gochat-airgap.log 2>&1 &
+            pid=$!
+            trap "kill $pid || true" EXIT
+            for i in {1..20}; do curl -fsS http://localhost:8792/healthz && break; sleep 1; done
+            curl -fsS http://localhost:8792/healthz
+            test -f "$data/gochat.sqlite"
+          '
+      - name: Prepare single-file offline Linux installers
+        shell: bash
+        run: |
+          mkdir -p /tmp/gochat-installers
+          version="$(/tmp/gochat version)"
+          cp /tmp/gochat "/tmp/gochat-installers/gochat-v$version-linux-amd64.run"
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "/tmp/gochat-installers/gochat-v$version-linux-arm64.run" ./cmd/gochat
+          (cd /tmp/gochat-installers && sha256sum *.run > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gochat-offline-installers
+          path: /tmp/gochat-installers/
+          if-no-files-found: error
       - run: docker build -t gochat:ci .

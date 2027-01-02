@@ -33,7 +33,7 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 	var sender, body string
 	var deleted int64
 	var hasFile, secure bool
-	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0),EXISTS(SELECT 1 FROM message_attachments f WHERE f.message_id=m.id AND f.content IS NOT NULL),EXISTS(SELECT 1 FROM message_ciphertexts e WHERE e.message_id=m.id) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted, &hasFile, &secure)
+	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0),EXISTS(SELECT 1 FROM message_attachments f WHERE f.message_id=m.id AND f.content IS NOT NULL),EXISTS(SELECT 1 FROM message_ciphertexts e WHERE e.message_id=m.id) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted, &hasFile, &secure)
 	if checkRow(err) {
 		fail(w, 404, "not_found")
 		return
@@ -116,7 +116,7 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 		a.internal(w, err)
 		return
 	}
-	msg, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, mid))
+	msg, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, mid))
 	if err != nil {
 		a.internal(w, err)
 		return

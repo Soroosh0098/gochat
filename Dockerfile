@@ -8,7 +8,8 @@ RUN npm run build
 
 FROM golang:1.27.5-bookworm AS backend
 WORKDIR /src
-COPY go.mod go.sum ./
+COPY go.mod go.sum licenses_embed.go LICENSE NOTICE ./
+COPY licenses/ licenses/
 RUN go mod download
 COPY cmd/ cmd/
 COPY internal/ internal/

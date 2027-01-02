@@ -89,6 +89,10 @@ func (a *App) myCryptoDevices(w http.ResponseWriter, r *http.Request, u User, _ 
 	reply(w, 200, res)
 }
 func (a *App) registerCryptoDevice(w http.ResponseWriter, r *http.Request, u User, _ string) {
+	if !a.encryptedTransportAllowed() {
+		fail(w, 400, "crypto_unavailable")
+		return
+	}
 	var v struct {
 		ID         string    `json:"id"`
 		Label      string    `json:"label"`
@@ -227,7 +231,7 @@ func (a *App) chatCryptoDevices(w http.ResponseWriter, r *http.Request, u User, 
 		a.internal(w, err)
 		return
 	}
-	rows, err = a.db.QueryContext(r.Context(), deviceSelect+`,(d.revoked_at=0 AND EXISTS(SELECT 1 FROM members m WHERE m.conversation_id=? AND m.user_id=d.user_id) AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=d.user_id))`+deviceFrom+`WHERE EXISTS(SELECT 1 FROM members m WHERE m.conversation_id=? AND m.user_id=d.user_id) OR EXISTS(SELECT 1 FROM message_ciphertexts e JOIN messages msg ON msg.id=e.message_id WHERE msg.conversation_id=? AND e.sender_device=d.id) ORDER BY u.username,d.created_at DESC`, id, id, id)
+	rows, err = a.db.QueryContext(r.Context(), deviceSelect+`,(d.revoked_at=0 AND EXISTS(SELECT 1 FROM members m WHERE m.conversation_id=? AND m.user_id=d.user_id) AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=d.user_id))`+deviceFrom+`WHERE EXISTS(SELECT 1 FROM members m WHERE m.conversation_id=? AND m.user_id=d.user_id) OR EXISTS(SELECT 1 FROM message_ciphertexts e JOIN messages msg ON msg.id=e.message_id WHERE msg.conversation_id=? AND e.sender_device=d.id AND msg.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=msg.conversation_id AND user_id=?),0)) ORDER BY u.username,d.created_at DESC`, id, id, id, u.ID)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -310,6 +314,10 @@ func parseEnvelope(raw []byte) (envelope, []byte, bool) {
 	return e, canon, err == nil && len(canon) <= maxEnvelope
 }
 func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ string) {
+	if !a.encryptedTransportAllowed() {
+		fail(w, 400, "crypto_unavailable")
+		return
+	}
 	id := r.PathValue("id")
 	if !a.member(w, r, u, id) {
 		return
@@ -364,6 +372,15 @@ func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ st
 	var originalHash, originalDevice string
 	err = tx.QueryRow(`SELECT m.id,COALESCE(e.digest,''),COALESCE(e.sender_device,''),COALESCE(d.reply_to,0) FROM messages m LEFT JOIN message_details d ON d.message_id=m.id LEFT JOIN message_ciphertexts e ON e.message_id=m.id WHERE m.conversation_id=? AND m.sender_id=? AND m.client_id=?`, id, u.ID, v.ClientID).Scan(&existing, &originalHash, &originalDevice, &originalReply)
 	if err == nil {
+		var through int64
+		if err = tx.QueryRow("SELECT COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=? AND user_id=?),0)", id, u.ID).Scan(&through); err != nil {
+			a.internal(w, err)
+			return
+		}
+		if existing <= through {
+			fail(w, 409, "chat_cleared")
+			return
+		}
 		if hash != originalHash || originalDevice != v.SenderDeviceID || originalReply != v.ReplyTo {
 			fail(w, 409, "client_id_conflict")
 			return
@@ -411,7 +428,7 @@ func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ st
 		var parent any
 		if v.ReplyTo > 0 {
 			var ok int
-			e = tx.QueryRow("SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND COALESCE(d.deleted_at,0)=0", v.ReplyTo, id).Scan(&ok)
+			e = tx.QueryRow("SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND COALESCE(d.deleted_at,0)=0 AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=m.conversation_id AND user_id=?),0)", v.ReplyTo, id, u.ID).Scan(&ok)
 			if checkRow(e) {
 				fail(w, 400, "invalid_reply")
 				return
@@ -461,7 +478,7 @@ func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ st
 		a.internal(w, err)
 		return
 	}
-	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, existing))
+	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, existing))
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -487,7 +504,7 @@ func (a *App) getEncrypted(w http.ResponseWriter, r *http.Request, u User, _ str
 		return
 	}
 	var raw string
-	err = a.db.QueryRowContext(r.Context(), `SELECT e.envelope FROM message_ciphertexts e JOIN messages m ON m.id=e.message_id JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND e.envelope IS NOT NULL AND COALESCE(d.deleted_at,0)=0`, u.ID, mid, r.PathValue("id")).Scan(&raw)
+	err = a.db.QueryRowContext(r.Context(), `SELECT e.envelope FROM message_ciphertexts e JOIN messages m ON m.id=e.message_id JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND e.envelope IS NOT NULL AND COALESCE(d.deleted_at,0)=0`, u.ID, mid, r.PathValue("id")).Scan(&raw)
 	if checkRow(err) {
 		fail(w, 404, "not_found")
 		return

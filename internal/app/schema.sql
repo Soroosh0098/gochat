@@ -118,3 +118,12 @@ CREATE TABLE IF NOT EXISTS game_players (
  PRIMARY KEY(game_id,user_id), UNIQUE(game_id,seat)
 );
 CREATE INDEX IF NOT EXISTS game_players_user_idx ON game_players(user_id,game_id);
+
+-- Per-viewer history cutoffs survive restart; membership is not removed.
+CREATE TABLE IF NOT EXISTS conversation_clears (
+ conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ through INTEGER NOT NULL DEFAULT 0 CHECK(through>=0),
+ hidden INTEGER NOT NULL DEFAULT 1 CHECK(hidden IN (0,1)),
+ PRIMARY KEY(conversation_id,user_id)
+);
