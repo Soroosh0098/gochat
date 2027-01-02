@@ -2299,7 +2299,7 @@ export function GameCenter({
       >
         <header className="game-header">
           <div className="game-header-brand">
-            {board&&<button type="button" className="icon game-back-top" aria-label={t("back")} title={t("back")} onClick={back}>{lang==="fa"?<ArrowRight size={20}/>:<ArrowLeft size={20}/>}</button>}
+            {board&&<button type="button" className="icon game-back game-back-top" aria-label={t("back")} title={t("back")} onClick={back}>{lang==="fa"?<ArrowRight size={20}/>:<ArrowLeft size={20}/>}</button>}
             {board&&room?<GameIcon kind={room.kind}/>:<span className="game-mark"><Gamepad2 size={26}/></span>}
             <div className="game-header-heading">
               <h2>{board&&room?title(room.kind,lang):t("games")}</h2>
