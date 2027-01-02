@@ -145,6 +145,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m := http.NewServeMux()
 	hashes := inlineScriptHashes(assets)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if a.db.PingContext(r.Context()) != nil {
 			fail(w, 503, "unavailable")
 			return
@@ -162,6 +163,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("POST /api/v1/invites", a.auth(a.invite))
 	m.HandleFunc("GET /api/v1/users", a.auth(a.users))
 	m.HandleFunc("GET /api/v1/chats", a.auth(a.chats))
+	m.HandleFunc("GET /api/v1/chats/presence", a.auth(a.getChatPresence))
 	m.HandleFunc("POST /api/v1/chats", a.auth(a.createChat))
 	m.HandleFunc("POST /api/v1/chats/{id}/delete", a.auth(a.deleteChat))
 	m.HandleFunc("GET /api/v1/chats/{id}/messages", a.auth(a.messages))

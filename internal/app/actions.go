@@ -32,14 +32,18 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 	defer tx.Rollback()
 	var sender, body string
 	var deleted int64
-	var hasFile, secure bool
-	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0),EXISTS(SELECT 1 FROM message_attachments f WHERE f.message_id=m.id AND f.content IS NOT NULL),EXISTS(SELECT 1 FROM message_ciphertexts e WHERE e.message_id=m.id) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted, &hasFile, &secure)
+	var hasFile, secure, gameEvent bool
+	err = tx.QueryRow(`SELECT m.sender_id,m.body,COALESCE(d.deleted_at,0),EXISTS(SELECT 1 FROM message_attachments f WHERE f.message_id=m.id AND f.content IS NOT NULL),EXISTS(SELECT 1 FROM message_ciphertexts e WHERE e.message_id=m.id),EXISTS(SELECT 1 FROM game_invitation_messages gi WHERE gi.message_id=m.id) FROM messages m JOIN members x ON x.conversation_id=m.conversation_id AND x.user_id=? AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=x.conversation_id AND user_id=x.user_id),0) LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=?`, u.ID, mid, id).Scan(&sender, &body, &deleted, &hasFile, &secure, &gameEvent)
 	if checkRow(err) {
 		fail(w, 404, "not_found")
 		return
 	}
 	if err != nil {
 		a.internal(w, err)
+		return
+	}
+	if gameEvent {
+		fail(w, 409, "game_event_read_only")
 		return
 	}
 	if secure && v.Action != "delete" {
@@ -116,7 +120,7 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 		a.internal(w, err)
 		return
 	}
-	msg, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, mid))
+	msg, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, u.ID, mid))
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -131,8 +135,9 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 
 type ChatMember struct {
 	Person
-	Role string `json:"role"`
-	Bio  string `json:"bio"`
+	Role   string `json:"role"`
+	Bio    string `json:"bio"`
+	Online bool   `json:"online"`
 }
 
 func (a *App) chatMembers(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -140,7 +145,7 @@ func (a *App) chatMembers(w http.ResponseWriter, r *http.Request, u User, _ stri
 	if !a.member(w, r, u, id) {
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,COALESCE(p.bio,'') FROM members m JOIN users u ON u.id=m.user_id LEFT JOIN user_profiles p ON p.user_id=u.id WHERE m.conversation_id=? AND EXISTS(SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=?) ORDER BY m.role,u.username`, id, u.ID)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,COALESCE(p.bio,''),NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=u.id) FROM members m JOIN users u ON u.id=m.user_id LEFT JOIN user_profiles p ON p.user_id=u.id WHERE m.conversation_id=? AND EXISTS(SELECT 1 FROM members x WHERE x.conversation_id=m.conversation_id AND x.user_id=?) ORDER BY m.role,u.username`, id, u.ID)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -149,10 +154,12 @@ func (a *App) chatMembers(w http.ResponseWriter, r *http.Request, u User, _ stri
 	res := []ChatMember{}
 	for rows.Next() {
 		var m ChatMember
-		if err = rows.Scan(&m.ID, &m.Username, &m.Name, &m.Role, &m.Bio); err != nil {
+		var enabled bool
+		if err = rows.Scan(&m.ID, &m.Username, &m.Name, &m.Role, &m.Bio, &enabled); err != nil {
 			a.internal(w, err)
 			return
 		}
+		m.Online = enabled && a.hub.online(m.ID)
 		res = append(res, m)
 	}
 	if err = rows.Err(); err != nil {

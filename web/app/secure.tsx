@@ -1,10 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MediaViewer, safeDecryptedMime } from "./attachments";
 import {
   Check,
   Copy,
-  Download,
-  FileText,
   KeyRound,
   LoaderCircle,
   LockKeyhole,
@@ -154,13 +153,20 @@ export function cryptoError(lang: Lang, key: string) {
 export function useDeviceCrypto(account: string, chat: string) {
   const [local, setLocal] = useState<LocalDevice | null>(null),
     [own, setOwn] = useState<Device[]>([]),
-    [directoryState, setDirectory] = useState<{account: string; chat: string; value: Directory} | null>(null),
+    [directoryState, setDirectory] = useState<{
+      account: string;
+      chat: string;
+      value: Directory;
+    } | null>(null),
     [pins, setPins] = useState<Pins>({}),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const current = useRef({ account, chat });
   current.current = { account, chat };
-  const directory = directoryState?.account === account && directoryState.chat === chat ? directoryState.value : null;
+  const directory =
+    directoryState?.account === account && directoryState.chat === chat
+      ? directoryState.value
+      : null;
   const refresh = useCallback(async () => {
     if (!account) return;
     try {
@@ -179,7 +185,7 @@ export function useDeviceCrypto(account: string, chat: string) {
           current.current.account === account &&
           current.current.chat === chat
         )
-          setDirectory({account, chat, value: d});
+          setDirectory({ account, chat, value: d });
       }
     } catch (e) {
       if (current.current.account === account) setError((e as Error).message);
@@ -564,54 +570,36 @@ function ClearMedia({
   file: NonNullable<ClearMessage["file"]>;
 }) {
   const [url, setURL] = useState("");
-  const mime = file.mime.toLowerCase().split(";")[0];
-  const image = ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(
-    mime,
-  );
-  const voice =
-    file.kind === "voice" &&
-    [
-      "audio/webm",
-      "audio/ogg",
-      "audio/mp4",
-      "audio/wav",
-      "audio/x-wav",
-      "audio/mpeg",
-    ].includes(mime);
+  const mime = safeDecryptedMime(file.data, file.mime, file.kind === "voice");
   useEffect(() => {
-    const b = new Blob([file.data as Uint8Array<ArrayBuffer>], {
-      type: image || voice ? mime : "application/octet-stream",
+    const blob = new Blob([file.data as Uint8Array<ArrayBuffer>], {
+      type: mime,
     });
-    const u = URL.createObjectURL(b);
+    const u = URL.createObjectURL(blob);
     setURL(u);
     return () => URL.revokeObjectURL(u);
-  }, [file, image, voice, mime]);
-  const name = safeFileName(file.name);
-  return (
-    <div className="media-attachment">
-      {url && image && <img src={url} alt={name} />}
-      {url && voice && (
-        <audio controls preload="metadata" src={url} aria-label={name} />
-      )}
-      {url && (
-        <a
-          className="file-card"
-          href={url}
-          download={name}
-          title={labels[lang].download}
-        >
-          <span className="file-icon">
-            <FileText size={19} />
-          </span>
-          <span className="file-info">
-            <b dir="auto">{name}</b>
-            <small>{(file.size / 1024).toFixed(1)} KB</small>
-          </span>
-          <Download size={18} />
-        </a>
-      )}
-    </div>
-  );
+  }, [file, mime]);
+  const mode = mime.startsWith("image/")
+    ? "image"
+    : mime.startsWith("audio/")
+      ? "audio"
+      : mime.startsWith("video/")
+        ? "video"
+        : "file";
+  return url ? (
+    <MediaViewer
+      url={url}
+      downloadURL={url}
+      name={safeFileName(file.name)}
+      mime={mime}
+      kind={mode}
+      size={file.size}
+      voice={file.kind === "voice"}
+      download={labels[lang].download}
+      lang={lang}
+      legacy={false}
+    />
+  ) : null;
 }
 export function SecureContent({
   lang,
@@ -640,14 +628,20 @@ export function SecureContent({
     small = (meta.encryptedBytes || 0) <= 96 * 1024;
   useEffect(() => {
     if (!small || visible || !placeholder.current) return;
-    if (!window.IntersectionObserver) { setVisible(true); return; }
+    if (!window.IntersectionObserver) {
+      setVisible(true);
+      return;
+    }
     const node = placeholder.current;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisible(true);
-        observer.disconnect();
-      }
-    }, { root: node.closest(".message-scroll"), rootMargin: "180px" });
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { root: node.closest(".message-scroll"), rootMargin: "180px" },
+    );
     observer.observe(node);
     return () => observer.disconnect();
   }, [small, visible]);
@@ -657,7 +651,13 @@ export function SecureContent({
     setClear(null);
     setError("");
     setBusy(false);
-    if (!crypto.local || !sender || !trusted || !(requested || (small && visible))) return;
+    if (
+      !crypto.local ||
+      !sender ||
+      !trusted ||
+      !(requested || (small && visible))
+    )
+      return;
     const local = crypto.local,
       pins = crypto.pins;
     setBusy(true);

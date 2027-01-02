@@ -127,15 +127,48 @@ with sync_playwright() as pw:
     q.get_by_role("button",name="Send",exact=True).click()
     expect(p.locator(".media-attachment img[alt='tiny.png']")).to_be_visible(timeout=20000)
     wait_until(lambda: p.locator(".media-attachment img[alt='tiny.png']").evaluate("e => e.naturalWidth > 0"))
+    p.get_by_role("button",name="Open image tiny.png").click()
+    expect(p.locator("dialog.media-lightbox[open]")).to_be_visible()
+    expect(p.locator("dialog.media-lightbox img")).to_have_attribute("alt","tiny.png")
+    p.get_by_role("button",name="Close preview").click()
+    expect(p.locator("dialog.media-lightbox")).to_have_count(0)
+    # Both the sender preview and receiving device must decode and play the
+    # actual captured recording, not just show an unplayable audio tag.
+    def play_media(element):
+        expect(element).to_be_visible(timeout=20000)
+        assert element.evaluate("async e=>{await e.play();await new Promise(r=>setTimeout(r,350));const played=e.currentTime>0 && !e.error;e.pause();return played}")
     p.get_by_role("button",name="Record voice message",exact=True).click()
     expect(p.get_by_role("button",name="Stop recording",exact=True)).to_be_visible(timeout=10000)
     p.wait_for_timeout(1400)
     p.get_by_role("button",name="Stop recording",exact=True).click()
     expect(p.locator(".file-preview audio")).to_be_visible(timeout=10000)
+    play_media(p.locator(".file-preview audio"))
     p.get_by_role("button",name="Send",exact=True).click()
-    expect(q.locator(".media-attachment audio")).to_be_visible(timeout=20000)
-    wait_until(lambda: q.locator(".media-attachment audio").evaluate("e => e.readyState >= 2"))
-    assert q.locator(".media-attachment audio").evaluate("async e=>{await e.play();await new Promise(r=>setTimeout(r,350));const played=e.currentTime>0;e.pause();return played}")
+    voice=q.locator(".media-attachment audio")
+    play_media(voice)
+    voice_url=voice.get_attribute("src")
+    assert voice_url.startswith("/api/v1/")
+    wav=q.request.get(URL+voice_url)
+    assert wav.status==200 and wav.headers["content-type"]=="audio/wav"
+    voice_bytes=wav.body()
+    assert voice_bytes[:4]==b"RIFF" and voice_bytes[8:12]==b"WAVE"
+    assert int.from_bytes(voice_bytes[24:28],"little")==24000 and int.from_bytes(voice_bytes[22:24],"little")==1
+    assert len(voice_bytes)>24000 and any(voice_bytes[44:]), "empty/silent voice payload"
+    probe=q.request.get(URL+voice_url,headers={"Range":"bytes=0-1"})
+    assert probe.status==206 and probe.body()==b"RI" and probe.headers["content-range"].startswith("bytes 0-1/")
+    assert q.request.head(URL+voice_url).status==200
+    # Audio sent as a normal attachment also plays in the conversation.
+    q.locator("input[type=file]").set_input_files({"name":"sound.wav","mimeType":"audio/wav","buffer":voice_bytes})
+    q.get_by_role("button",name="Send",exact=True).click()
+    play_media(p.locator(".media-attachment audio[aria-label='sound.wav']"))
+    # Original 2-second 32×32 blue frame VP8 fixture, no third-party content.
+    video_bytes=base64.b64decode("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAALQEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggK67AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAn0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIJl7H3mwH62acgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JCwgSC6gSCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIJl7H3mwH62ZnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAyLjAwMDAwMDAwMAAfQ7Z1QRHngQCjvYEAAIDQAgCdASogACAAAEcIhYWIhYSIAgICdaoD+AIIIQg9AP7/TRL//FhX8WFfxYV/8WFf/PzO7cX85gCjlYEAyACxAQAFEKwAGAAYWC/0AAhwAKOVgQGQALEBAAUQrAAYABhYL/QACHAAo5WBAlgAsQEABRCsABgAGFgv9AAIcACjlYEDIACxAQAFEKwAGAAYWC/0AAhwAKOVgQPoALEBAAUQrAAYABhYL/QACHAAo5WBBLAAsQEABRCsABgAGFgv9AAIcACjlYEFeACxAQAFEBAUYABhYL/QACHAAKOVgQZAALEBAAUQrAAYABhYL/QACHAAo5WBBwgAsQEABRCsABgAGFgv9AAIcAAcU7trkbuPs4EAt4r3gQHxggGj8IED")
+    p.locator("input[type=file]").set_input_files({"name":"blue.webm","mimeType":"video/webm","buffer":video_bytes})
+    expect(p.locator(".file-preview video")).to_be_visible()
+    p.get_by_role("button",name="Send",exact=True).click()
+    clip=q.locator(".media-attachment video[aria-label='blue.webm']")
+    play_media(clip)
+    assert clip.evaluate("e=> e.videoWidth===32 && e.videoHeight===32")
     assert q.evaluate("document.documentElement.scrollWidth <= innerWidth"), "media overflow"
     # Offline failure persists across a reload and is sent only once after connection recovers.
     import re
@@ -236,6 +269,20 @@ with sync_playwright() as pw:
     from pathlib import Path
     assert Path(downloading.value.path()).read_bytes()==b"secret file bytes"
     assert "secret-file.txt" not in p.request.get(URL+"/api/v1/chats/"+cid+"/messages").text()
+    # Encrypted voice must record, send, decrypt locally and actually play.
+    q.get_by_role("button",name="Record voice message",exact=True).click()
+    expect(q.get_by_role("button",name="Stop recording",exact=True)).to_be_visible(timeout=10000)
+    q.wait_for_timeout(1450)
+    q.get_by_role("button",name="Stop recording",exact=True).click()
+    expect(q.locator(".file-preview audio")).to_be_visible(timeout=10000)
+    q.get_by_role("button",name="Send",exact=True).click()
+    decrypt=p.locator(".message").last.get_by_role("button",name="Open encrypted message")
+    expect(decrypt).to_be_visible(timeout=20000)
+    decrypt.click()
+    secure_voice=p.locator(".media-attachment audio")
+    play_media(secure_voice)
+    assert secure_voice.get_attribute("src").startswith("blob:")
+    assert "voice-" not in p.request.get(URL+"/api/v1/chats/"+cid+"/messages").text()
     # Tampered network ciphertext must fail authenticated decryption.
     m=next(m for m in response.json() if m.get("secure"))
     cipher_url=URL+"/api/v1/chats/"+cid+"/encrypted/"+str(m["id"])
@@ -325,7 +372,7 @@ with sync_playwright() as pw:
     p.get_by_role("button",name="Server administration",exact=True).click()
     admin=p.get_by_role("dialog",name="Server administration")
     expect(admin.get_by_text("Server version",exact=True)).to_be_visible(timeout=15000)
-    expect(admin.get_by_text("0.6.2",exact=True)).to_be_visible()
+    expect(admin.get_by_text("0.6.3",exact=True)).to_be_visible()
     p.set_viewport_size({"width":390,"height":844})
     assert p.evaluate("document.querySelector('.admin-shell').scrollWidth <= innerWidth+1"), "admin mobile overflow"
     p.screenshot(path="/tmp/gochat-admin-mobile.png")

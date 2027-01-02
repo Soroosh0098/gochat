@@ -1,0 +1,14 @@
+.app-version-panel{padding:.75rem;display:grid;gap:.45rem;border:1px solid var(--border, #81959845);background:var(--surface, #edf2f2);border-radius:12px;min-width:0;font-size:.86rem}
+.app-version-compact{margin:.35rem .7rem;border-color:#0f9f8c80;background:color-mix(in srgb,var(--accent,#0d9488) 12%,var(--surface,#edf2f2))}
+.app-version-status,.app-version-actions,.app-version-details{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.app-version-status svg{color:var(--accent,#0d9488);flex:none}
+.app-version-details{color:var(--muted,#65777c);font-size:.76rem;justify-content:space-between}
+.app-version-details b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.app-update-action,.app-version-check{display:inline-flex;align-items:center;gap:.35rem;border-radius:8px;min-height:34px;padding:.35rem .55rem;font:inherit;cursor:pointer}
+.app-update-action{background:var(--accent,#0d9488);color:var(--button-text,#fff);border:0;font-weight:600}
+.app-version-check{background:transparent;color:inherit;border:1px solid var(--border,#81959845)}
+.app-version-actions button:disabled{opacity:.55;cursor:not-allowed}
+.app-version-panel small{color:var(--muted,#65777c);line-height:1.45}
+.app-version-label{color:var(--muted,#65777c);font-size:11px;white-space:nowrap}
+.app-version-mobile-only{display:none}
+@media(max-width:640px){.app-version-mobile-only{display:block}.app-version-mobile-only:empty{display:none}}

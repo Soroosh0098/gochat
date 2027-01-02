@@ -2,6 +2,7 @@ package games
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -55,7 +56,7 @@ func TestGridRules(t *testing.T) {
 	}
 }
 func TestSnakesRules(t *testing.T) {
-	for n := 2; n <= 4; n++ {
+	for n := 2; n <= 5; n++ {
 		res, e := New("snakes", n)
 		if e != nil {
 			t.Fatal(e)
@@ -72,6 +73,9 @@ func TestSnakesRules(t *testing.T) {
 			}
 			var s snakeState
 			_ = json.Unmarshal(res.State, &s)
+			if res.Winners == nil && s.Turn != (prev.Turn+1)%n {
+				t.Fatal("incorrect next turn")
+			}
 			if s.Die < 1 || s.Die > 6 {
 				t.Fatal("bad die")
 			}
@@ -86,6 +90,64 @@ func TestSnakesRules(t *testing.T) {
 		}
 		if len(res.Winners) != 1 {
 			t.Fatal("game did not complete")
+		}
+		var final snakeState
+		_ = json.Unmarshal(res.State, &final)
+		winner := res.Winners[0]
+		if final.Positions[winner] != 100 || final.Turn != -1 {
+			t.Fatal("incorrect final result")
+		}
+		if _, e = Move("snakes", res.State, winner, Action{Kind: "roll"}); e == nil {
+			t.Fatal("post-win roll accepted")
+		}
+	}
+}
+
+func TestFivePlayerGameLimitsAndSnakesReconnect(t *testing.T) {
+	for _, kind := range []string{"snakes", "haft"} {
+		min, max := Limits(kind)
+		if min != 2 || max != 5 {
+			t.Fatalf("%s limits: %d,%d", kind, min, max)
+		}
+		if _, err := New(kind, 6); err == nil {
+			t.Fatal("six players accepted", kind)
+		}
+		r, err := New(kind, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := View(kind, r.State, 5); err == nil {
+			t.Fatal("out of bounds viewer", kind)
+		}
+	}
+	// At low positions a roll can never finish the game, so the fifth to
+	// first turn transition is deterministic regardless of server dice.
+	s := snakeState{Positions: []int{0, 0, 0, 0, 0}, Turn: 4, LastSeat: -1}
+	raw, _ := json.Marshal(s)
+	r, err := Move("snakes", raw, 4, Action{Kind: "roll"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err = decodeSnakes(r.State)
+	if err != nil || s.LastSeat != 4 || s.Turn != 0 || len(s.Positions) != 5 {
+		t.Fatal(s, err)
+	}
+	reconnected, _ := json.Marshal(s)
+	for seat := 0; seat < 5; seat++ {
+		v, err := View("snakes", r.State, seat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v2, err := View("snakes", reconnected, seat)
+		if err != nil || !reflect.DeepEqual(v, v2) {
+			t.Fatal("reconnect view changed", err)
+		}
+		want := 0
+		if seat == 0 {
+			want = 1
+		}
+		if len(v.(snakeView).Legal) != want {
+			t.Fatal("incorrect visible roll action", seat, v)
 		}
 	}
 }

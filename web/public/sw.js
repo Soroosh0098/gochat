@@ -19,6 +19,10 @@ self.addEventListener("activate", (e) =>
       .then(() => self.clients.claim()),
   ),
 );
+// Waiting updates become active only when a client explicitly requests it.
+self.addEventListener("message", (e) => {
+  if (e.data?.type === "GOCHAT_ACTIVATE") e.waitUntil(self.skipWaiting());
+});
 self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (
@@ -26,7 +30,8 @@ self.addEventListener("fetch", (e) => {
     u.origin !== self.location.origin ||
     u.pathname.startsWith("/api/") ||
     u.pathname.startsWith("/uploads/") ||
-    u.pathname === "/ws"
+    u.pathname === "/ws" ||
+    u.pathname === "/healthz"
   )
     return;
   if (e.request.mode === "navigate") {

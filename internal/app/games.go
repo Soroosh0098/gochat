@@ -182,13 +182,34 @@ func (a *App) createGame(w http.ResponseWriter, r *http.Request, u User, _ strin
 			return
 		}
 	}
+	// Link an immutable, server-owned timeline event to the game. A blank
+	// message body is deliberate even in encrypted chats; no plaintext is sent
+	// through their protected message endpoint.
+	// Do not expose the room ID indirectly through the ordinary clientId field.
+	eventToken, e := randomToken(18)
+	if e != nil {
+		a.internal(w, e)
+		return
+	}
+	event, e := tx.Exec("INSERT INTO messages(conversation_id,sender_id,client_id,body,created_at) VALUES(?,?,?,'',?)", chat, u.ID, "game-event:"+eventToken, now)
+	if e != nil {
+		a.internal(w, e)
+		return
+	}
+	eventID, e := event.LastInsertId()
+	if e != nil {
+		a.internal(w, e)
+		return
+	}
+	if _, e = tx.Exec("INSERT INTO game_invitation_messages(message_id,game_id) VALUES(?,?)", eventID, id); e != nil {
+		a.internal(w, e)
+		return
+	}
 	if e = tx.Commit(); e != nil {
 		a.internal(w, e)
 		return
 	}
-	for _, p := range ids {
-		a.hub.notify(p)
-	}
+	a.notifyMembers(r.Context(), chat)
 	reply(w, 201, map[string]string{"id": id})
 }
 func (a *App) gameAction(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -326,12 +347,26 @@ func (a *App) gameAction(w http.ResponseWriter, r *http.Request, u User, _ strin
 		fail(w, 409, "game_changed")
 		return
 	}
+	// Acceptance/status changes affect the invitation visible to chat members.
+	// Ordinary gameplay moves do not invalidate message pages or broadcast to
+	// nonparticipants.
+	timelineChanged := status != g.Status || v.Action == "accept"
+	if timelineChanged {
+		if _, e = tx.Exec("INSERT INTO conversation_revisions(conversation_id,revision) VALUES(?,1) ON CONFLICT(conversation_id) DO UPDATE SET revision=revision+1", g.Chat); e != nil {
+			a.internal(w, e)
+			return
+		}
+	}
 	if e = tx.Commit(); e != nil {
 		a.internal(w, e)
 		return
 	}
-	for _, p := range g.Players {
-		a.hub.notify(p.ID)
+	if timelineChanged {
+		a.notifyMembers(r.Context(), g.Chat)
+	} else {
+		for _, p := range g.Players {
+			a.hub.notify(p.ID)
+		}
 	}
 	reply(w, 200, map[string]bool{"ok": true})
 }

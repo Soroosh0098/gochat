@@ -135,7 +135,7 @@ type snakeView struct {
 }
 
 func newSnakes(n int) (Result, error) {
-	if n < 2 || n > 4 {
+	if n < 2 || n > 5 {
 		return Result{}, ErrMove
 	}
 	s := snakeState{Positions: make([]int, n), Turn: randomN(n), LastSeat: -1}
@@ -145,9 +145,26 @@ func snakeResult(s snakeState, winners []int) (Result, error) {
 	b, e := json.Marshal(s)
 	return Result{State: b, Winners: winners}, e
 }
-func moveSnakes(raw []byte, seat int, a Action) (Result, error) {
+
+// Decode persisted state before checking the requesting seat. The board remains
+// identical across old and new games; only the number of seats may grow.
+func decodeSnakes(raw []byte) (snakeState, error) {
 	var s snakeState
-	if json.Unmarshal(raw, &s) != nil || seat < 0 || seat >= len(s.Positions) || s.Turn != seat || a.Kind != "roll" {
+	if json.Unmarshal(raw, &s) != nil || len(s.Positions) < 2 || len(s.Positions) > 5 ||
+		s.Turn < -1 || s.Turn >= len(s.Positions) || s.LastSeat < -1 || s.LastSeat >= len(s.Positions) ||
+		s.Die < 0 || s.Die > 6 || s.Landed < 0 || s.Landed > 106 {
+		return snakeState{}, ErrMove
+	}
+	for _, p := range s.Positions {
+		if p < 0 || p > 100 || (p == 100 && s.Turn >= 0) {
+			return snakeState{}, ErrMove
+		}
+	}
+	return s, nil
+}
+func moveSnakes(raw []byte, seat int, a Action) (Result, error) {
+	s, err := decodeSnakes(raw)
+	if err != nil || seat < 0 || seat >= len(s.Positions) || s.Turn != seat || a.Kind != "roll" {
 		return Result{}, ErrMove
 	}
 	s.Die = randomN(6) + 1
@@ -169,8 +186,8 @@ func moveSnakes(raw []byte, seat int, a Action) (Result, error) {
 	return snakeResult(s, nil)
 }
 func viewSnakes(raw []byte, seat int) (any, error) {
-	var s snakeState
-	if json.Unmarshal(raw, &s) != nil {
+	s, err := decodeSnakes(raw)
+	if err != nil || seat < 0 || seat >= len(s.Positions) {
 		return nil, ErrMove
 	}
 	legal := []Action{}

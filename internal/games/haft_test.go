@@ -68,7 +68,7 @@ func haftViewOf(t *testing.T, raw []byte, seat int) haftView {
 }
 
 func TestHaftInitialStateAndPrivacy(t *testing.T) {
-	for n := 2; n <= 4; n++ {
+	for n := 2; n <= 5; n++ {
 		r, err := newHaft(n)
 		if err != nil || r.Winners != nil {
 			t.Fatalf("new %d: %+v %v", n, r, err)
@@ -106,7 +106,7 @@ func TestHaftInitialStateAndPrivacy(t *testing.T) {
 			}
 		}
 	}
-	for _, n := range []int{0, 1, 5} {
+	for _, n := range []int{0, 1, 6} {
 		if _, err := newHaft(n); !errors.Is(err, ErrMove) {
 			t.Fatal("invalid player count", n, err)
 		}
@@ -243,7 +243,7 @@ func TestHaftRejectsMalformedState(t *testing.T) {
 }
 
 func TestHaftPlayThrough(t *testing.T) {
-	for n := 2; n <= 4; n++ {
+	for n := 2; n <= 5; n++ {
 		r, err := newHaft(n)
 		if err != nil {
 			t.Fatal(err)
@@ -262,5 +262,41 @@ func TestHaftPlayThrough(t *testing.T) {
 		if len(r.Winners) != 1 {
 			t.Fatalf("match with %d players did not finish in 1000 greedy legal turns", n)
 		}
+	}
+}
+
+func TestHaftFivePlayerWrapAndReconnect(t *testing.T) {
+	// Seat four reverses across the fifth-to-fourth boundary; penalty
+	// stacking then cross the wrap edge in the reversed turn order.
+	s := haftFixture(t, [][]string{{"7S", "3D"}, {"7C", "4H"}, {"AH", "5H"}, {"7H", "8D"}, {"10H", "7D", "9S"}}, []string{"6H"}, 4, 1, 0, "H")
+	r, s := haftMove(t, haftRaw(t, s), 4, Action{Kind: "play", Card: "10H"})
+	if s.Turn != 3 || s.Direction != -1 {
+		t.Fatal(s)
+	}
+	for i, action := range []Action{{Kind: "play", Card: "7H"}, {Kind: "draw"}, {Kind: "play", Card: "7C"}, {Kind: "play", Card: "7S"}, {Kind: "play", Card: "7D"}} {
+		seat := (3 - i + 5) % 5
+		// View from persisted bytes matches the player to act; all other seats
+		// see their own hand only, and cannot submit the action.
+		if s.Turn != seat {
+			t.Fatalf("turn %d expected %d", s.Turn, seat)
+		}
+		vBefore := haftViewOf(t, r.State, seat)
+		vAfter := haftViewOf(t, haftRaw(t, s), seat)
+		if !reflect.DeepEqual(vBefore, vAfter) || len(vAfter.Counts) != 5 {
+			t.Fatal("reconnected view differs")
+		}
+		if _, err := moveHaft(r.State, (seat+1)%5, action); !errors.Is(err, ErrMove) {
+			t.Fatal("out of turn move accepted")
+		}
+		r, s = haftMove(t, r.State, seat, action)
+	}
+	if s.Turn != 3 || s.PendingDraw != 6 || len(s.Hands[4]) != 1 {
+		t.Fatal(s)
+	}
+	// The last (fifth) seat can win and cannot play after the match ends.
+	s = haftFixture(t, [][]string{{"2D"}, {"3D"}, {"4D"}, {"5D"}, {"2H"}}, []string{"6H"}, 4, 1, 0, "H")
+	r, s = haftMove(t, haftRaw(t, s), 4, Action{Kind: "play", Card: "2H"})
+	if !reflect.DeepEqual(r.Winners, []int{4}) || !s.Finished || len(haftViewOf(t, r.State, 4).Legal) != 0 {
+		t.Fatal(r.Winners)
 	}
 }

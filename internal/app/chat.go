@@ -36,25 +36,42 @@ type Chat struct {
 	ReadThrough    int64  `json:"readThrough"`
 	Revision       int64  `json:"revision"`
 	LastMessageID  int64  `json:"lastMessageId"`
+	OnlineCount    int    `json:"onlineCount"`
 }
 type Message struct {
-	ID             int64       `json:"id"`
-	SenderID       string      `json:"senderId"`
-	SenderName     string      `json:"senderName"`
-	Body           string      `json:"body"`
-	CreatedAt      int64       `json:"createdAt"`
-	ClientID       string      `json:"clientId"`
-	ReplyTo        int64       `json:"replyTo,omitempty"`
-	ReplyBody      string      `json:"replyBody,omitempty"`
-	ReplyName      string      `json:"replyName,omitempty"`
-	ReplyDeleted   bool        `json:"replyDeleted,omitempty"`
-	EditedAt       int64       `json:"editedAt,omitempty"`
-	DeletedAt      int64       `json:"deletedAt,omitempty"`
-	Reactions      []Reaction  `json:"reactions"`
-	Attachment     *Attachment `json:"attachment,omitempty"`
-	Secure         bool        `json:"secure,omitempty"`
-	SenderDeviceID string      `json:"senderDeviceId,omitempty"`
-	EncryptedBytes int64       `json:"encryptedBytes,omitempty"`
+	ID             int64           `json:"id"`
+	SenderID       string          `json:"senderId"`
+	SenderName     string          `json:"senderName"`
+	Body           string          `json:"body"`
+	CreatedAt      int64           `json:"createdAt"`
+	ClientID       string          `json:"clientId"`
+	ReplyTo        int64           `json:"replyTo,omitempty"`
+	ReplyBody      string          `json:"replyBody,omitempty"`
+	ReplyName      string          `json:"replyName,omitempty"`
+	ReplyDeleted   bool            `json:"replyDeleted,omitempty"`
+	EditedAt       int64           `json:"editedAt,omitempty"`
+	DeletedAt      int64           `json:"deletedAt,omitempty"`
+	Reactions      []Reaction      `json:"reactions"`
+	Attachment     *Attachment     `json:"attachment,omitempty"`
+	Secure         bool            `json:"secure,omitempty"`
+	SenderDeviceID string          `json:"senderDeviceId,omitempty"`
+	EncryptedBytes int64           `json:"encryptedBytes,omitempty"`
+	GameInvite     *GameInvitation `json:"gameInvite,omitempty"`
+}
+
+type GameInvitationPlayer struct {
+	Name     string `json:"name"`
+	Accepted bool   `json:"accepted"`
+}
+type GameInvitation struct {
+	RoomID     string                 `json:"roomId,omitempty"`
+	Kind       string                 `json:"kind"`
+	Status     string                 `json:"status"`
+	Total      int                    `json:"total"`
+	Accepted   int                    `json:"accepted"`
+	Invited    bool                   `json:"invited"`
+	MyAccepted bool                   `json:"myAccepted"`
+	Players    []GameInvitationPlayer `json:"players,omitempty"`
 }
 
 func (a *App) users(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -119,7 +136,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
  COALESCE((SELECT min(other.last_read) FROM members other WHERE other.conversation_id=c.id AND other.user_id<>m.user_id),0),
  COALESCE((SELECT revision FROM conversation_revisions WHERE conversation_id=c.id),0),
  COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),0),
- COALESCE((SELECT CASE WHEN e.envelope IS NOT NULL THEN 'encrypted' WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id LEFT JOIN message_ciphertexts e ON e.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
+ COALESCE((SELECT CASE WHEN gi.message_id IS NOT NULL THEN 'game_invite' WHEN e.envelope IS NOT NULL THEN 'encrypted' WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id LEFT JOIN message_ciphertexts e ON e.message_id=x.id LEFT JOIN game_invitation_messages gi ON gi.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
  EXISTS(SELECT 1 FROM conversation_security WHERE conversation_id=c.id),
  COALESCE((SELECT max(id) FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0)),0)
  FROM conversations c JOIN members m ON m.conversation_id=c.id AND m.user_id=? LEFT JOIN conversation_clears cc ON cc.conversation_id=c.id AND cc.user_id=m.user_id WHERE (COALESCE(cc.hidden,0)=0 OR EXISTS(SELECT 1 FROM messages z WHERE z.conversation_id=c.id AND z.id>cc.through)) AND (?='' OR c.id=?))
@@ -142,6 +159,19 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	if err = rows.Err(); err != nil {
 		a.internal(w, err)
 		return
+	}
+	rows.Close()
+	ids := make([]string, 0, len(out))
+	for _, c := range out {
+		ids = append(ids, c.ID)
+	}
+	presence, err := a.chatPresence(r.Context(), u.ID, ids, "")
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	for i := range out {
+		out[i].OnlineCount = presence[out[i].ID].OnlineCount
 	}
 	reply(w, 200, out)
 }
@@ -278,7 +308,18 @@ const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.clie
  COALESCE((SELECT json_group_array(json_object('emoji', g.emoji,'count',g.n,'mine',g.mine)) FROM
    (SELECT emoji,count(*) n,max(CASE WHEN user_id=? THEN 1 ELSE 0 END) mine FROM message_reactions WHERE message_id=m.id GROUP BY emoji ORDER BY emoji) g),'[]'),
  CASE WHEN f.content IS NOT NULL AND COALESCE(d.deleted_at,0)=0 THEN json_object('id',f.id,'name',f.filename,'mime',f.mime,'kind',f.kind,'size',f.size) ELSE '' END,
- e.message_id IS NOT NULL,COALESCE(e.sender_device,''),CASE WHEN e.envelope IS NOT NULL THEN e.size ELSE 0 END
+ e.message_id IS NOT NULL,COALESCE(e.sender_device,''),CASE WHEN e.envelope IS NOT NULL THEN e.size ELSE 0 END,
+ CASE WHEN gr.id IS NOT NULL AND COALESCE(d.deleted_at,0)=0 THEN json_object(
+   'roomId',CASE WHEN gm.user_id IS NOT NULL THEN gr.id ELSE '' END,
+   'kind',gr.kind,'status',gr.status,
+   'total',(SELECT count(*) FROM game_players gq WHERE gq.game_id=gr.id),
+   'accepted',(SELECT count(*) FROM game_players gq WHERE gq.game_id=gr.id AND gq.accepted=1),
+   'invited',json(CASE WHEN gm.user_id IS NOT NULL THEN 'true' ELSE 'false' END),
+   'myAccepted',json(CASE WHEN gm.accepted=1 THEN 'true' ELSE 'false' END),
+   'players',json(CASE WHEN gm.user_id IS NOT NULL THEN COALESCE((SELECT json_group_array(json_object(
+     'name',gp.name,'accepted',json(CASE WHEN gp.accepted=1 THEN 'true' ELSE 'false' END))) FROM
+     (SELECT gu.name,gpp.accepted FROM game_players gpp JOIN users gu ON gu.id=gpp.user_id WHERE gpp.game_id=gr.id ORDER BY gpp.seat) gp),'[]') ELSE '[]' END)
+ ) ELSE '' END
  FROM messages m JOIN users u ON u.id=m.sender_id
  LEFT JOIN message_details d ON d.message_id=m.id
  LEFT JOIN messages parent ON parent.id=d.reply_to AND parent.conversation_id=m.conversation_id AND parent.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=m.conversation_id AND user_id=?),0)
@@ -286,7 +327,10 @@ const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.clie
  LEFT JOIN message_details pd ON pd.message_id=parent.id
  LEFT JOIN message_attachments f ON f.message_id=m.id
  LEFT JOIN message_attachments pf ON pf.message_id=parent.id
- LEFT JOIN message_ciphertexts e ON e.message_id=m.id`
+ LEFT JOIN message_ciphertexts e ON e.message_id=m.id
+ LEFT JOIN game_invitation_messages gi ON gi.message_id=m.id
+ LEFT JOIN game_rooms gr ON gr.id=gi.game_id AND gr.conversation_id=m.conversation_id
+ LEFT JOIN game_players gm ON gm.game_id=gr.id AND gm.user_id=?`
 
 type Reaction struct {
 	Emoji string `json:"emoji"`
@@ -298,8 +342,8 @@ type scanner interface{ Scan(...any) error }
 func scanMessage(row scanner) (Message, error) {
 	var m Message
 	var replyDeleted int64
-	var reactions, attachment string
-	err := row.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID, &m.ReplyTo, &m.ReplyBody, &m.ReplyName, &replyDeleted, &m.EditedAt, &m.DeletedAt, &reactions, &attachment, &m.Secure, &m.SenderDeviceID, &m.EncryptedBytes)
+	var reactions, attachment, gameInvite string
+	err := row.Scan(&m.ID, &m.SenderID, &m.SenderName, &m.Body, &m.CreatedAt, &m.ClientID, &m.ReplyTo, &m.ReplyBody, &m.ReplyName, &replyDeleted, &m.EditedAt, &m.DeletedAt, &reactions, &attachment, &m.Secure, &m.SenderDeviceID, &m.EncryptedBytes, &gameInvite)
 	if err != nil {
 		return m, err
 	}
@@ -308,6 +352,9 @@ func scanMessage(row scanner) (Message, error) {
 	err = json.Unmarshal([]byte(reactions), &m.Reactions)
 	if err == nil && attachment != "" {
 		err = json.Unmarshal([]byte(attachment), &m.Attachment)
+	}
+	if err == nil && gameInvite != "" {
+		err = json.Unmarshal([]byte(gameInvite), &m.GameInvite)
 	}
 	return m, err
 }
@@ -342,9 +389,9 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User, _ string)
 			fail(w, 400, "invalid_input")
 			return
 		}
-		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id>?"+scope+" ORDER BY m.id ASC LIMIT 100", u.ID, u.ID, id, n, u.ID)
+		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id>?"+scope+" ORDER BY m.id ASC LIMIT 100", u.ID, u.ID, u.ID, id, n, u.ID)
 	} else {
-		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id<?"+scope+" AND (?='' OR (COALESCE(d.deleted_at,0)=0 AND (instr(lower(m.body),lower(?))>0 OR (f.content IS NOT NULL AND instr(lower(f.filename),lower(?))>0)))) ORDER BY m.id DESC LIMIT 100", u.ID, u.ID, id, before, u.ID, q, q, q)
+		rows, err = a.db.QueryContext(r.Context(), messageSelect+" WHERE m.conversation_id=? AND m.id<?"+scope+" AND (?='' OR (COALESCE(d.deleted_at,0)=0 AND (instr(lower(m.body),lower(?))>0 OR (f.content IS NOT NULL AND instr(lower(f.filename),lower(?))>0)))) ORDER BY m.id DESC LIMIT 100", u.ID, u.ID, u.ID, id, before, u.ID, q, q, q)
 	}
 	if err != nil {
 		a.internal(w, err)
@@ -447,7 +494,7 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 		var parent any
 		if v.ReplyTo != 0 {
 			var ok int
-			err = tx.QueryRow("SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND COALESCE(d.deleted_at,0)=0 AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=m.conversation_id AND user_id=?),0)", v.ReplyTo, id, u.ID).Scan(&ok)
+			err = tx.QueryRow("SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND COALESCE(d.deleted_at,0)=0 AND NOT EXISTS(SELECT 1 FROM game_invitation_messages gi WHERE gi.message_id=m.id) AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=m.conversation_id AND user_id=?),0)", v.ReplyTo, id, u.ID).Scan(&ok)
 			if checkRow(err) {
 				fail(w, 400, "invalid_reply")
 				return
@@ -506,7 +553,7 @@ func (a *App) persistMessage(w http.ResponseWriter, r *http.Request, u User, id 
 		a.internal(w, err)
 		return
 	}
-	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, existing))
+	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, u.ID, existing))
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -557,40 +604,99 @@ func (a *App) notifyMembers(ctx context.Context, id string) {
 	}
 }
 
+type subscription struct {
+	sync     chan struct{}
+	presence chan struct{}
+}
 type hub struct {
 	mu   sync.Mutex
-	subs map[string]map[chan struct{}]bool
+	subs map[string]map[*subscription]bool // false reserves a connection slot before acceptance
 }
 
-func newHub() *hub { return &hub{subs: make(map[string]map[chan struct{}]bool)} }
-func (h *hub) add(user string) (chan struct{}, bool) {
+func newHub() *hub { return &hub{subs: make(map[string]map[*subscription]bool)} }
+func (h *hub) add(user string) (*subscription, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.subs[user]) >= 8 {
 		return nil, false
 	}
-	ch := make(chan struct{}, 1)
+	ch := &subscription{sync: make(chan struct{}, 1), presence: make(chan struct{}, 1)}
 	if h.subs[user] == nil {
-		h.subs[user] = make(map[chan struct{}]bool)
+		h.subs[user] = make(map[*subscription]bool)
 	}
-	h.subs[user][ch] = true
+	h.subs[user][ch] = false
 	return ch, true
 }
-func (h *hub) remove(user string, ch chan struct{}) {
+func (h *hub) activate(user string, ch *subscription) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if _, ok := h.subs[user][ch]; !ok {
+		return false
+	}
+	wasOnline := h.onlineLocked(user)
+	h.subs[user][ch] = true
+	return !wasOnline
+}
+func (h *hub) onlineLocked(user string) bool {
+	for _, online := range h.subs[user] {
+		if online {
+			return true
+		}
+	}
+	return false
+}
+func (h *hub) online(user string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.onlineLocked(user)
+}
+func (h *hub) remove(user string, ch *subscription) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	wasOnline := h.subs[user][ch]
 	delete(h.subs[user], ch)
 	if len(h.subs[user]) == 0 {
 		delete(h.subs, user)
 	}
+	return wasOnline && !h.onlineLocked(user)
 }
 func (h *hub) notify(user string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for ch := range h.subs[user] {
 		select {
-		case ch <- struct{}{}:
+		case ch.sync <- struct{}{}:
 		default:
+		}
+	}
+}
+func (h *hub) notifyPresence(user string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch, active := range h.subs[user] {
+		if active {
+			select {
+			case ch.presence <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// Only peers who currently share a conversation with this account receive a
+// generic presence invalidation. The event deliberately contains no user ID.
+func (a *App) notifyPresencePeers(user string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	rows, err := a.db.QueryContext(ctx, `SELECT DISTINCT peer.user_id FROM members mine JOIN members peer ON peer.conversation_id=mine.conversation_id WHERE mine.user_id=? AND peer.user_id<>?`, user, user)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var peer string
+		if rows.Scan(&peer) == nil {
+			a.hub.notifyPresence(peer)
 		}
 	}
 }
@@ -604,7 +710,11 @@ func (a *App) socket(w http.ResponseWriter, r *http.Request, u User, hash string
 		fail(w, 429, "too_many_connections")
 		return
 	}
-	defer a.hub.remove(u.ID, ch)
+	defer func() {
+		if a.hub.remove(u.ID, ch) {
+			a.notifyPresencePeers(u.ID)
+		}
+	}()
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -617,24 +727,36 @@ func (a *App) socket(w http.ResponseWriter, r *http.Request, u User, hash string
 		yes, err := exists(ctx, a.db, "SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=sessions.user_id)", hash, u.ID, time.Now().Unix())
 		return err == nil && yes
 	}
-	emit := func() bool {
+	emit := func(kind string) bool {
 		if !active() {
 			_ = conn.Close(websocket.StatusPolicyViolation, "session expired")
 			return false
 		}
 		c, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		return wsjson.Write(c, conn, map[string]string{"type": "sync"}) == nil
+		return wsjson.Write(c, conn, map[string]string{"type": kind}) == nil
 	}
-	if !emit() {
+	if !active() {
+		_ = conn.Close(websocket.StatusPolicyViolation, "session expired")
 		return
+	}
+	firstOnline := a.hub.activate(u.ID, ch)
+	if !emit("sync") {
+		return
+	}
+	if firstOnline {
+		a.notifyPresencePeers(u.ID)
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ch:
-			if !emit() {
+		case <-ch.sync:
+			if !emit("sync") {
+				return
+			}
+		case <-ch.presence:
+			if !emit("presence") {
 				return
 			}
 		case <-ticker.C:

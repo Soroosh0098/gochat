@@ -1,6 +1,9 @@
 "use client";
 import Admin from "./admin";
+import "./presence.css";
+import { useAppVersion, AppVersionPanel, AppVersionLabel } from "./app-version";
 import { GameCenter, GameButton, useGames } from "./games";
+import { GameInviteCard, type GameInvitation } from "./game-invite";
 import {
   CryptoPanel,
   SecureContent,
@@ -85,6 +88,7 @@ type Chat = {
   readThrough: number;
   revision: number;
   lastMessageId: number;
+  onlineCount?: number;
 };
 type Msg = {
   id: number;
@@ -104,9 +108,11 @@ type Msg = {
   secure?: boolean;
   senderDeviceId?: string;
   encryptedBytes?: number;
+  gameInvite?: GameInvitation;
 };
 type Person = { id: string; username: string; name: string };
-type ChatMember = Person & { role: "admin" | "member"; bio?: string };
+type ChatMember = Person & { role: "admin" | "member"; bio?: string; online?: boolean };
+type ChatPresence = { onlineCount: number; onlineIds?: string[] };
 const emojis = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 type Theme = "light" | "dark" | "system";
 type InstallEvent = Event & {
@@ -116,6 +122,7 @@ type InstallEvent = Event & {
 
 const words = {
   en: {
+    gameInvitation: "Game invitation",
     encryptedChat: "End-to-end encrypted (preview)",
     encryptedHint:
       "Create a separate encrypted conversation. Existing messages are not migrated. Verify devices independently before sending.",
@@ -223,6 +230,12 @@ const words = {
     newMessage: "Write a message…",
     send: "Send",
     online: "Connected",
+    presenceOnline: "Online",
+    presenceOffline: "Offline",
+    presenceUnknown: "Status unavailable",
+    onlineMembers: "Online members",
+    allMembers: "All members",
+    noOnline: "No members online",
     offline: "Reconnecting",
     group: "Group",
     direct: "Private chat",
@@ -292,6 +305,7 @@ const words = {
     unauthorized: "Session expired. Please sign in again.",
   },
   fa: {
+    gameInvitation: "دعوت به بازی",
     encryptedChat: "رمزنگاری سرتاسری (پیش‌نمایش)",
     encryptedHint:
       "گفتگوی رمز‌شده جداگانه بسازید؛ پیام‌های قبلی تغییر نمی‌کنند. قبل از ارسال، دستگاه‌ها را مستقل تأیید کنید.",
@@ -398,6 +412,12 @@ const words = {
     newMessage: "پیام بنویسید…",
     send: "ارسال",
     online: "متصل",
+    presenceOnline: "آنلاین",
+    presenceOffline: "آفلاین",
+    presenceUnknown: "وضعیت نامشخص",
+    onlineMembers: "اعضای آنلاین",
+    allMembers: "همه اعضا",
+    noOnline: "هیچ عضوی آنلاین نیست",
     offline: "در حال اتصال مجدد",
     group: "گروه",
     direct: "گفتگوی خصوصی",
@@ -568,6 +588,7 @@ async function copyText(value: string) {
 }
 
 export default function Home() {
+  const appVersion = useAppVersion();
   const [secureContext, setSecureContext] = useState<boolean | null>(null);
   const [lang, setLang] = useState<Lang>("en"),
     [theme, setTheme] = useState<Theme>("system");
@@ -631,6 +652,7 @@ export default function Home() {
     [connected, setConnected] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
+  const [initialGameRoom, setInitialGameRoom] = useState("");
   const games = useGames(user?.id || "");
   const inviteCount = games.rooms.filter(
     (r) =>
@@ -673,6 +695,7 @@ export default function Home() {
     [searchMore, setSearchMore] = useState(false),
     [searchBefore, setSearchBefore] = useState(0),
     [chatMembers, setChatMembers] = useState<ChatMember[]>([]),
+    [membersOnlineOnly, setMembersOnlineOnly] = useState(false),
     [addUsername, setAddUsername] = useState(""),
     [membersLoading, setMembersLoading] = useState(false);
   const [pickedFile, setPickedFile] = useState<{
@@ -698,6 +721,9 @@ export default function Home() {
   notifyRef.current = notifyEnabled;
   languageRef.current = lang;
   const chatsRef = useRef<Chat[]>([]);
+  const presenceSeq = useRef(0);
+  const modalRef = useRef(modal);
+  modalRef.current = modal;
   const listOptions = useRef({ page: chatPage, search, filter });
   listOptions.current = { page: chatPage, search, filter };
   const serverRevisions = useRef<Record<string, number>>({}),
@@ -720,6 +746,9 @@ export default function Home() {
     refreshPending = useRef(false);
   const active = chats.find((c) => c.id === selected) ||
     (selectedMetadata?.id === selected ? selectedMetadata : undefined);
+  const presenceLabel = (c: Chat) => c.onlineCount === undefined ? t("presenceUnknown") :
+    c.kind === "group" ? `${c.onlineCount.toLocaleString(lang === "fa" ? "fa-IR" : "en-US")} ${t("presenceOnline")}` :
+    t(c.onlineCount > 0 ? "presenceOnline" : "presenceOffline");
   const visiblePending = historyDepth ? [] : pending.filter((p) =>
     p.chat === selected && !messages.some((m) => m.clientId === p.clientId),
   ).slice(-100);
@@ -730,10 +759,30 @@ export default function Home() {
     secureContext ? user?.id || "" : "",
     secureContext && activeSecure ? selected : "",
   );
+  const clearPresence = useCallback(() => {
+    chatsRef.current = chatsRef.current.map((c) => ({...c, onlineCount: undefined}));
+    setChats(chatsRef.current);
+    setSelectedMetadata((c) => c ? {...c, onlineCount: undefined} : c);
+    setChatMembers((v) => v.map((m) => ({...m, online: undefined})));
+  }, []);
   const persistDrafts = (v: Record<string, string>) =>
     Object.fromEntries(
       Object.entries(v).filter(([id]) => !knownSecure.current.has(id)),
     );
+  const updateBlocked = Boolean(busy || recording || sealing || sending.length || storing.length || pickedFile || editing ||
+    Object.entries(drafts).some(([id, value]) => value.trim() && knownSecure.current.has(id)));
+  const updateSnapshot = useRef({ blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending });
+  updateSnapshot.current = { blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending };
+  async function beforeUpdateReload() {
+    const current = updateSnapshot.current;
+    if (current.blocked) return false;
+    if (current.userID) {
+      if (current.loadedLocal !== current.userID) return false;
+      try { await saveLocal(current.userID, { drafts: current.drafts, pending: current.pending }); }
+      catch { return false; }
+    }
+    return true;
+  }
   function errorText(s: string) {
     return s && s in words[lang]
       ? t(s as Word)
@@ -747,8 +796,6 @@ export default function Home() {
     if (l === "fa" || l === "en") setLang(l);
     const th = localStorage.getItem("gochat-theme");
     if (th === "light" || th === "dark" || th === "system") setTheme(th);
-    if ("serviceWorker" in navigator && window.isSecureContext)
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
     const install = (e: Event) => {
       e.preventDefault();
       setInstallEvent(e as InstallEvent);
@@ -1039,8 +1086,29 @@ export default function Home() {
     } catch (e) {
       if (gen === generation.current && (e as Error).message === "unauthorized")
         reset();
+      else if (gen === generation.current && requestId === chatRefreshSeq.current) clearPresence();
     }
-  }, [reset]);
+  }, [reset, clearPresence]);
+  const refreshPresence = useCallback(async () => {
+    const gen = generation.current;
+    const request = ++presenceSeq.current;
+    const memberChat = modalRef.current === "members" ? selectedRef.current : "";
+    const ids = [...new Set([...chatsRef.current.map((c) => c.id), selectedRef.current].filter(Boolean))];
+    if (!ids.length || !activeUser.current) return;
+    try {
+      const params = new URLSearchParams({ ids: ids.join(","), memberChat });
+      const result = await api<Record<string, ChatPresence>>("chats/presence?" + params);
+      if (gen !== generation.current || request !== presenceSeq.current) return;
+      const apply = (c: Chat) => result[c.id] ? {...c, onlineCount: result[c.id].onlineCount} : c;
+      chatsRef.current = chatsRef.current.map(apply);
+      setChats(chatsRef.current);
+      setSelectedMetadata((c) => c ? apply(c) : c);
+      if (memberChat && selectedRef.current === memberChat && modalRef.current === "members" && result[memberChat]) {
+        const online = new Set(result[memberChat].onlineIds || []);
+        setChatMembers((v) => v.map((m) => ({...m, online: online.has(m.id)})));
+      }
+    } catch { if (gen === generation.current && request === presenceSeq.current) clearPresence(); }
+  }, [clearPresence]);
   useEffect(() => {
     if (!user) return;
     setLoadingChats(true);
@@ -1123,6 +1191,7 @@ export default function Home() {
       socket: WebSocket | null = null,
       timer: ReturnType<typeof setTimeout>,
       backoff = 500;
+    let presenceTimer: ReturnType<typeof setTimeout> | undefined;
     let queued = false;
     const sync = async () => {
       if (closed) return;
@@ -1133,6 +1202,7 @@ export default function Home() {
       refreshPending.current = true;
       try {
         await refreshChats();
+        if (modalRef.current === "members") void refreshPresence();
         if (selectedRef.current) await fetchMessages(selectedRef.current);
       } finally {
         refreshPending.current = false;
@@ -1154,7 +1224,13 @@ export default function Home() {
         backoff = 500;
         void sync();
       };
-      socket.onmessage = () => {
+      socket.onmessage = (event) => {
+        try {
+          if (JSON.parse(event.data).type === "presence") {
+            if (!presenceTimer) presenceTimer = setTimeout(() => { presenceTimer = undefined; if (!closed) void refreshPresence(); }, 180);
+            return;
+          }
+        } catch { /* backwards-compatible generic sync */ }
         window.dispatchEvent(new Event("gochat-sync"));
         void sync();
       };
@@ -1176,11 +1252,12 @@ export default function Home() {
     return () => {
       closed = true;
       clearTimeout(timer);
+      clearTimeout(presenceTimer);
       clearInterval(poll);
       document.removeEventListener("visibilitychange", onVisible);
       socket?.close();
     };
-  }, [user, refreshChats, fetchMessages]);
+  }, [user, refreshChats, fetchMessages, refreshPresence]);
   const choose = useCallback(
     (id: string) => {
       messageRequest.current?.abort();
@@ -1966,6 +2043,8 @@ export default function Home() {
                   )}
                 </>
               )}
+              <AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} compact />
+              <AppVersionLabel />
               <p className="privacy">
                 <LockKeyhole size={13} />
                 {t("privacy")}
@@ -2018,6 +2097,7 @@ export default function Home() {
       </aside>
       <aside className="sidebar">
         {secureContext === false && <div className="http-mode-warning" role="status">{t("insecureHTTP")}</div>}
+        <AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} compact />
         <header className="sidebar-head">
           <div>
             <p className="eyebrow">
@@ -2029,7 +2109,7 @@ export default function Home() {
             <GameButton
               lang={lang}
               count={inviteCount}
-              onClick={() => setGamesOpen(true)}
+              onClick={() => {setInitialGameRoom("");setGamesOpen(true);}}
             />
             <button
               className="square"
@@ -2076,7 +2156,10 @@ export default function Home() {
                 className={"chat-row " + (c.id === selected ? "selected" : "")}
                 onClick={() => choose(c.id)}
               >
-                <Avatar name={c.title} kind={c.kind} />
+                <span className="presence-avatar">
+                  <Avatar name={c.title} kind={c.kind} />
+                  {c.kind === "direct" && <span className={"presence-dot avatar-presence " + (c.onlineCount ? "is-online" : "")} title={presenceLabel(c)} aria-label={presenceLabel(c)} role="img" />}
+                </span>
                 <div className="chat-label">
                   <b dir="auto">
                     {c.encrypted && (
@@ -2087,6 +2170,7 @@ export default function Home() {
                   <span dir="auto">
                     {c.previewDeleted
                       ? t("deleted")
+                      : c.previewKind === "game_invite" ? t("gameInvitation")
                       : c.previewKind === "encrypted"
                         ? t("encryptedMessage")
                         : c.previewKind === "voice"
@@ -2096,6 +2180,7 @@ export default function Home() {
                 </div>
                 <div className="chat-meta">
                   <ClockStamp n={c.updatedAt} lang={lang} />
+                  {c.kind === "group" && c.onlineCount !== undefined && <span className={"presence-count " + (c.onlineCount ? "is-online" : "")}><i className="presence-dot" aria-hidden="true" />{presenceLabel(c)}</span>}
                   {c.unread > 0 && (
                     <span className="unread">
                       {c.unread > 99 ? "99+" : c.unread}
@@ -2157,15 +2242,12 @@ export default function Home() {
               <Avatar name={active.title} kind={active.kind} />
               <div className="chat-title">
                 <b dir="auto">{active.title}</b>
-                <span>
-                  {activeSecure ? (
-                    <>
-                      <LockKeyhole size={12} /> {t("encryptedChat")}
-                    </>
-                  ) : (
-                    t(active.kind)
-                  )}
-                </span>
+                <button className={"presence-header " + (active.onlineCount ? "is-online" : "")} title={activeSecure ? t("encryptedChat") + " · " + presenceLabel(active) : t("members") + " · " + presenceLabel(active)}
+                  aria-label={t("onlineMembers") + " · " + presenceLabel(active)} onClick={() => {setChatMembers([]);setAddUsername("");setError("");setMembersOnlineOnly(true);setModal("members");}}>
+                  {activeSecure && <LockKeyhole size={12} aria-hidden="true" />}
+                  <i className="presence-dot" aria-hidden="true" />
+                  <span>{presenceLabel(active)}</span>
+                </button>
               </div>
               {activeSecure ? (
                 <button
@@ -2199,6 +2281,7 @@ export default function Home() {
                   setChatMembers([]);
                   setAddUsername("");
                   setError("");
+                  setMembersOnlineOnly(false);
                   setModal("members");
                 }}
               >
@@ -2217,7 +2300,7 @@ export default function Home() {
                       !r.players.find((p) => p.id === user?.id)?.accepted,
                   ).length
                 }
-                onClick={() => setGamesOpen(true)}
+                onClick={() => {setInitialGameRoom("");setGamesOpen(true);}}
                 chat
               />
               <span className="connection">
@@ -2226,6 +2309,7 @@ export default function Home() {
               </span>
             </header>
             {secureContext === false && <div className="http-mode-warning" title={t("insecureHTTP")}>{lang === "fa" ? "اتصال HTTP، بدون رمزنگاری مسیر" : "HTTP connection, not encrypted in transit"}</div>}
+            <div className="app-version-mobile-only"><AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} compact /></div>
             {activeSecure && (
               <div className="secure-banner">
                 <LockKeyhole size={15} />
@@ -2305,7 +2389,11 @@ export default function Home() {
                               </span>
                             </div>
                           )}
-                          {!m.deletedAt && m.secure ? (
+                          {!m.deletedAt && m.gameInvite ? (
+                            <GameInviteCard invitation={m.gameInvite} sender={m.senderName} lang={lang} onOpen={(id)=>{
+                              setInitialGameRoom(id); setGamesOpen(true);
+                            }}/>
+                          ) : !m.deletedAt && m.secure ? (
                             <SecureContent
                               lang={lang}
                               chat={selected}
@@ -2326,6 +2414,7 @@ export default function Home() {
                               chat={selected}
                               file={m.attachment}
                               download={t("download")}
+                              lang={lang}
                             />
                           )}
                           {!m.deletedAt && !!m.reactions?.length && (
@@ -2366,7 +2455,7 @@ export default function Home() {
                                   <Check size={14} />
                                 </span>
                               ))}
-                            {!m.deletedAt && (
+                            {!m.deletedAt && !m.gameInvite && (
                               <button
                                 className="message-more"
                                 title={t("actions")}
@@ -2383,7 +2472,7 @@ export default function Home() {
                               </button>
                             )}
                           </div>
-                          {!m.deletedAt && actionMenu === m.id && (
+                          {!m.deletedAt && !m.gameInvite && actionMenu === m.id && (
                             <div className="message-actions">
                               {!m.secure && (
                                 <div
@@ -2591,6 +2680,7 @@ export default function Home() {
                 file={pickedFile.file}
                 voice={pickedFile.kind === "voice"}
                 cancel={t("cancel")}
+                lang={lang}
                 onCancel={() => setPickedFile(null)}
               />
             )}
@@ -2717,10 +2807,11 @@ export default function Home() {
           lang={lang}
           user={user.id}
           chat={active}
+          initialRoomId={initialGameRoom}
           rooms={games.rooms}
           loading={games.loading}
           refresh={games.refresh}
-          onClose={() => setGamesOpen(false)}
+          onClose={() => {setGamesOpen(false);setInitialGameRoom("");}}
         />
       )}
       {cryptoPanel && user && (
@@ -2944,20 +3035,26 @@ export default function Home() {
               </div>
             ) : modal === "members" ? (
               <div className="form">
+                <div className="presence-filters" aria-label={t("members")}>
+                  <button type="button" className={!membersOnlineOnly ? "chosen" : ""} aria-pressed={!membersOnlineOnly} onClick={() => setMembersOnlineOnly(false)}>{t("allMembers")} ({chatMembers.length})</button>
+                  <button type="button" className={membersOnlineOnly ? "chosen" : ""} aria-pressed={membersOnlineOnly} onClick={() => setMembersOnlineOnly(true)}><i className="presence-dot is-online" aria-hidden="true" />{t("onlineMembers")} ({chatMembers.filter((m) => m.online).length})</button>
+                </div>
                 {membersLoading ? (
                   <div className="loading center">
                     <Spin />
                   </div>
                 ) : (
                   <div className="people-list">
-                    {chatMembers.map((m) => (
+                    {membersOnlineOnly && !chatMembers.some((m) => m.online) && <p className="muted">{t(chatMembers.some((m) => m.online === undefined) ? "presenceUnknown" : "noOnline")}</p>}
+                    {[...chatMembers].filter((m) => !membersOnlineOnly || m.online).sort((a,b) => Number(!!b.online) - Number(!!a.online)).map((m) => (
                       <div key={m.id} className="person">
-                        <Avatar name={m.name} />
+                        <span className="presence-avatar"><Avatar name={m.name} /><span className={"presence-dot avatar-presence " + (m.online ? "is-online" : "")} aria-hidden="true" /></span>
                         <span>
                           <b dir="auto">{m.name}</b>
                           <small dir="ltr">
                             @{m.username} · {t(m.role)}
                           </small>
+                          <small className={"member-presence " + (m.online ? "is-online" : "")}><i className="presence-dot" aria-hidden="true" />{t(m.online === undefined ? "presenceUnknown" : m.online ? "presenceOnline" : "presenceOffline")}</small>
                           {m.bio && (
                             <small className="member-bio" dir="auto">
                               {m.bio}
@@ -3145,6 +3242,7 @@ export default function Home() {
                     <option value="fa">فارسی</option>
                   </select>
                 </div>
+                <AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} />
                 {installEvent && (
                   <Button
                     className="secondary"

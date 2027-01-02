@@ -122,6 +122,38 @@ func TestAttachmentsAndProfile(t *testing.T) {
 	if voice.Attachment.Kind != "voice" || !strings.HasPrefix(voice.Attachment.Mime, "audio/") {
 		t.Fatal(voice)
 	}
+	voiceURL := route + "/attachments/" + voice.Attachment.ID
+	req = httptest.NewRequest("GET", voiceURL, nil)
+	req.AddCookie(bob)
+	req.Header.Set("Range", "bytes=0-1") // iOS uses short probe ranges.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 206 || rec.Header().Get("Content-Type") != "audio/wav" || rec.Header().Get("Accept-Ranges") != "bytes" || rec.Header().Get("Content-Range") != fmt.Sprintf("bytes 0-1/%d", len(wave)) || rec.Body.String() != "RI" || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "inline") {
+		t.Fatal("voice range", rec.Code, rec.Header(), rec.Body.String())
+	}
+	req = httptest.NewRequest("HEAD", voiceURL, nil)
+	req.AddCookie(bob)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "audio/wav" || rec.Body.Len() != 0 {
+		t.Fatal("voice HEAD", rec.Code, rec.Header())
+	}
+	req = httptest.NewRequest("GET", voiceURL+"?download=1", nil)
+	req.AddCookie(bob)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "attachment") || !bytes.Equal(rec.Body.Bytes(), wave) {
+		t.Fatal("voice download", rec.Code, rec.Header())
+	}
+	want(t, g(voiceURL, eve), 404)
+	want(t, g(voiceURL, nil), 401)
+	// A WAV uploaded as an ordinary file is playable without expanding schema kinds.
+	r = upload("audio.wav", "file", "file-client-000006", "", wave, bob)
+	want(t, r, 200)
+	ordinaryAudio := read[Message](t, r)
+	if ordinaryAudio.Attachment.Kind != "file" || ordinaryAudio.Attachment.Mime != "audio/wav" {
+		t.Fatal(ordinaryAudio)
+	}
 	action := fmt.Sprintf("%s/messages/%d/action", route, msg.ID)
 	want(t, p(action, map[string]string{"action": "delete"}, bob), 403)
 	want(t, p(action, map[string]string{"action": "delete"}, owner), 200)

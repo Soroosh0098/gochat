@@ -1,0 +1,118 @@
+.media-attachment > .media-image-trigger {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  color: inherit;
+  background: transparent;
+  cursor: zoom-in;
+}
+.media-image-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.media-image-trigger .media-zoom {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset-inline-end: 8px;
+  bottom: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.73);
+}
+.media-attachment video,
+.file-preview video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 320px;
+  min-height: 70px;
+  border-radius: 12px;
+  background: #080c13;
+  object-fit: contain;
+}
+.file-preview video {
+  max-height: 110px;
+  max-width: 180px;
+}
+.media-lightbox {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 12px;
+  max-width: 100vw;
+  max-height: 100vh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: #fff;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.media-lightbox::backdrop {
+  background: rgba(2, 6, 15, 0.91);
+}
+.media-lightbox-frame {
+  overflow: hidden;
+  border-radius: 14px;
+  background: #131925;
+  color: #fff;
+  width: fit-content;
+  max-width: min(94vw, 1100px);
+}
+.media-lightbox-frame header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+}
+.media-lightbox-frame header b {
+  flex: 1;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline-start: 5px;
+  font-size: 0.9rem;
+}
+.media-lightbox .icon {
+  color: #fff;
+  flex-shrink: 0;
+}
+.media-lightbox .icon:hover {
+  background: #303949;
+}
+.media-attachment .media-lightbox-frame > img {
+  display: block;
+  max-width: min(94vw, 1100px);
+  max-height: calc(100vh - 92px);
+  max-height: calc(100dvh - 92px);
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  object-fit: contain;
+  margin: auto;
+}
+.media-error {
+  display: grid;
+  gap: 5px;
+  font-size: 0.79rem;
+  color: var(--muted);
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  padding: 8px;
+}
+.media-error button {
+  justify-self: start;
+  font-size: 0.77rem;
+  gap: 5px;
+}

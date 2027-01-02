@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Haft Khabis (Seven Evil), GoChat's explicit 2–4-player variant:
+// Haft Khabis (Seven Evil), GoChat's explicit 2–5-player variant:
 //   - Deal seven cards each. Turn order initially increases by seat; the starting
 //     discard has no special effect. Only the server can shuffle or draw cards.
 //   - Match the current suit or discard's rank; a jack is wild and requires a
@@ -62,7 +62,7 @@ func haftValidCard(c string) bool {
 func haftTop(s haftState) string { return s.Discard[len(s.Discard)-1] }
 
 func newHaft(n int) (Result, error) {
-	if n < 2 || n > 4 {
+	if n < 2 || n > 5 {
 		return Result{}, ErrMove
 	}
 	deck := make([]string, 0, 52)
@@ -97,7 +97,7 @@ func haftDecode(raw []byte) (haftState, error) {
 		return s, err
 	}
 	n := len(s.Hands)
-	if n < 2 || n > 4 || s.Turn < 0 || s.Turn >= n || len(s.Discard) == 0 ||
+	if n < 2 || n > 5 || s.Turn < 0 || s.Turn >= n || len(s.Discard) == 0 ||
 		!haftValidSuit(s.Suit) || (s.Direction != 1 && s.Direction != -1) ||
 		s.PendingDraw < 0 || s.PendingDraw > 8 || s.PendingDraw%2 != 0 {
 		return s, ErrMove

@@ -1,0 +1,17 @@
+.game-invite-card{display:flex;flex-direction:column;gap:10px;min-width:0;width:min(310px,100%);overflow-wrap:anywhere;padding:4px 2px 6px}
+.game-invite-card header{display:flex;gap:9px;align-items:center}
+.game-invite-card header>div{display:grid;min-width:0;gap:4px}
+.game-invite-card header strong{font-size:1.04rem}
+.game-invite-card header small,.game-invite-disclosure{font-size:.72rem;color:var(--muted)}
+.game-invite-icon{display:grid;place-items:center;flex-shrink:0;width:42px;height:42px;border-radius:12px;background:var(--surface);color:var(--accent)}
+.game-invite-progress{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:.73rem}
+.game-invite-progress>span:last-child{display:flex;align-items:center;gap:4px;color:var(--muted)}
+.game-invite-state{background:var(--surface);padding:4px 8px;border-radius:999px;font-weight:650}
+.game-invite-state.active,.game-invite-players .accepted{color:var(--accent)}
+.game-invite-state.cancelled{color:var(--danger)}
+.game-invite-players{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.game-invite-players li{display:flex;align-items:center;gap:5px;min-width:0;font-size:.8rem}
+.game-invite-players li span{flex:1;min-width:0}
+.game-invite-players li small{color:var(--muted);font-size:.69rem}
+.game-invite-open{white-space:normal;width:100%;font-size:.84rem;min-height:40px;padding:8px}
+.game-invite-disclosure{line-height:1.5}

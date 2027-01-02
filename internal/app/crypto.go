@@ -428,7 +428,7 @@ func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ st
 		var parent any
 		if v.ReplyTo > 0 {
 			var ok int
-			e = tx.QueryRow("SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND COALESCE(d.deleted_at,0)=0 AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=m.conversation_id AND user_id=?),0)", v.ReplyTo, id, u.ID).Scan(&ok)
+			e = tx.QueryRow("SELECT 1 FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE m.id=? AND m.conversation_id=? AND COALESCE(d.deleted_at,0)=0 AND NOT EXISTS(SELECT 1 FROM game_invitation_messages gi WHERE gi.message_id=m.id) AND m.id>COALESCE((SELECT through FROM conversation_clears WHERE conversation_id=m.conversation_id AND user_id=?),0)", v.ReplyTo, id, u.ID).Scan(&ok)
 			if checkRow(e) {
 				fail(w, 400, "invalid_reply")
 				return
@@ -478,7 +478,7 @@ func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ st
 		a.internal(w, err)
 		return
 	}
-	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, existing))
+	m, err := scanMessage(tx.QueryRow(messageSelect+" WHERE m.id=?", u.ID, u.ID, u.ID, existing))
 	if err != nil {
 		a.internal(w, err)
 		return

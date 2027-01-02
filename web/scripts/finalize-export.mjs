@@ -19,6 +19,7 @@ const assets = [
   "/icon.svg",
   "/icon-192.png",
   "/icon-512.png",
+  "/voice-worklet.js",
   ...(await walk(path.pathname)).map((name) => "/_next/static/" + name),
 ].sort();
 const hash = createHash("sha256");

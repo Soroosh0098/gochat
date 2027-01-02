@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.6.2).** Core messaging, opt-in encrypted conversations and six multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v0.6.3).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Product vision
 
@@ -208,7 +208,7 @@ assume those backups restore local private keys.
 
 ## Multiplayer games (v0.6 preview)
 
-The game's controller icon in a conversation opens a six-game catalog. Invite
+The game's controller icon in a conversation opens a seven-game catalog. Invite
 other conversation members, choose seats, and start when each invited player
 accepts. All participants can close and reopen the same game later; committed
 moves, invitations, scores and game state are preserved in SQLite, updated
@@ -225,8 +225,9 @@ there is no spectator mode or public leaderboard in this release.
 | Connect Four | 2 | Drop one disc into a non-full column; four horizontally, vertically or diagonally wins. |
 | Backgammon | 2 | Standard 15 checkers, opening roll-off, legal dice usage including maximum possible moves and higher die when only one can play, bar priority, hits, doubles, bearing off and automatic passes; single game with no doubling cube. |
 | Hokm | 4 | Fixed opposite-seat partnerships (1+3 vs 2+4), hakim picks trump after five cards, follow suit, highest trump/led suit wins, first seven tricks wins the hand; 7–0 kot scores two for hakim team or three for opponents, regular hand scores one, first team to seven points wins. Losing hakim passes clockwise. |
-| Snakes and ladders | 2–4 | Server dice, fixed snakes/ladder board, exact roll to square 100 wins; overshoot stays in place, no extra turn on six. |
-| Haft Khabis | 2–4 | Seven-card hands, match rank or suit, seven stacks +2, ace skips, ten reverses (two players skips), jack chooses suit, drawing (one or accumulated penalty) ends turn; first empty hand wins. Recycle old discards but keep the top. |
+| Snakes and ladders | 2–5 | Server dice, fixed snakes/ladder board, exact roll to square 100 wins; overshoot stays in place, no extra turn on six. |
+| Haft Khabis | 2–5 | Seven-card hands, match rank or suit, seven stacks +2, ace skips, ten reverses (two players skips), jack chooses suit, drawing (one or accumulated penalty) ends turn; first empty hand wins. Recycle old discards but keep the top. |
+| Texas Hold’em Poker | 2–5 | Server-dealt private and community cards, fixed blinds, legal turn actions, showdown, split and side pots; virtual play points only. |
 
 Cards are visible only to the requesting player; the server knows hands and
 deck. Games are not part of message-retention policy; the UI lists up to 100
@@ -242,23 +243,23 @@ Conversation discovery and history are paginated in 100-item windows, with
 server-side chat filtering and explicit older/newer navigation. Only the open
 conversation fetches messages; encrypted message bodies are fetched and
 decrypted near the visible scroll region (large encrypted attachments still
-require an explicit action). The six games use server-authoritative moves with
+require an explicit action). The seven games use server-authoritative moves with
 interactive boards, animated dice/tokens, and touch- and keyboard-accessible
 card/board controls. Mobile chat height follows the visual viewport.
 
 ## Completely offline Linux installation (v0.6.2)
 
 Download or transfer the **single executable** for your server's architecture
-(`gochat-v0.6.2-linux-amd64.run` for standard 64-bit x86 servers, or
-`gochat-v0.6.2-linux-arm64.run` for ARM64). Verify it against the release's
+(`gochat-v0.6.3-linux-amd64.run` for standard 64-bit x86 servers, or
+`gochat-v0.6.3-linux-arm64.run` for ARM64). Verify it against the release's
 `SHA256SUMS`. There is no Docker, Node.js, Go compiler, external database, package
 manager, mirror, CDN, or Internet requirement on the destination server. SQLite,
 the static frontend, icons, fonts, and installer are built into this executable.
 Linux with systemd is required only for system service installation.
 
 ```sh
-chmod +x gochat-v0.6.2-linux-amd64.run
-sudo ./gochat-v0.6.2-linux-amd64.run install
+chmod +x gochat-v0.6.3-linux-amd64.run
+sudo ./gochat-v0.6.3-linux-amd64.run install
 ```
 
 The installer proposes the detected server IP and port 8080, asks you to
@@ -270,7 +271,7 @@ DNS, Caddy, existing service, or external database is modified.
 For a non-interactive private HTTP installation:
 
 ```sh
-sudo ./gochat-v0.6.2-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+sudo ./gochat-v0.6.3-linux-amd64.run install --yes --origin http://192.168.1.10:8080
 ```
 
 **HTTPS is optional.** HTTP exposes credentials and messages on the network; use
@@ -286,7 +287,7 @@ No external CA is contacted. Supply a certificate trusted by users' devices;
 valid public certificates and renewal require advance provisioning.
 
 No root or systemd? Run in the foreground with
-`./gochat-v0.6.2-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
+`./gochat-v0.6.3-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
 You can specify a private LAN address instead. The process prints its setup
 token; the same data directory persists accounts and chats.
 
@@ -313,3 +314,38 @@ messages, attachments and game rooms for both participants, after explicit
 confirmation; a new conversation can still be started. Group conversations
 only allow clearing your own history. Existing downloads, screenshots, local
 offline copies and older backups cannot be remotely erased.
+
+## GoChat v0.6.3: games, media, presence, and app updates
+
+- Games now offer an immersive full-viewport mode with portrait and landscape
+  layouts, visible current-turn indicators, tactile board/card controls,
+  animations for moves and dice, and reduced-motion support. Texas Hold'em
+  Poker supports two to five players with private hole cards, common cards,
+  blinds, checks/calls/raises/folds, all-ins, side pots, split pots, showdown and
+  rotating dealers. It is a bounded tournament (200 play points, 5/10 blinds,
+  up to 12 hands or elimination) with **nonredeemable points only**: no money,
+  purchases, deposits, cashout or prizes. Haft Khabis and Snakes & Ladders also
+  support two to five players; existing two- and four-player rules are preserved.
+- New game invitations are persistent inline conversation events. Invited
+  participants can open the exact room and accept or decline; other group
+  members see only generic invitation metadata. Game invitation metadata and
+  gameplay are server-managed, even in an encrypted conversation. Older game
+  rooms remain accessible in the Games list; no synthetic historical invitation
+  messages are backfilled.
+- Presence is based on current authenticated WebSocket connections. A direct
+  chat displays its peer's status, and a group displays the online count and a
+  scoped member list. Multiple devices count as one user. Ordinary users still
+  cannot browse other accounts; presence is limited to shared conversations.
+- Supported images open in an in-chat viewer. Browser-supported video and audio
+  attachments play inside the conversation with native controls, authenticated
+  downloads and byte-range delivery. Voice notes are encoded as mono PCM WAV for
+  cross-browser compatibility; existing older recordings retain their original
+  format and may need downloading if a receiving browser lacks its codec.
+  Encrypted attachments are decrypted locally before playback. Recording still
+  requires a secure browser context (HTTPS or localhost) and microphone permission.
+- Settings now display the installed web-app version and currently reachable
+  server version. When the deployed version changes, GoChat offers an explicit
+  update/reload action, including activation of a waiting service worker. It
+  does not wipe local chat drafts, the outbox or encryption keys. It pauses
+  updates while a recording/upload or an unsaved secure draft is active. When
+  offline, server version status is unknown, not falsely reported current.

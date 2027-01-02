@@ -1,5 +1,6 @@
 "use client";
 import "./game-interactive.css";
+import "./game-fullscreen.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -17,11 +18,20 @@ import {
   Spade,
   ChevronDown,
   Flag,
+  Maximize2,
+  Minimize2,
+  Coins,
 } from "lucide-react";
 
 type Lang = "en" | "fa";
 type Kind =
-  "tic-tac-toe" | "connect-four" | "backgammon" | "hokm" | "snakes" | "haft";
+  | "tic-tac-toe"
+  | "connect-four"
+  | "backgammon"
+  | "hokm"
+  | "snakes"
+  | "haft"
+  | "poker";
 type Action = {
   kind: string;
   from?: number;
@@ -53,7 +63,40 @@ type Room = {
 };
 type Person = { id: string; name: string; username: string };
 type Chat = { id: string; title: string; encrypted?: boolean };
+type PokerPlayer = {
+  seat: number;
+  stack: number;
+  bet: number;
+  committed: number;
+  folded: boolean;
+  allIn: boolean;
+  out: boolean;
+};
+type PokerResult = {
+  reason: "fold" | "showdown";
+  pot: number;
+  payouts: number[];
+  winners: number[];
+  reveals: { seat: number; cards: string[]; category: string }[];
+  handNumber: number;
+};
 type View = {
+  dealer?: number;
+  smallBlindSeat?: number;
+  bigBlindSeat?: number;
+  lastAction?: { seat: number; kind: string; amount: number; to: number };
+  maxHands?: number;
+  smallBlind?: number;
+  bigBlind?: number;
+  community?: string[];
+  players?: PokerPlayer[];
+  pot?: number;
+  currentBet?: number;
+  toCall?: number;
+  minRaiseTo?: number;
+  maxRaiseTo?: number;
+  canRaise?: boolean;
+  lastResult?: PokerResult;
   turn: number;
   legal: Action[];
   width?: number;
@@ -151,7 +194,7 @@ const catalog: {
     fa: "مارپله",
     icon: "↗",
     min: 2,
-    max: 4,
+    max: 5,
     rulesEn:
       "Roll and follow snakes or ladders. Exact roll to 100 wins; a six does not grant another turn.",
     rulesFa:
@@ -163,11 +206,23 @@ const catalog: {
     fa: "هفت خبیث",
     icon: "7",
     min: 2,
-    max: 4,
+    max: 5,
     rulesEn:
       "Match suit or rank. Seven stacks +2, ace skips, ten reverses, jack changes suit. Drawing ends your turn; first empty hand wins.",
     rulesFa:
       "خال یا رتبه را تطبیق دهید. هفت +۲ قابل جمع، آس رد کردن نوبت، ده تغییر جهت و سرباز تغییر خال. کارت کشیدن پایان نوبت است؛ اولین دست خالی برنده.",
+  },
+  {
+    kind: "poker",
+    en: "Texas Hold ’em",
+    fa: "پوکر تگزاس هولدم",
+    icon: "♦",
+    min: 2,
+    max: 5,
+    rulesEn:
+      "Texas Hold ’em with play points only. Two private cards and five shared cards, rotating blinds, best five-card hand; up to 12 hands. No real money, prizes or redeemable chips.",
+    rulesFa:
+      "تگزاس هولدم با امتیاز مجازی؛ دو کارت شخصی و پنج کارت مشترک، بلایند چرخشی، بهترین دست پنج‌کارتی. حداکثر ۱۲ دست؛ بدون پول واقعی، جایزه یا ژتون قابل تبدیل.",
   },
 ];
 const words = {
@@ -334,7 +389,7 @@ const suitFa: Record<string, string> = {
     D: "Diamonds",
     C: "Clubs",
   };
-const colors = ["#078b75", "#f46453", "#7e66de", "#d59b24"];
+const colors = ["#078b75", "#f46453", "#7e66de", "#d59b24", "#2686db"];
 function gameInfo(kind: Kind) {
   return catalog.find((x) => x.kind === kind)!;
 }
@@ -439,18 +494,81 @@ function GameIcon({ kind }: { kind: Kind }) {
     </span>
   );
 }
+// Touch drag mirrors desktop drag without waiting for native HTML drag support.
+// Tap and keyboard clicks still use the ordinary button action.
+function useBoardTouchDrag<T>(
+  onDrop: (value: T, x: number, y: number) => void,
+  onStart?: (value: T) => void,
+) {
+  const active = useRef<{
+    value: T;
+    x: number;
+    y: number;
+    id: number;
+    moved: boolean;
+  } | null>(null);
+  const suppress = useRef(0);
+  const [ghost, setGhost] = useState<{ value: T; x: number; y: number } | null>(
+    null,
+  );
+  function bind(value: T, enabled: boolean) {
+    return {
+      onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.pointerType !== "touch" || !enabled) return;
+        active.current = {
+          value,
+          x: e.clientX,
+          y: e.clientY,
+          id: e.pointerId,
+          moved: false,
+        };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      },
+      onPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => {
+        const a = active.current;
+        if (!a || a.id !== e.pointerId) return;
+        if (!a.moved && Math.hypot(e.clientX - a.x, e.clientY - a.y) > 12) {
+          a.moved = true;
+          onStart?.(a.value);
+        }
+        if (a.moved) setGhost({ value: a.value, x: e.clientX, y: e.clientY });
+      },
+      onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+        const a = active.current;
+        if (!a || a.id !== e.pointerId) return;
+        active.current = null;
+        setGhost(null);
+        if (a.moved) {
+          suppress.current = performance.now() + 400;
+          onDrop(a.value, e.clientX, e.clientY);
+        }
+      },
+      onPointerCancel: () => {
+        active.current = null;
+        setGhost(null);
+      },
+    };
+  }
+  return {
+    bind,
+    ghost,
+    allowClick: () => performance.now() > suppress.current,
+  };
+}
 function Card({
   value,
   onClick,
   disabled = false,
   selected = false,
   onDragStart,
+  touch,
 }: {
   value: string;
   onClick?: () => void;
   disabled?: boolean;
   selected?: boolean;
   onDragStart?: (e: React.DragEvent<HTMLButtonElement>) => void;
+  touch?: React.HTMLAttributes<HTMLButtonElement>;
 }) {
   const s = value.slice(-1),
     rank = value.slice(0, -1),
@@ -465,6 +583,7 @@ function Card({
       onClick={onClick}
       draggable={!disabled && !!onDragStart}
       onDragStart={onDragStart}
+      {...touch}
       aria-label={"Card " + value}
       dir="ltr"
     >
@@ -531,28 +650,45 @@ function RollControl({
   dice: number[];
 }) {
   const [rolling, setRolling] = useState(false);
+  const rollStarted = useRef(0);
+  const perform = () => {
+    if (!roll || busy) return;
+    rollStarted.current = performance.now();
+    setRolling(true);
+    onRoll(roll);
+  };
+  const touch = useBoardTouchDrag<boolean>(() => perform());
   useEffect(() => {
-    if (!busy) setRolling(false);
-  }, [busy]);
+    if (!busy && rolling) {
+      const timeout = setTimeout(
+        () => setRolling(false),
+        Math.max(0, 320 - (performance.now() - rollStarted.current)),
+      );
+      return () => clearTimeout(timeout);
+    }
+  }, [busy, rolling]);
   return (
     <button
-      className="physical-roll"
+      className={"physical-roll" + (touch.ghost ? " roll-grabbed" : "")}
       disabled={!roll || busy}
       aria-label={words[lang].roll}
+      title={
+        lang === "fa"
+          ? "لمس کن یا تاس را بکش و رها کن"
+          : "Tap, or swipe and release to roll"
+      }
+      {...touch.bind(true, !!roll && !busy)}
       onClick={() => {
-        if (roll) {
-          setRolling(true);
-          onRoll(roll);
-        }
+        if (touch.allowClick()) perform();
       }}
     >
       <span className="dice-tray">
         {(dice.length ? dice : [1]).map((n, i) => (
-          <Dice key={i} n={n} rolling={rolling && busy} />
+          <Dice key={i} n={n} rolling={rolling} />
         ))}
       </span>
       <span>
-        {rolling && busy
+        {rolling
           ? lang === "fa"
             ? "در حال انداختن تاس…"
             : "Rolling…"
@@ -596,6 +732,21 @@ function GridBoard({
       onPointerLeave={() => setHoverColumn(null)}
       style={{ "--cols": w } as React.CSSProperties}
     >
+      <div className="grid-seat-legend" aria-hidden>
+        {room.players.map((p) => (
+          <span
+            key={p.seat}
+            className={
+              "grid-seat-" +
+              p.seat +
+              (v.turn === p.seat ? " grid-seat-active" : "")
+            }
+          >
+            <i>{four ? "●" : p.seat === 0 ? "×" : "○"}</i>
+            {who(room, p.seat, lang)}
+          </span>
+        ))}
+      </div>
       {four && (
         <div className="drop-row">
           {Array.from({ length: w }, (_, col) => {
@@ -912,7 +1063,17 @@ function BackgammonBoard({
   const legal = room.status === "active" ? v.legal || [] : [],
     roll = legal.find((a) => a.kind === "roll"),
     moves = legal.filter((a) => a.kind === "move");
+  const touch = useBoardTouchDrag<number>((from, x, y) => {
+    const target = document
+      .elementFromPoint(x, y)
+      ?.closest<HTMLElement>("[data-bg-point]");
+    const dest = target ? Number(target.dataset.bgPoint) : -1;
+    const action = moves.find((a) => a.from === from && a.to === dest);
+    if (!busy && action) move(action);
+    setSrc(null);
+  }, setSrc);
   const choose = (point: number) => {
+    if (!touch.allowClick()) return;
     const to = moves.find((a) => a.from === src && a.to === point);
     if (src !== null && to) {
       move(to);
@@ -957,6 +1118,8 @@ function BackgammonBoard({
         disabled={busy || (!source && !dest)}
         aria-label={"Point " + n + ", " + amount + " checkers"}
         aria-pressed={src === n}
+        data-bg-point={n}
+        {...touch.bind(n, source && !busy)}
         draggable={source && !busy}
         onDragStart={(e) => dragSource(e, n)}
         onDragEnd={() => setSrc(null)}
@@ -983,6 +1146,12 @@ function BackgammonBoard({
     offDest = src !== null && moves.some((a) => a.from === src && a.to === 25);
   return (
     <div className="bg-wrap" dir="ltr">
+      {touch.ghost && (
+        <span
+          className={"touch-game-ghost checker checker-" + room.seat}
+          style={{ left: touch.ghost.x, top: touch.ghost.y }}
+        />
+      )}
       <div className="bg-legend" dir={lang === "fa" ? "rtl" : "ltr"}>
         {[0, 1].map((s) => (
           <span key={s}>
@@ -1004,6 +1173,8 @@ function BackgammonBoard({
             disabled={!barSource || busy}
             onClick={() => choose(0)}
             aria-label="Select bar"
+            data-bg-point={0}
+            {...touch.bind(0, barSource && !busy)}
             draggable={barSource && !busy}
             onDragStart={(e) => dragSource(e, 0)}
             onDragEnd={() => setSrc(null)}
@@ -1017,6 +1188,7 @@ function BackgammonBoard({
             disabled={!offDest || busy}
             onClick={() => choose(25)}
             aria-label="Bear off"
+            data-bg-point={25}
             onDragOver={(e) => {
               if (offDest) e.preventDefault();
             }}
@@ -1098,6 +1270,10 @@ function CardsBoard({
       pick(card);
   };
   const canPlay = !busy && legal.some((a) => a.kind === "play");
+  const touch = useBoardTouchDrag<string>((card, x, y) => {
+    if (!busy && document.elementFromPoint(x, y)?.closest(".tabletop"))
+      pick(card);
+  });
   const suitButtons = (acts: Action[]) => (
     <div className="suit-choices">
       {acts.map((a, i) => (
@@ -1117,29 +1293,55 @@ function CardsBoard({
     </div>
   );
   return (
-    <div className="card-game">
-      <div className="card-players">
-        {room.players.map((p) => (
-          <div
-            key={p.id}
-            className={"card-player " + (v.turn === p.seat ? "card-turn" : "")}
-          >
-            <i style={{ background: colors[p.seat] }} />
-            <b dir="auto">{who(room, p.seat, lang)}</b>
-            <span className="opponent-card-fan" aria-hidden>
-              {Array.from(
-                { length: Math.min(v.counts?.[p.seat] || 0, 5) },
-                (_, i) => (
-                  <i key={i} />
-                ),
+    <div className={"card-game " + (hokm ? "hokm-room" : "haft-room")}>
+      {touch.ghost && (
+        <div
+          className="touch-game-ghost"
+          style={{ left: touch.ghost.x, top: touch.ghost.y }}
+        >
+          <Card value={touch.ghost.value} />
+        </div>
+      )}
+      <div
+        className="card-players"
+        style={{ "--player-count": room.players.length } as React.CSSProperties}
+      >
+        {[...room.players]
+          .sort(
+            (a, b) =>
+              ((a.seat - room.seat + room.players.length) %
+                room.players.length) -
+              ((b.seat - room.seat + room.players.length) %
+                room.players.length),
+          )
+          .map((p) => (
+            <div
+              key={p.id}
+              className={
+                "card-player " + (v.turn === p.seat ? "card-turn" : "")
+              }
+            >
+              <i style={{ background: colors[p.seat] }} />
+              <b dir="auto">{who(room, p.seat, lang)}</b>
+              {v.turn === p.seat && (
+                <span className="turn-pill">
+                  {lang === "fa" ? "نوبت" : "TURN"}
+                </span>
               )}
-            </span>
-            <span>
-              {v.counts?.[p.seat] || 0} {t("yourCards")}
-              {hokm ? " · " + t("team") + " " + ((p.seat % 2) + 1) : ""}
-            </span>
-          </div>
-        ))}
+              <span className="opponent-card-fan" aria-hidden>
+                {Array.from(
+                  { length: Math.min(v.counts?.[p.seat] || 0, 5) },
+                  (_, i) => (
+                    <i key={i} />
+                  ),
+                )}
+              </span>
+              <span>
+                {v.counts?.[p.seat] || 0} {t("yourCards")}
+                {hokm ? " · " + t("team") + " " + ((p.seat % 2) + 1) : ""}
+              </span>
+            </div>
+          ))}
       </div>
       {hokm ? (
         <>
@@ -1291,7 +1493,13 @@ function CardsBoard({
           <Card
             key={c}
             value={c}
-            onClick={() => pick(c)}
+            onClick={() => {
+              if (touch.allowClick()) pick(c);
+            }}
+            touch={touch.bind(
+              c,
+              !busy && legal.some((a) => a.kind === "play" && a.card === c),
+            )}
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = "move";
               e.dataTransfer.setData("application/x-gochat-card", c);
@@ -1306,6 +1514,397 @@ function CardsBoard({
     </div>
   );
 }
+const pokerPhases: Record<string, [string, string]> = {
+  preflop: ["Pre-flop", "پیش‌فلاپ"],
+  flop: ["Flop", "فلاپ"],
+  turn: ["Turn", "ترن"],
+  river: ["River", "ریور"],
+  between: ["Hand complete", "پایان دست"],
+  finished: ["Match complete", "پایان بازی"],
+};
+function PokerBoard({
+  room,
+  lang,
+  move,
+  busy,
+}: {
+  room: Room;
+  lang: Lang;
+  move: (a: Action) => void;
+  busy: boolean;
+}) {
+  const v = room.view!,
+    fa = lang === "fa",
+    label = (en: string, faText: string) => (fa ? faText : en);
+  const legal = room.status === "active" ? v.legal || [] : [],
+    [raise, setRaise] = useState(v.minRaiseTo || 0);
+  useEffect(() => setRaise(v.minRaiseTo || 0), [room.revision]);
+  const seated = v.players || [],
+    own = seated.find((p) => p.seat === room.seat),
+    result = v.lastResult;
+  const min = v.minRaiseTo || 0,
+    max = v.maxRaiseTo || 0,
+    size = Math.max(min, Math.min(max, raise || min));
+  const tableSeats = room.players
+    .filter((p) => p.seat !== room.seat)
+    .sort(
+      (a, b) =>
+        ((a.seat - room.seat + room.players.length) % room.players.length) -
+        ((b.seat - room.seat + room.players.length) % room.players.length),
+    );
+  const act = (kind: string) => {
+    const a = legal.find((a) => a.kind === kind);
+    if (a && !busy) move(a);
+  };
+  const phase = pokerPhases[v.phase || ""]?.[fa ? 1 : 0] || "—";
+  const actionLabels: Record<string, [string, string]> = {
+    check: ["checked", "چک"],
+    call: ["called", "کال"],
+    fold: ["folded", "فولد"],
+    raise: ["raised", "افزایش"],
+    "all-in": ["all in", "آل این"],
+  };
+  function blind(seat: number) {
+    return seat === v.smallBlindSeat ? (
+      <i className="poker-blind" title={label("Small blind", "بلایند کوچک")}>
+        SB
+      </i>
+    ) : seat === v.bigBlindSeat ? (
+      <i className="poker-blind" title={label("Big blind", "بلایند بزرگ")}>
+        BB
+      </i>
+    ) : null;
+  }
+  function seatCard(p: Player, pos: number) {
+    const stack = seated.find((s) => s.seat === p.seat),
+      reveal =
+        v.phase === "between" || v.phase === "finished"
+          ? result?.reveals?.find((r) => r.seat === p.seat)
+          : undefined;
+    return (
+      <article
+        key={p.id}
+        className={
+          "poker-seat" +
+          (p.seat === v.turn ? " poker-seat-turn" : "") +
+          (stack?.folded || stack?.out ? " poker-seat-folded" : "")
+        }
+        style={
+          {
+            "--seat-color": colors[p.seat],
+            "--seat-slot": pos,
+          } as React.CSSProperties
+        }
+      >
+        <div className="poker-seat-head">
+          <span className="poker-avatar">
+            {p.name.slice(0, 1).toUpperCase()}
+          </span>
+          <div>
+            <b dir="auto">{who(room, p.seat, lang)}</b>
+            <small>
+              <Coins size={12} />
+              {stack?.stack ?? 0}
+            </small>
+          </div>
+          {p.seat === v.dealer && (
+            <i className="dealer-button" title={label("Dealer", "دیلر")}>
+              D
+            </i>
+          )}
+          {blind(p.seat)}
+        </div>
+        {p.seat === v.turn && (
+          <span className="poker-turn-label">{label("TURN", "نوبت")}</span>
+        )}
+        <div
+          className="poker-seat-cards"
+          aria-label={label("Cards", "کارت‌ها")}
+        >
+          {reveal?.cards?.length
+            ? reveal.cards.map((card) => <Card key={card} value={card} />)
+            : !stack?.folded &&
+              !stack?.out && (
+                <>
+                  <i className="poker-card-back" />
+                  <i className="poker-card-back" />
+                </>
+              )}
+        </div>
+        {!!stack?.bet && (
+          <span className="poker-bet" key={stack.bet}>
+            <i />
+            {stack.bet}
+          </span>
+        )}
+        {stack?.allIn && (
+          <small className="poker-state">{label("All in", "آل این")}</small>
+        )}
+        {stack?.folded && (
+          <small className="poker-state">{label("Folded", "فولد")}</small>
+        )}
+        {stack?.out && (
+          <small className="poker-state">{label("Out", "حذف شده")}</small>
+        )}
+      </article>
+    );
+  }
+  return (
+    <div className="poker-game">
+      <div className="poker-meta">
+        <span>
+          {phase} · {label("Hand", "دست")} {v.handNumber || 1}/
+          {v.maxHands || 12}
+        </span>
+        <span>
+          {label("Blinds", "بلایند")} {v.smallBlind || 5}/{v.bigBlind || 10}
+        </span>
+        <span>{label("Play points only", "فقط امتیاز مجازی")}</span>
+      </div>
+      <div className="poker-table" dir="ltr">
+        <div
+          className="poker-opponents"
+          style={
+            {
+              "--opponents": Math.max(1, tableSeats.length),
+            } as React.CSSProperties
+          }
+        >
+          {tableSeats.map(seatCard)}
+        </div>
+        <div className="poker-felt">
+          <b className="poker-brand">
+            GOCHAT <strong>HOLD ’EM</strong>
+          </b>
+          <div className="poker-pot">
+            <span className="poker-chip-stack">
+              <i />
+              <i />
+              <i />
+            </span>
+            <div>
+              <small>{label("POT", "پات")}</small>
+              <strong key={v.pot}>{v.pot || 0}</strong>
+            </div>
+          </div>
+          <div
+            className="community-cards"
+            aria-label={label("Community cards", "کارت‌های مشترک")}
+          >
+            {Array.from({ length: 5 }, (_, i) =>
+              v.community?.[i] ? (
+                <div key={v.community[i]} className="trick-played">
+                  <Card value={v.community[i]} />
+                </div>
+              ) : (
+                <div key={i} className="community-slot" aria-hidden>
+                  ♦
+                </div>
+              ),
+            )}
+          </div>
+          {v.lastAction ? (
+            <small className="poker-current" role="status" key={room.revision}>
+              {who(room, v.lastAction.seat, lang)} ·{" "}
+              {actionLabels[v.lastAction.kind]?.[fa ? 1 : 0] ||
+                v.lastAction.kind}
+              {v.lastAction.amount > 0 ? " " + v.lastAction.amount : ""}
+            </small>
+          ) : (
+            v.currentBet !== undefined && (
+              <small className="poker-current">
+                {label("Current bet", "شرط مجازی جاری")}: {v.currentBet}
+              </small>
+            )
+          )}
+        </div>
+        <div
+          className={
+            "poker-own" + (v.turn === room.seat ? " poker-seat-turn" : "")
+          }
+        >
+          <div className="poker-own-meta">
+            <i
+              className="poker-avatar"
+              style={{ background: colors[room.seat] }}
+            >
+              {room.seat + 1}
+            </i>
+            <b>{label("You", "شما")}</b>
+            {v.dealer === room.seat && <i className="dealer-button">D</i>}
+            {blind(room.seat)}
+            <span>
+              <Coins size={14} />
+              {own?.stack ?? 0}
+            </span>
+            {!!own?.bet && (
+              <span className="poker-bet">
+                <i />
+                {own.bet}
+              </span>
+            )}
+            {own?.folded && <small>{label("Folded", "فولد")}</small>}
+          </div>
+          <div className="poker-own-cards">
+            {v.hand?.map((c) => (
+              <Card key={c} value={c} />
+            ))}
+          </div>
+        </div>
+      </div>
+      {(v.phase === "between" || v.phase === "finished") && result && (
+        <div className="poker-result" role="status">
+          <Trophy size={20} />
+          <div>
+            <b>
+              {label("Hand winner", "برندهٔ دست")}:{" "}
+              {(result.winners || [])
+                .map((seat) => who(room, seat, lang))
+                .join(" · ")}
+            </b>
+            <small>
+              {label("Pot", "پات")}: {result.pot}{" "}
+              {result.reason === "showdown"
+                ? " · " + label("Showdown", "نمایش دست‌ها")
+                : ""}
+            </small>
+            {result.reveals?.length > 0 && (
+              <small>
+                {result.reveals
+                  .map(
+                    (r) =>
+                      who(room, r.seat, lang) +
+                      ": " +
+                      (fa
+                        ? (
+                            {
+                              "high-card": "کارت بالا",
+                              "one-pair": "یک جفت",
+                              "two-pair": "دو جفت",
+                              "three-of-a-kind": "سه‌تایی",
+                              straight: "استریت",
+                              flush: "فلاش",
+                              "full-house": "فول‌هاوس",
+                              "four-of-a-kind": "چهارتایی",
+                              "straight-flush": "استریت فلاش",
+                            } as Record<string, string>
+                          )[r.category] || r.category
+                        : r.category.replaceAll("-", " ")),
+                  )
+                  .join(" · ")}
+              </small>
+            )}
+          </div>
+        </div>
+      )}
+      <div
+        className="poker-actions"
+        aria-label={label("Poker actions", "حرکت‌های پوکر")}
+      >
+        {legal.some((a) => a.kind === "next") ? (
+          <button
+            className="primary poker-next"
+            disabled={busy}
+            onClick={() => act("next")}
+          >
+            {label("Next hand", "دست بعدی")}
+          </button>
+        ) : (
+          room.status === "active" &&
+          v.phase !== "between" && (
+            <>
+              <div className="poker-action-row">
+                <button
+                  className="secondary poker-fold"
+                  disabled={busy || !legal.some((a) => a.kind === "fold")}
+                  onClick={() => act("fold")}
+                >
+                  {label("Fold", "فولد")}
+                </button>
+                <button
+                  className="primary poker-call"
+                  disabled={
+                    busy ||
+                    !legal.some((a) => a.kind === "call" || a.kind === "check")
+                  }
+                  onClick={() =>
+                    act(
+                      legal.some((a) => a.kind === "check") ? "check" : "call",
+                    )
+                  }
+                >
+                  {(v.toCall || 0) > 0
+                    ? label("Call", "کال") +
+                      " " +
+                      Math.min(v.toCall || 0, own?.stack || 0)
+                    : label("Check", "چک")}
+                </button>
+                <button
+                  className="secondary poker-allin"
+                  disabled={busy || !legal.some((a) => a.kind === "all-in")}
+                  onClick={() => act("all-in")}
+                >
+                  {label("All in", "آل این")}
+                </button>
+                <button
+                  className="primary poker-raise"
+                  disabled={
+                    busy ||
+                    !v.canRaise ||
+                    !legal.some((a) => a.kind === "raise")
+                  }
+                  onClick={() => move({ kind: "raise", to: size })}
+                >
+                  {label("Raise to", "افزایش تا")} {size}
+                </button>
+              </div>
+              {v.canRaise && legal.some((a) => a.kind === "raise") && (
+                <div className="poker-raise-range">
+                  <button
+                    className="secondary compact"
+                    disabled={busy}
+                    onClick={() => setRaise(min)}
+                  >
+                    {label("Min", "حداقل")}
+                  </button>
+                  <input
+                    type="range"
+                    min={min}
+                    max={max}
+                    step={1}
+                    value={size}
+                    disabled={busy}
+                    aria-label={label("Raise amount", "مقدار افزایش")}
+                    onChange={(e) => setRaise(+e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    min={min}
+                    max={max}
+                    value={raise}
+                    disabled={busy}
+                    aria-label={label(
+                      "Raise amount in points",
+                      "مقدار افزایش به امتیاز",
+                    )}
+                    onChange={(e) => setRaise(+e.target.value)}
+                  />
+                  <button
+                    className="secondary compact"
+                    disabled={busy}
+                    onClick={() => setRaise(max)}
+                  >
+                    {label("Max", "حداکثر")}
+                  </button>
+                </div>
+              )}
+            </>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
 export function GameCenter({
   lang,
   user,
@@ -1314,6 +1913,7 @@ export function GameCenter({
   loading,
   refresh,
   onClose,
+  initialRoomId,
 }: {
   lang: Lang;
   user: string;
@@ -1322,10 +1922,12 @@ export function GameCenter({
   loading: boolean;
   refresh: () => Promise<void>;
   onClose: () => void;
+  initialRoomId?: string;
 }) {
   const t = tFor(lang),
     [room, setRoom] = useState<Room | null>(null),
-    [id, setID] = useState(""),
+    [id, setID] = useState(initialRoomId || ""),
+    [fullscreen, setFullscreen] = useState(true),
     [creating, setCreating] = useState(false),
     [kind, setKind] = useState<Kind>("tic-tac-toe"),
     [people, setPeople] = useState<Person[]>([]),
@@ -1337,6 +1939,24 @@ export function GameCenter({
     [peopleLoading, setPeopleLoading] = useState(false);
   const sequence = useRef(0),
     account = useRef(user);
+  useEffect(() => {
+    try {
+      setFullscreen(localStorage.getItem("gochat.game.fullscreen") !== "false");
+    } catch {}
+  }, []);
+  useEffect(() => {
+    if (initialRoomId) {
+      setCreating(false);
+      setID(initialRoomId);
+    }
+  }, [initialRoomId]);
+  const toggleFullscreen = () =>
+    setFullscreen((v) => {
+      try {
+        localStorage.setItem("gochat.game.fullscreen", String(!v));
+      } catch {}
+      return !v;
+    });
   account.current = user;
   const fetchRoom = useCallback(
     async (gameId: string, show = false) => {
@@ -1482,10 +2102,20 @@ export function GameCenter({
     setRoom(null);
     setError("");
   };
+  const immersive = !!id && fullscreen;
   return (
-    <div className="overlay game-overlay">
+    <div
+      className={
+        "overlay game-overlay" + (immersive ? " game-overlay-full" : "")
+      }
+    >
       <section
-        className="game-center"
+        className={
+          "game-center" +
+          (immersive ? " game-center-full" : "") +
+          (board ? " game-center-playing" : "")
+        }
+        data-game-kind={room?.kind}
         role="dialog"
         aria-modal="true"
         aria-label={t("games")}
@@ -1500,16 +2130,46 @@ export function GameCenter({
               <p>{t("intro")}</p>
             </div>
           </div>
-          <button
-            className="icon"
-            title={t("close")}
-            aria-label={t("close")}
-            onClick={onClose}
-          >
-            <X size={24} />
-          </button>
+          <div className="game-header-actions">
+            {id && (
+              <button
+                className="icon"
+                aria-label={
+                  fullscreen
+                    ? lang === "fa"
+                      ? "خروج از تمام صفحه"
+                      : "Exit full screen"
+                    : lang === "fa"
+                      ? "تمام صفحه"
+                      : "Full screen"
+                }
+                title={
+                  fullscreen
+                    ? lang === "fa"
+                      ? "خروج از تمام صفحه"
+                      : "Exit full screen"
+                    : lang === "fa"
+                      ? "تمام صفحه"
+                      : "Full screen"
+                }
+                onClick={toggleFullscreen}
+              >
+                {fullscreen ? <Minimize2 size={21} /> : <Maximize2 size={21} />}
+              </button>
+            )}
+            <button
+              className="icon"
+              title={t("close")}
+              aria-label={t("close")}
+              onClick={onClose}
+            >
+              <X size={24} />
+            </button>
+          </div>
         </header>
-        <main className="game-content">
+        <main
+          className={"game-content" + (board ? " game-content-playing" : "")}
+        >
           {(id || creating) && (
             <button className="text-button game-back" onClick={back}>
               {lang === "fa" ? (
@@ -1779,18 +2439,30 @@ export function GameCenter({
                         (room.view?.turn === room.seat ? "mine" : "")
                       }
                     >
-                      <span className="status-dot" />
+                      <span
+                        className="status-dot"
+                        style={{
+                          background:
+                            room.view && room.view.turn >= 0
+                              ? colors[room.view.turn]
+                              : undefined,
+                        }}
+                      />
                       {room.status === "invited"
                         ? t("waiting")
                         : room.view?.turn === room.seat
                           ? t("myturn")
-                          : t("turn") +
-                            ": " +
-                            who(room, room.view?.turn ?? -1, lang)}
+                          : room.view?.turn === -1 && room.kind === "poker"
+                            ? lang === "fa"
+                              ? "پایان دست؛ آمادهٔ دست بعد"
+                              : "Hand complete · ready for next hand"
+                            : t("turn") +
+                              ": " +
+                              who(room, room.view?.turn ?? -1, lang)}
                     </div>
                   )}
                   {(room.status === "invited" ||
-                    !["hokm", "haft"].includes(room.kind)) && (
+                    !["hokm", "haft", "poker"].includes(room.kind)) && (
                     <div className="game-participants">
                       {room.players.map((p) => (
                         <div
@@ -1808,6 +2480,12 @@ export function GameCenter({
                           </i>
                           <span>
                             <b>{who(room, p.seat, lang)}</b>
+                            {room.status === "active" &&
+                              room.view?.turn === p.seat && (
+                                <span className="turn-pill">
+                                  {lang === "fa" ? "نوبت" : "TURN"}
+                                </span>
+                              )}
                             <small>
                               {room.kind === "hokm"
                                 ? t("team") +
@@ -1872,7 +2550,7 @@ export function GameCenter({
                     </div>
                   )}
                   {board && (
-                    <div className="game-board-shell">
+                    <div className={"game-board-shell game-board-" + room.kind}>
                       {room.kind === "tic-tac-toe" ||
                       room.kind === "connect-four" ? (
                         <GridBoard
@@ -1895,6 +2573,13 @@ export function GameCenter({
                           busy={busy || !!unavailable}
                           move={(a) => void act("move", a)}
                         />
+                      ) : room.kind === "poker" ? (
+                        <PokerBoard
+                          room={room}
+                          lang={lang}
+                          busy={busy || !!unavailable}
+                          move={(a) => void act("move", a)}
+                        />
                       ) : (
                         <CardsBoard
                           room={room}
@@ -1906,7 +2591,7 @@ export function GameCenter({
                     </div>
                   )}
                   {room.status === "active" && (
-                    <div className="game-controls">
+                    <div className="game-controls game-room-actions">
                       <button
                         className="secondary compact"
                         disabled={busy}

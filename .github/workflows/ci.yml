@@ -43,6 +43,8 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/smoke.py
+      - name: Test PWA update and version awareness
+        run: /tmp/gochat-venv/bin/python tests/pwa_update_smoke.py
       - name: Smoke test multiplayer games
         shell: bash
         run: |
@@ -85,6 +87,48 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/delete_chat_smoke.py
+      - name: Smoke test game invitation events
+        shell: bash
+        run: |
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/game_invite_smoke.py
+      - name: Smoke test five-player poker, board games and full-screen layouts
+        shell: bash
+        run: |
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/games_v63_smoke.py
+      - name: Smoke test scoped live user presence
+        shell: bash
+        run: |
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..20}; do curl -fsS http://localhost:8788/healthz && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/presence_smoke.py
       - name: Smoke test remote-style HTTP without HTTPS
         shell: bash
         run: |

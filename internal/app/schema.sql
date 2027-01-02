@@ -127,3 +127,9 @@ CREATE TABLE IF NOT EXISTS conversation_clears (
  hidden INTEGER NOT NULL DEFAULT 1 CHECK(hidden IN (0,1)),
  PRIMARY KEY(conversation_id,user_id)
 );
+
+-- A game invitation is a server-managed timeline event, not a plaintext chat payload.
+CREATE TABLE IF NOT EXISTS game_invitation_messages (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ game_id TEXT NOT NULL UNIQUE REFERENCES game_rooms(id) ON DELETE CASCADE
+);

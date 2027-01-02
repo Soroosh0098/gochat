@@ -5,8 +5,8 @@ func Limits(kind string) (min, max int) {
 	switch kind {
 	case "tic-tac-toe", "connect-four", "backgammon":
 		return 2, 2
-	case "snakes", "haft":
-		return 2, 4
+	case "snakes", "haft", "poker":
+		return 2, 5
 	case "hokm":
 		return 4, 4
 	}
@@ -30,6 +30,8 @@ func New(kind string, n int) (Result, error) {
 		return newHokm(n)
 	case "haft":
 		return newHaft(n)
+	case "poker":
+		return newPoker(n)
 	}
 	return Result{}, ErrMove
 }
@@ -45,6 +47,8 @@ func Move(kind string, raw []byte, seat int, a Action) (Result, error) {
 		return moveHokm(raw, seat, a)
 	case "haft":
 		return moveHaft(raw, seat, a)
+	case "poker":
+		return movePoker(raw, seat, a)
 	}
 	return Result{}, ErrMove
 }
@@ -60,6 +64,8 @@ func View(kind string, raw []byte, seat int) (any, error) {
 		return viewHokm(raw, seat)
 	case "haft":
 		return viewHaft(raw, seat)
+	case "poker":
+		return viewPoker(raw, seat)
 	}
 	return nil, ErrMove
 }
