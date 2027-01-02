@@ -1,7 +1,7 @@
 # GoChat roadmap
 
 Sequential milestones, with regression tests and production deployment gates.
-Do not mark an item complete until the implementation and relevant tests have passed.
+Each implementation is tracked independently of deployment and external security review. See the release notes for v1.1.0 and SECURITY.md for known limitations.
 
 - v0.7: durable account-scoped outbox; automatic backoff/reconnect; authenticated resumable transfers and distinct sent/delivered/read receipts.
 - v0.8: refine existing reply, edit, reaction and search flows; add explicit forwarding, pins, scoped typing status and unread navigation.

@@ -70,6 +70,7 @@ type GameInvitationPlayer struct {
 	Accepted bool   `json:"accepted"`
 }
 type GameInvitation struct {
+	Watchable  bool                   `json:"watchable,omitempty"`
 	RoomID     string                 `json:"roomId,omitempty"`
 	Kind       string                 `json:"kind"`
 	Status     string                 `json:"status"`
@@ -320,7 +321,8 @@ const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.clie
  CASE WHEN f.content IS NOT NULL AND COALESCE(d.deleted_at,0)=0 THEN json_object('id',f.id,'name',f.filename,'mime',f.mime,'kind',f.kind,'size',f.size) ELSE '' END,
  e.message_id IS NOT NULL,COALESCE(e.sender_device,''),CASE WHEN e.envelope IS NOT NULL THEN e.size ELSE 0 END,
  CASE WHEN gr.id IS NOT NULL AND COALESCE(d.deleted_at,0)=0 THEN json_object(
-   'roomId',CASE WHEN gm.user_id IS NOT NULL THEN gr.id ELSE '' END,
+   'roomId',CASE WHEN gm.user_id IS NOT NULL OR (COALESCE(go.allow_spectators,0)=1 AND gr.status IN ('active','finished')) THEN gr.id ELSE '' END,
+ 'watchable',json(CASE WHEN gm.user_id IS NULL AND COALESCE(go.allow_spectators,0)=1 AND gr.status IN ('active','finished') THEN 'true' ELSE 'false' END),
    'kind',gr.kind,'status',gr.status,
    'total',(SELECT count(*) FROM game_players gq WHERE gq.game_id=gr.id),
    'accepted',(SELECT count(*) FROM game_players gq WHERE gq.game_id=gr.id AND gq.accepted=1),
@@ -340,6 +342,7 @@ const messageSelect = `SELECT m.id,m.sender_id,u.name,m.body,m.created_at,m.clie
  LEFT JOIN message_ciphertexts e ON e.message_id=m.id
  LEFT JOIN game_invitation_messages gi ON gi.message_id=m.id
  LEFT JOIN game_rooms gr ON gr.id=gi.game_id AND gr.conversation_id=m.conversation_id
+ LEFT JOIN game_room_options go ON go.game_id=gr.id
  LEFT JOIN game_players gm ON gm.game_id=gr.id AND gm.user_id=?`
 
 type Reaction struct {

@@ -18,29 +18,35 @@ type GamePlayer struct {
 	Available bool   `json:"available"`
 }
 type GameRoom struct {
-	ID        string       `json:"id"`
-	Chat      string       `json:"chat"`
-	Title     string       `json:"title"`
-	Kind      string       `json:"kind"`
-	Creator   string       `json:"creator"`
-	Status    string       `json:"status"`
-	Revision  int64        `json:"revision"`
-	UpdatedAt int64        `json:"updatedAt"`
-	Seat      int          `json:"seat"`
-	Players   []GamePlayer `json:"players"`
-	Winners   []int        `json:"winners"`
-	View      any          `json:"view,omitempty"`
+	Spectator    bool         `json:"spectator"`
+	WatchAllowed bool         `json:"watchAllowed"`
+	Turn         int          `json:"turn"`
+	ID           string       `json:"id"`
+	Chat         string       `json:"chat"`
+	Title        string       `json:"title"`
+	Kind         string       `json:"kind"`
+	Creator      string       `json:"creator"`
+	Status       string       `json:"status"`
+	Revision     int64        `json:"revision"`
+	UpdatedAt    int64        `json:"updatedAt"`
+	Seat         int          `json:"seat"`
+	Players      []GamePlayer `json:"players"`
+	Winners      []int        `json:"winners"`
+	View         any          `json:"view,omitempty"`
 }
 
-const gameSelect = `SELECT r.id,r.conversation_id,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=c.id AND m.user_id<>p.user_id LIMIT 1),'Direct chat') END,r.kind,r.creator_id,r.status,r.revision,r.updated_at,p.seat,COALESCE(r.winners,'null'),
+const gameProjection = `SELECT r.id,r.conversation_id,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members other JOIN users u ON u.id=other.user_id WHERE other.conversation_id=c.id AND other.user_id<>m.user_id LIMIT 1),'Direct chat') END,r.kind,r.creator_id,r.status,r.revision,r.updated_at,COALESCE(p.seat,-1),COALESCE(r.winners,'null'),
  COALESCE((SELECT json_group_array(json_object('id',y.user_id,'name',y.name,'username',y.username,'seat',y.seat,'accepted',json(CASE WHEN y.accepted=1 THEN 'true' ELSE 'false' END),'available',json(CASE WHEN y.available=1 THEN 'true' ELSE 'false' END))) FROM
- (SELECT gp.user_id,u.name,u.username,gp.seat,gp.accepted,EXISTS(SELECT 1 FROM members m WHERE m.conversation_id=r.conversation_id AND m.user_id=gp.user_id) AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=gp.user_id) AS available FROM game_players gp JOIN users u ON u.id=gp.user_id WHERE gp.game_id=r.id ORDER BY gp.seat) y),'[]')
- FROM game_rooms r JOIN game_players p ON p.game_id=r.id JOIN conversations c ON c.id=r.conversation_id JOIN members m ON m.conversation_id=r.conversation_id AND m.user_id=p.user_id WHERE p.user_id=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=p.user_id)`
+ (SELECT gp.user_id,u.name,u.username,gp.seat,gp.accepted,EXISTS(SELECT 1 FROM members peer WHERE peer.conversation_id=r.conversation_id AND peer.user_id=gp.user_id) AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=gp.user_id) AS available FROM game_players gp JOIN users u ON u.id=gp.user_id WHERE gp.game_id=r.id ORDER BY gp.seat) y),'[]'),
+ p.user_id IS NULL,COALESCE(o.allow_spectators,0)=1,CASE WHEN r.status='active' AND json_valid(CAST(r.state AS TEXT)) THEN COALESCE(json_extract(CAST(r.state AS TEXT),'$.turn'),-1) ELSE -1 END
+ FROM game_rooms r JOIN conversations c ON c.id=r.conversation_id JOIN members m ON m.conversation_id=r.conversation_id LEFT JOIN game_players p ON p.game_id=r.id AND p.user_id=m.user_id LEFT JOIN game_room_options o ON o.game_id=r.id WHERE m.user_id=? AND NOT EXISTS(SELECT 1 FROM account_state x WHERE x.user_id=m.user_id)`
+const gameSelect = gameProjection + ` AND p.user_id IS NOT NULL`
+const watchSelect = gameProjection + ` AND p.user_id IS NULL AND o.allow_spectators=1 AND r.status IN ('active','finished')`
 
 func scanGame(row scanner) (GameRoom, error) {
 	var g GameRoom
 	var win, players string
-	dest := []any{&g.ID, &g.Chat, &g.Title, &g.Kind, &g.Creator, &g.Status, &g.Revision, &g.UpdatedAt, &g.Seat, &win, &players}
+	dest := []any{&g.ID, &g.Chat, &g.Title, &g.Kind, &g.Creator, &g.Status, &g.Revision, &g.UpdatedAt, &g.Seat, &win, &players, &g.Spectator, &g.WatchAllowed, &g.Turn}
 	e := row.Scan(dest...)
 	if e != nil {
 		return g, e
@@ -85,6 +91,9 @@ func (a *App) getGame(w http.ResponseWriter, r *http.Request, u User, _ string) 
 	defer tx.Rollback()
 	g, e := scanGame(tx.QueryRow(gameSelect+" AND r.id=?", u.ID, id))
 	if e == sql.ErrNoRows {
+		g, e = scanGame(tx.QueryRow(watchSelect+" AND r.id=?", u.ID, id))
+	}
+	if e == sql.ErrNoRows {
 		fail(w, 404, "not_found")
 		return
 	}
@@ -98,7 +107,11 @@ func (a *App) getGame(w http.ResponseWriter, r *http.Request, u User, _ string) 
 		return
 	}
 	if len(raw) > 0 {
-		g.View, e = games.View(g.Kind, raw, g.Seat)
+		if g.Spectator {
+			g.View, e = games.SpectatorView(g.Kind, raw)
+		} else {
+			g.View, e = games.View(g.Kind, raw, g.Seat)
+		}
 		if e != nil {
 			a.internal(w, e)
 			return
@@ -120,8 +133,9 @@ func (a *App) createGame(w http.ResponseWriter, r *http.Request, u User, _ strin
 		return
 	}
 	var v struct {
-		Kind    string   `json:"kind"`
-		Players []string `json:"players"`
+		Kind            string   `json:"kind"`
+		Players         []string `json:"players"`
+		AllowSpectators bool     `json:"allowSpectators,omitempty"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -132,6 +146,9 @@ func (a *App) createGame(w http.ResponseWriter, r *http.Request, u User, _ strin
 		fail(w, 400, "invalid_game_players")
 		return
 	}
+	a.newGameRoom(w, r, u, chat, v.Kind, append([]string{u.ID}, v.Players...), v.AllowSpectators, "")
+}
+func (a *App) newGameRoom(w http.ResponseWriter, r *http.Request, u User, chat, kind string, ids []string, allow bool, source string) {
 	id, e := randomToken(18)
 	if e != nil {
 		a.internal(w, e)
@@ -143,7 +160,27 @@ func (a *App) createGame(w http.ResponseWriter, r *http.Request, u User, _ strin
 		return
 	}
 	defer tx.Rollback()
-	ids := append([]string{u.ID}, v.Players...)
+	if source != "" {
+		var active int
+		if err := tx.QueryRow("SELECT 1 FROM members WHERE conversation_id=? AND user_id=?", chat, u.ID).Scan(&active); err != nil {
+			if err == sql.ErrNoRows {
+				fail(w, 404, "not_found")
+			} else {
+				a.internal(w, err)
+			}
+			return
+		}
+		var existing string
+		err := tx.QueryRow("SELECT game_id FROM game_room_options WHERE rematch_of=?", source).Scan(&existing)
+		if err == nil {
+			reply(w, 200, map[string]string{"id": existing})
+			return
+		}
+		if err != sql.ErrNoRows {
+			a.internal(w, err)
+			return
+		}
+	}
 	seen := map[string]bool{}
 	for _, p := range ids {
 		if seen[p] {
@@ -172,7 +209,15 @@ func (a *App) createGame(w http.ResponseWriter, r *http.Request, u User, _ strin
 		}
 	}
 	now := time.Now().UnixMilli()
-	if _, e = tx.Exec("INSERT INTO game_rooms(id,conversation_id,kind,creator_id,status,created_at,updated_at) VALUES(?,?,?,?,'invited',?,?)", id, chat, v.Kind, u.ID, now, now); e != nil {
+	if _, e = tx.Exec("INSERT INTO game_rooms(id,conversation_id,kind,creator_id,status,created_at,updated_at) VALUES(?,?,?,?,'invited',?,?)", id, chat, kind, u.ID, now, now); e != nil {
+		a.internal(w, e)
+		return
+	}
+	var rematch any
+	if source != "" {
+		rematch = source
+	}
+	if _, e = tx.Exec("INSERT INTO game_room_options(game_id,allow_spectators,rematch_of) VALUES(?,?,?)", id, allow, rematch); e != nil {
 		a.internal(w, e)
 		return
 	}

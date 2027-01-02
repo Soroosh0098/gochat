@@ -4,6 +4,7 @@ import "./game-invite.css";
 
 export type GameInvitation = {
   roomId?: string;
+  watchable?:boolean;
   kind: string;
   status: "invited" | "active" | "finished" | "cancelled";
   total: number;
@@ -61,8 +62,8 @@ export function GameInviteCard({
         <small>{p.accepted?(fa?"پذیرفته":"Accepted"):(fa?"در انتظار":"Pending")}</small>
       </li>)}
     </ul>}
-    {v.invited && v.roomId
-      ? <button type="button" className="secondary game-invite-open" onClick={()=>onOpen(v.roomId!)}><ArrowUpRight size={17}/>{action}</button>
+    {(v.invited||v.watchable) && v.roomId
+      ? <button type="button" className="secondary game-invite-open" onClick={()=>onOpen(v.roomId!)}><ArrowUpRight size={17}/>{v.watchable&&!v.invited?(fa?"تماشای بازی":"Watch game"):action}</button>
       : <small className="muted">{fa?"این دعوت برای بازیکنان انتخاب‌شده است.":"This invitation is for selected players."}</small>}
     <small className="game-invite-disclosure">{fa?"اطلاعات دعوت بازی توسط سرور مدیریت می‌شود و رمزنگاری سرتاسری ندارد.":"Game invitation metadata is server-managed, not end-to-end encrypted."}</small>
   </article>

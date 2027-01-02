@@ -723,8 +723,7 @@ export default function Home() {
   const games = useGames(user?.id || "");
   const inviteCount = games.rooms.filter(
     (r) =>
-      r.status === "invited" &&
-      !r.players.find((p) => p.id === user?.id)?.accepted,
+      (r.status === "invited" && !r.players.find((p) => p.id === user?.id)?.accepted)||(r.status==="active"&&r.turn===r.seat),
   ).length;
   const [cryptoPanel, setCryptoPanel] = useState<"own" | "chat" | null>(null),
     [newEncrypted, setNewEncrypted] = useState(false),
@@ -2516,8 +2515,7 @@ export default function Home() {
                   games.rooms.filter(
                     (r) =>
                       r.chat === active.id &&
-                      r.status === "invited" &&
-                      !r.players.find((p) => p.id === user?.id)?.accepted,
+                      ((r.status === "invited" && !r.players.find((p) => p.id === user?.id)?.accepted)||(r.status==="active"&&r.turn===r.seat)),
                   ).length
                 }
                 onClick={() => {setInitialGameRoom("");setGamesOpen(true);}}

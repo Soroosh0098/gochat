@@ -2,11 +2,11 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v1.0.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v1.1.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Download and install
 
-**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v0.6.3)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
+**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.1.0)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
 
 GoChat installs from a single Linux executable, with SQLite and the complete frontend embedded. No Docker, external database, package manager or Internet connection is required on the destination server. HTTPS is supported but optional on trusted private networks.
 
@@ -17,15 +17,15 @@ GoChat installs from a single Linux executable, with SQLite and the complete fro
 - Installable progressive web app (PWA), with graceful behavior on unreliable connections.
 - Simple deployment and control over where accounts, conversations and files are stored.
 
-## Proposed features
+## Feature coverage (development preview)
 
 | Area | Initial release | Later |
 | --- | --- | --- |
-| Accounts | Invite-only registration, usernames, profiles, device/session management, block and report | — |
-| Conversations | Direct and group chats, admin/member permissions, invites, unread counts, mute, pin and archive | — |
+| Accounts | Invite-only registration, usernames, profiles, device/session management | Blocking/reporting |
+| Conversations | Direct and group chats, admin/member permissions, invites, unread counts, pinned messages | Conversation mute/archive |
 | Messages | Text, emoji, replies, reactions, editing/deletion, forwarding, delivery/read state, typing/presence, search, attachments, images and voice notes | — |
-| Reliability | Reconnect and catch-up, persistent drafts, queued sends with idempotent retry, pagination, upload progress and clear failure states | Resumable uploads and richer offline functionality |
-| Notifications | In-app notifications, browser notifications where supported, optional push with privacy-conscious previews | — |
+| Reliability | Reconnect, persistent drafts and outbox, idempotent retry, bounded history, upload progress and authenticated resumable uploads | Richer offline browsing |
+| Notifications | In-app notifications, generic browser notifications while the app remains open | Background push when fully closed |
 | Administration | First-run setup, user management, invite controls, quotas, moderation, retention, health, backup and restore | — |
 | Privacy | HTTPS, access control scoped to every conversation and attachment, session revocation, secure configuration, no mandatory telemetry | Opt-in E2EE preview; independent review and stronger key management remain necessary |
 | Calls | Not part of initial release | Out of scope |
@@ -34,7 +34,7 @@ GoChat installs from a single Linux executable, with SQLite and the complete fro
 
 - **Backend:** Go modular monolith, versioned HTTP/JSON API and authenticated WebSocket connections for real-time updates. Persist messages before acknowledgement; use durable event cursors and stable client message IDs for retries.
 - **Frontend:** Next.js, React, TypeScript, CSS design system and accessible components. Static export (`output: "export"`) is built into the Go executable with `go:embed`. A fixed chat route with client-side conversation selection avoids build-time dependence on user conversation IDs. No Node.js process in production.
-- **Storage:** SQLite in WAL mode for a simple single-instance deployment; PostgreSQL as a potential larger-deployment option. Attachments are stored outside the executable, behind authenticated access, in a persistent local volume; optional object storage later. Separate durable configuration, database and uploads from the executable for safe upgrades and backups.
+- **Storage:** SQLite in WAL mode for a simple single-instance deployment; PostgreSQL as a potential larger-deployment option. Bounded attachment and encrypted payloads are stored in the durable SQLite database behind authenticated access; optional object storage later. Separate durable configuration, database and uploads from the executable for safe upgrades and backups.
 - **Deployment:** Caddy reverse proxy with HTTPS and WebSocket support, a Docker image or Linux executable with a systemd service. Use environment-based configuration, a non-root service and a persistent data directory. No hardcoded domains, credentials or keys. Health/readiness endpoints and release checks.
 - **PWA:** Local fonts, icons and static assets; app manifest, installation instructions and service worker with versioned application-shell caching. Do not cache authenticated response bodies or attachments by default. Offline drafts/outbox, explicit sync and cleanup on logout. Push is optional and depends on browser/platform delivery services.
 - **Security:** Argon2id password hashing, secure session cookies, CSRF and WebSocket origin checks, rate limits, permission checks, upload validation/quotas and backup recovery tests. Self-hosting and HTTPS do not alone provide end-to-end encryption. Clearly distinguish server-readable mode and opt-in encrypted conversations. Do not invent cryptography or advertise unverified protection.
@@ -69,7 +69,7 @@ add/remove members; new members can read earlier group history. A single check
 means stored by the server, not delivery to a device; a double check means all
 current other members have marked that message as read. Deleted messages retain
 a tombstone and retry fingerprint, and old backups may retain previous content.
-The PWA includes public-shell caching, per-account IndexedDB draft and pending-send persistence, authenticated file/image messages (12 MiB each), voice notes recorded locally before explicit sending, recipient-scoped downloads, upload progress, editable name/bio, and opt-in content-free browser notifications while the app is open. The local outbox remains on the device until sent or explicitly discarded, and is cleared on sign-out/session expiration; fetched chat history and attachments are not cached by the service worker. Presence/typing, forwarding, push while the app is closed, higher-volume/resumable uploads remain planned.
+The PWA includes public-shell caching, per-account IndexedDB draft and pending-send persistence, authenticated file/image messages (12 MiB each), voice notes recorded locally before explicit sending, recipient-scoped downloads, upload progress, editable name/bio, and opt-in content-free browser notifications while the app is open. The local outbox remains on the device until sent or explicitly discarded; deliberate sign-out clears it, while expired sessions preserve it for the same account to sign in again. Fetched chat history and attachments are not cached by the service worker. Presence, typing, forwarding and resumable uploads are available; background push while fully closed and larger upload limits remain future work.
 
 Attachment data is stored transactionally in the persistent SQLite database for this small-server preview. Limits: 12 MiB per file, 1 GiB per uploader and 4 GiB total live attachment bytes; three simultaneous attachment operations are allowed. The old pages of the database/WAL and backups can retain deleted bytes. The authenticated attachment endpoint never renders active file types inline. Browser voice recording requires an HTTPS origin (or localhost), microphone permission and a supported MediaRecorder audio format. The app does not record without an explicit user action.
 
@@ -222,8 +222,8 @@ through the existing real-time notification channel, and protected by
 conversation membership and invitation checks. Only the server determines
 legal moves, turns, dice and shuffled cards. No stakes, payments, betting or
 external services are involved. Game state is server-managed, including in
-encrypted chats; it is not E2EE. Only invited players can access the match;
-there is no spectator mode or public leaderboard in this release.
+encrypted chats; it is not E2EE. Only invited players can submit moves;
+spectating is opt-in for current conversation members and excludes private hands and legal actions; there is no public leaderboard.
 
 | Game | Players | Rules |
 | --- | --- | --- |
@@ -256,16 +256,16 @@ card/board controls. Mobile chat height follows the visual viewport.
 ## Completely offline Linux installation (v0.6.2)
 
 Download or transfer the **single executable** for your server's architecture
-(`gochat-v0.6.3-linux-amd64.run` for standard 64-bit x86 servers, or
-`gochat-v0.6.3-linux-arm64.run` for ARM64). Verify it against the release's
+(`gochat-v1.1.0-linux-amd64.run` for standard 64-bit x86 servers, or
+`gochat-v1.1.0-linux-arm64.run` for ARM64). Verify it against the release's
 `SHA256SUMS`. There is no Docker, Node.js, Go compiler, external database, package
 manager, mirror, CDN, or Internet requirement on the destination server. SQLite,
 the static frontend, icons, fonts, and installer are built into this executable.
 Linux with systemd is required only for system service installation.
 
 ```sh
-chmod +x gochat-v0.6.3-linux-amd64.run
-sudo ./gochat-v0.6.3-linux-amd64.run install
+chmod +x gochat-v1.1.0-linux-amd64.run
+sudo ./gochat-v1.1.0-linux-amd64.run install
 ```
 
 The installer proposes the detected server IP and port 8080, asks you to
@@ -277,7 +277,7 @@ DNS, Caddy, existing service, or external database is modified.
 For a non-interactive private HTTP installation:
 
 ```sh
-sudo ./gochat-v0.6.3-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+sudo ./gochat-v1.1.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
 ```
 
 **HTTPS is optional.** HTTP exposes credentials and messages on the network; use
@@ -293,7 +293,7 @@ No external CA is contacted. Supply a certificate trusted by users' devices;
 valid public certificates and renewal require advance provisioning.
 
 No root or systemd? Run in the foreground with
-`./gochat-v0.6.3-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
+`./gochat-v1.1.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
 You can specify a private LAN address instead. The process prints its setup
 token; the same data directory persists accounts and chats.
 
@@ -402,3 +402,17 @@ and preview limitations. Project-owned tests are **not an independent audit**.
   old chat data. Explicit database restore remains a separate operation.
 - Offline packages remain single binaries with embedded Next.js and SQLite,
   with no Docker, Node, package mirrors or external database required.
+
+
+## GoChat v1.1.0: social games
+
+- Create one rematch invitation from a finished game, preserving the roster
+  and team order. Simultaneous rematch clicks resolve to the same invitation.
+- Game creators may explicitly allow current chat members to watch. Spectator
+  access is read-only, scoped to the chat, and may be revoked; private hands,
+  undealt cards and legal moves are never sent to spectators.
+- Personal per-game win/draw/loss totals, your-turn badges and optional generic
+  game browser notifications when the page is hidden. No global user rankings.
+- Public game tables, responsive portrait/landscape layouts, turn emphasis
+  and result transitions respect reduced-motion preferences. All game points
+  remain virtual with no money, wagers, prizes or redeemability.

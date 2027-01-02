@@ -188,3 +188,10 @@ CREATE TABLE IF NOT EXISTS backup_schedule (
 );
 INSERT OR IGNORE INTO backup_schedule(id,interval_hours,keep_count,next_due)
  VALUES(1,24,7,unixepoch()+86400);
+
+-- v1.1 spectators are opt-in per game, and rematches are uniquely linked.
+CREATE TABLE IF NOT EXISTS game_room_options (
+ game_id TEXT PRIMARY KEY REFERENCES game_rooms(id) ON DELETE CASCADE,
+ allow_spectators INTEGER NOT NULL DEFAULT 0 CHECK(allow_spectators IN (0,1)),
+ rematch_of TEXT UNIQUE REFERENCES game_rooms(id) ON DELETE SET NULL
+);

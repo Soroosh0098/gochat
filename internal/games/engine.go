@@ -1,5 +1,7 @@
 package games
 
+import "encoding/json"
+
 // Limits identifies the permitted number of human players.
 func Limits(kind string) (min, max int) {
 	switch kind {
@@ -68,4 +70,45 @@ func View(kind string, raw []byte, seat int) (any, error) {
 		return viewPoker(raw, seat)
 	}
 	return nil, ErrMove
+}
+
+// SpectatorView returns only explicitly public board information. It never
+// returns the seat's legal actions, card hand, undealt deck or private cards.
+func SpectatorView(kind string, raw []byte) (map[string]any, error) {
+	view, err := View(kind, raw, 0)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(view)
+	if err != nil {
+		return nil, err
+	}
+	var values map[string]json.RawMessage
+	if err = json.Unmarshal(encoded, &values); err != nil {
+		return nil, err
+	}
+	keys := []string{"turn"}
+	switch kind {
+	case "tic-tac-toe", "connect-four":
+		keys = append(keys, "width", "height", "cells", "winning", "last")
+	case "snakes":
+		keys = append(keys, "positions", "links", "die", "lastSeat", "landed")
+	case "backgammon":
+		keys = append(keys, "points", "bar", "off", "dice", "rolled", "lastRoll", "lastRollSeat", "winner")
+	case "hokm":
+		keys = append(keys, "counts", "phase", "hakem", "handNumber", "trump", "trick", "lastTrick", "lastTrickWinner", "tricks", "scores", "lastHand")
+	case "haft":
+		keys = append(keys, "counts", "top", "suit", "pendingDraw", "direction", "drawPile")
+	case "poker":
+		keys = append(keys, "phase", "dealer", "handNumber", "maxHands", "smallBlind", "bigBlind", "smallBlindSeat", "bigBlindSeat", "lastAction", "community", "players", "pot", "currentBet")
+	default:
+		return nil, ErrMove
+	}
+	out := map[string]any{"legal": []Action{}}
+	for _, key := range keys {
+		if val, ok := values[key]; ok {
+			out[key] = val
+		}
+	}
+	return out, nil
 }

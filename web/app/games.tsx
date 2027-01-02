@@ -21,6 +21,8 @@ import {
   Maximize2,
   Minimize2,
   Coins,
+  Eye,
+  BarChart3,
 } from "lucide-react";
 
 type Lang = "en" | "fa";
@@ -48,6 +50,9 @@ type Player = {
   available: boolean;
 };
 type Room = {
+  spectator:boolean;
+  watchAllowed:boolean;
+  turn:number;
   id: string;
   chat: string;
   title: string;
@@ -61,6 +66,7 @@ type Room = {
   winners: number[] | null;
   view?: View;
 };
+type GameStat={kind:Kind;played:number;wins:number;draws:number;losses:number};
 type Person = { id: string; name: string; username: string };
 type Chat = { id: string; title: string; encrypted?: boolean };
 type PokerPlayer = {
@@ -240,7 +246,22 @@ const words = {
     decline: "Decline",
     cancel: "Cancel game",
     resign: "Resign",
-    rematch: "Play again",
+    rematch: "Invite to rematch",
+    spectate: "Watch game",
+    watchable: "Watchable in this conversation",
+    watchAllowed: "Allow chat members to watch",
+    spectatorsOn:"Chat members may watch",
+    watchHint: "Opt in for read-only spectators. Private hands and undealt cards are never shown.",
+    watching: "Watching · read only",
+    hiddenCards: "Private cards hidden",
+    stats: "Your game statistics",
+    played: "Played",
+    wins: "Wins",
+    losses: "Losses",
+    draws: "Draws",
+    yourTurnNotice: "Your turn in GoChat",
+    gameInviteNotice: "New GoChat game invitation",
+
     myturn: "Your turn",
     turn: "Turn",
     choose: "Choose a game",
@@ -314,7 +335,22 @@ const words = {
     decline: "رد دعوت",
     cancel: "لغو بازی",
     resign: "انصراف از بازی",
-    rematch: "بازی دوباره",
+    rematch: "دعوت به بازی مجدد",
+    spectate: "تماشای بازی",
+    watchable: "بازی‌های قابل تماشا در این گفتگو",
+    watchAllowed: "اجازه تماشا به اعضای گفتگو",
+    spectatorsOn:"اعضای گفتگو می‌توانند تماشا کنند",
+    watchHint: "تماشا فقط خواندنی است. کارت‌های خصوصی و کارت‌های توزیع‌نشده نمایش داده نمی‌شوند.",
+    watching: "تماشا · فقط خواندنی",
+    hiddenCards: "کارت‌های خصوصی پنهان‌اند",
+    stats: "آمار بازی‌های شما",
+    played: "تعداد بازی",
+    wins: "برد",
+    losses: "باخت",
+    draws: "مساوی",
+    yourTurnNotice: "در گوچت نوبت شماست",
+    gameInviteNotice: "دعوت جدید به بازی در گوچت",
+
     myturn: "نوبت شماست",
     turn: "نوبت",
     choose: "انتخاب بازی",
@@ -400,6 +436,7 @@ function tFor(lang: Lang) {
   return (k: Word) => words[lang][k];
 }
 function who(r: Room, seat: number, lang: Lang) {
+  if(seat<0)return "—";
   return seat === r.seat
     ? words[lang].you
     : r.players.find((p) => p.seat === seat)?.name || "—";
@@ -426,12 +463,26 @@ export function useGames(user: string) {
   const ref = useRef(user);
   ref.current = user;
   const seq = useRef(0);
+  const seenAlerts=useRef<{user:string;keys:Set<string>}|null>(null);
   const refresh = useCallback(async () => {
     if (!user) return;
     const n = ++seq.current;
     try {
       const result = await api<Room[]>("games");
-      if (ref.current === user && n === seq.current) setRooms(result);
+      if (ref.current === user && n === seq.current) {
+        setRooms(result);
+        const keys=new Set(result.flatMap(r=>r.status==="invited"&&!r.players.find(p=>p.seat===r.seat)?.accepted?[r.id+":invite"]:r.status==="active"&&r.turn===r.seat?[r.id+":turn"]:[]));
+        const previous=seenAlerts.current;
+        seenAlerts.current={user,keys};
+        if(previous?.user===user&&document.visibilityState==="hidden"&&localStorage.getItem("gochat-notify:"+user)==="1"){
+          const fresh=[...keys].filter(k=>!previous.keys.has(k));
+          if(fresh.length){
+            const language=localStorage.getItem("gochat-lang")==="fa"?"fa":"en";
+            const content=words[language][fresh.some(k=>k.endsWith(":turn"))?"yourTurnNotice":"gameInviteNotice"];
+            void navigator.serviceWorker?.getRegistration().then(reg=>{if(reg)void reg.showNotification("GoChat",{body:content,tag:"gochat-game",icon:"/icon-192.png"}).catch(()=>{});else if("Notification" in window&&Notification.permission==="granted"){try{new Notification("GoChat",{body:content,tag:"gochat-game"});}catch{}}}).catch(()=>{});
+          }
+        }
+      }
     } catch {}
   }, [user]);
   useEffect(() => {
@@ -1905,6 +1956,25 @@ function PokerBoard({
     </div>
   );
 }
+function SpectatorCards({room,lang}:{room:Room;lang:Lang}){
+  const v=room.view!,t=tFor(lang),poker=room.kind==="poker",hokm=room.kind==="hokm";
+  return <div className={"spectator-table "+(poker?"spectator-poker":"")}>
+    <div className="spectator-seat-list">
+      {room.players.map(p=>{
+        const stack=v.players?.find(x=>x.seat===p.seat);
+        return <article key={p.id} className={"spectator-seat "+(v.turn===p.seat?"watch-turn":"")} style={{"--seat-color":colors[p.seat]} as React.CSSProperties}>
+          <div><b dir="auto">{p.name}</b>{v.turn===p.seat&&<small>{t("turn")}</small>}</div>
+          {poker?<><span>{stack?.stack??0} {t("points")}</span><small>{lang==="fa"?"شرط مجازی":"Play bet"}: {stack?.bet??0}</small></>:<span>{v.counts?.[p.seat]??0} {t("yourCards")}</span>}
+          <div className="spectator-card-backs" aria-label={t("hiddenCards")}>{Array.from({length:poker?2:Math.min(3,v.counts?.[p.seat]??0)},(_,i)=><i key={i}/>)}</div>
+        </article>;
+      })}
+    </div>
+    <div className="spectator-public-board">
+      {poker?<><b>{lang==="fa"?"کارت‌های مشترک":"Community cards"} · {lang==="fa"?"بانک مجازی":"Play pot"} {v.pot||0}</b><div className="row wrap-actions">{v.community?.map((c,i)=><Card key={i+":"+c} value={c}/>)}</div></>:hokm?<><b>{t("trump")}: {suits[v.trump||""]||"—"} · {t("tricks")} {(v.tricks||[]).join(" : ")}</b><div className="row wrap-actions">{v.trick?.map(p=><div key={p.seat} className="spectator-played"><Card value={p.card}/><small>{who(room,p.seat,lang)}</small></div>)}</div>{v.scores&&<b>{t("points")}: {v.scores.join(" : ")}</b>}</>:<><b>{t("deck")}: {v.drawPile??0} · {t("pending")}: {v.pendingDraw??0}</b>{v.top&&<Card value={v.top}/>}</>}
+      <p className="muted">{t("hiddenCards")}</p>
+    </div>
+  </div>
+}
 export function GameCenter({
   lang,
   user,
@@ -1936,7 +2006,7 @@ export function GameCenter({
     [loadingRoom, setLoadingRoom] = useState(false),
     [error, setError] = useState(""),
     [onlyChat, setOnlyChat] = useState(false),
-    [peopleLoading, setPeopleLoading] = useState(false);
+    [peopleLoading, setPeopleLoading] = useState(false),[allowSpectators,setAllowSpectators]=useState(false),[watchRooms,setWatchRooms]=useState<Room[]>([]),[stats,setStats]=useState<GameStat[]>([]);
   const sequence = useRef(0),
     account = useRef(user);
   useEffect(() => {
@@ -2021,6 +2091,26 @@ export function GameCenter({
       live = false;
     };
   }, [creating, chat?.id, user]);
+  useEffect(()=>{
+    if(!chat){setWatchRooms([]);return;}
+    let live=true;
+    const update=()=>void api<Room[]>("chats/"+encodeURIComponent(chat.id)+"/watchable-games").then(v=>{if(live)setWatchRooms(v);}).catch(()=>{});
+    update();const timer=setInterval(update,15000);window.addEventListener("gochat-sync",update);
+    return()=>{live=false;clearInterval(timer);window.removeEventListener("gochat-sync",update);};
+  },[chat?.id]);
+  const finishedKey=rooms.filter(r=>r.status==="finished").map(r=>r.id).join(",");
+  useEffect(()=>{let live=true;void api<GameStat[]>("games/stats").then(v=>{if(live)setStats(v);}).catch(()=>{});return()=>{live=false;};},[user,finishedKey]);
+  async function rematch(){
+    if(!room||busy||room.spectator)return;setBusy(true);setError("");
+    try{const r=await api<{id:string}>("games/"+encodeURIComponent(room.id)+"/rematch",{});select(r.id);await refresh();}
+    catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  async function toggleWatch(){
+    if(!room||busy||room.creator!==user||room.spectator)return;
+    const gameId=room.id;setBusy(true);setError("");
+    try{await api("games/"+encodeURIComponent(gameId)+"/spectators",{allow:!room.watchAllowed});await fetchRoom(gameId);await refresh();}
+    catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
   const select = (x: string) => {
     setError("");
     setCreating(false);
@@ -2031,7 +2121,7 @@ export function GameCenter({
     setID("");
     setRoom(null);
     setKind(k);
-    setChosen([]);
+    setChosen([]);setAllowSpectators(false);
     setError("");
     setCreating(true);
   };
@@ -2049,7 +2139,7 @@ export function GameCenter({
     try {
       const r = await api<{ id: string }>(
         "chats/" + encodeURIComponent(chat.id) + "/games",
-        { kind, players: chosen },
+        { kind, players: chosen,allowSpectators },
       );
       setCreating(false);
       setID(r.id);
@@ -2061,7 +2151,7 @@ export function GameCenter({
     }
   }
   async function act(action: string, move?: Action) {
-    if (!room || busy) return;
+    if (!room || busy || room.spectator) return;
     setBusy(true);
     setError("");
     const gameId = room.id;
@@ -2242,6 +2332,8 @@ export function GameCenter({
               {!loading && !list.length && (
                 <p className="game-empty">{t("empty")}</p>
               )}
+              {stats.length>0&&<div className="game-stats"><h3><BarChart3 size={18}/>{t("stats")}</h3><div className="game-stats-grid">{stats.map(s=><article key={s.kind}><b>{title(s.kind,lang)}</b><span>{t("played")} {s.played}</span><div><span>{t("wins")} {s.wins}</span><span>{t("draws")} {s.draws}</span><span>{t("losses")} {s.losses}</span></div></article>)}</div></div>}
+              {watchRooms.length>0&&<div className="game-watch-list"><h3><Eye size={18}/>{t("watchable")}</h3>{watchRooms.map(r=><button type="button" className="game-room-row" key={r.id} onClick={()=>select(r.id)}><GameIcon kind={r.kind}/><div><b>{title(r.kind,lang)}</b><small>{r.players.map(p=>p.name).join(" · ")}</small></div><span className="game-chip"><Eye size={14}/>{t("spectate")}</span></button>)}</div>}
               <div className="game-rooms">
                 {list.map((r) => (
                   <button
@@ -2269,7 +2361,7 @@ export function GameCenter({
                           : "")
                       }
                     >
-                      {t(r.status === "invited" ? "waiting" : r.status)}
+                      {t(r.status==="active"&&r.turn===r.seat?"myturn":r.status === "invited" ? "waiting" : r.status)}
                     </span>
                   </button>
                 ))}
@@ -2347,6 +2439,7 @@ export function GameCenter({
                   )}
                 </>
               )}
+              <label className="game-watch-option"><input type="checkbox" checked={allowSpectators} onChange={e=>setAllowSpectators(e.target.checked)} disabled={busy}/><span><b>{t("watchAllowed")}</b><small>{t("watchHint")}</small></span></label>
               <button
                 className="primary game-wide"
                 disabled={
@@ -2392,6 +2485,9 @@ export function GameCenter({
                       {t(room.status === "invited" ? "waiting" : room.status)}
                     </span>
                   </div>
+                  {room.spectator&&<div className="game-watch-banner" role="status"><Eye size={17}/>{t("watching")}</div>}
+                  {!room.spectator&&room.watchAllowed&&room.creator!==user&&<div className="game-watch-banner"><Eye size={17}/>{t("spectatorsOn")}</div>}
+                  {!room.spectator&&room.creator===user&&room.status!=="cancelled"&&<label className="game-watch-option compact"><input type="checkbox" checked={room.watchAllowed} onChange={()=>void toggleWatch()} disabled={busy}/><span>{t("watchAllowed")}{busy&&<LoaderCircle className="spin" size={14}/>}</span></label>}
                   {terminal ? (
                     <div
                       className="game-result interactive-result"
@@ -2414,21 +2510,7 @@ export function GameCenter({
                         </h3>
                         <p>{title(room.kind, lang)}</p>
                       </div>
-                      {chat?.id === room.chat && (
-                        <button
-                          className="secondary"
-                          onClick={() => {
-                            start(room.kind);
-                            setChosen(
-                              room.players
-                                .filter((p) => p.id !== user && p.available)
-                                .map((p) => p.id),
-                            );
-                          }}
-                        >
-                          {t("rematch")}
-                        </button>
-                      )}
+                      {!room.spectator&&!unavailable&&<button className="secondary" disabled={busy} onClick={()=>void rematch()}>{busy?<LoaderCircle className="spin"/>:null}{t("rematch")}</button>}
                     </div>
                   ) : (
                     <div
@@ -2436,7 +2518,7 @@ export function GameCenter({
                       aria-live="polite"
                       className={
                         "game-turn " +
-                        (room.view?.turn === room.seat ? "mine" : "")
+                        (!room.spectator&&room.view?.turn === room.seat ? "mine" : "")
                       }
                     >
                       <span
@@ -2450,7 +2532,7 @@ export function GameCenter({
                       />
                       {room.status === "invited"
                         ? t("waiting")
-                        : room.view?.turn === room.seat
+                        : !room.spectator&&room.view?.turn === room.seat
                           ? t("myturn")
                           : room.view?.turn === -1 && room.kind === "poker"
                             ? lang === "fa"
@@ -2504,7 +2586,7 @@ export function GameCenter({
                       ))}
                     </div>
                   )}
-                  {unavailable && !terminal && (
+                  {unavailable && !terminal && !room.spectator && (
                     <div className="error">
                       {t("unavailable")}{" "}
                       <button
@@ -2551,40 +2633,40 @@ export function GameCenter({
                   )}
                   {board && (
                     <div className={"game-board-shell game-board-" + room.kind}>
-                      {room.kind === "tic-tac-toe" ||
+                      {room.spectator&&["hokm","haft","poker"].includes(room.kind)?<SpectatorCards room={room} lang={lang}/>:room.kind === "tic-tac-toe" ||
                       room.kind === "connect-four" ? (
                         <GridBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable}
+                          busy={busy || !!unavailable || room.spectator}
                           move={(a) => void act("move", a)}
                         />
                       ) : room.kind === "snakes" ? (
                         <SnakesBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable}
+                          busy={busy || !!unavailable || room.spectator}
                           move={(a) => void act("move", a)}
                         />
                       ) : room.kind === "backgammon" ? (
                         <BackgammonBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable}
+                          busy={busy || !!unavailable || room.spectator}
                           move={(a) => void act("move", a)}
                         />
                       ) : room.kind === "poker" ? (
                         <PokerBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable}
+                          busy={busy || !!unavailable || room.spectator}
                           move={(a) => void act("move", a)}
                         />
                       ) : (
                         <CardsBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable}
+                          busy={busy || !!unavailable || room.spectator}
                           move={(a) => void act("move", a)}
                         />
                       )}
@@ -2592,16 +2674,7 @@ export function GameCenter({
                   )}
                   {room.status === "active" && (
                     <div className="game-controls game-room-actions">
-                      <button
-                        className="secondary compact"
-                        disabled={busy}
-                        onClick={() => {
-                          if (confirm(t("confirmResign"))) void act("resign");
-                        }}
-                      >
-                        <Flag size={16} />
-                        {t("resign")}
-                      </button>
+                      {!room.spectator&&<button className="secondary compact" disabled={busy} onClick={()=>{if(confirm(t("confirmResign")))void act("resign");}}><Flag size={16}/>{t("resign")}</button>}
                       <button
                         className="icon"
                         aria-label={t("refresh")}
