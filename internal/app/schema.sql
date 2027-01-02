@@ -277,3 +277,66 @@ CREATE TABLE IF NOT EXISTS health_samples (
  goroutines INTEGER NOT NULL, sockets INTEGER NOT NULL,
  requests INTEGER NOT NULL, errors INTEGER NOT NULL, avg_micros INTEGER NOT NULL
 );
+
+-- v1.7 competition records: opt-in and scoped to an existing conversation.
+-- Waiting queue entries expire; matched entries point only to their own room.
+CREATE TABLE IF NOT EXISTS game_matchmaking (
+ conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL,
+ queued_at INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL,
+ game_id TEXT REFERENCES game_rooms(id) ON DELETE SET NULL,
+ PRIMARY KEY(conversation_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS game_matchmaking_wait_idx ON game_matchmaking(conversation_id,kind,queued_at)
+ WHERE game_id IS NULL;
+
+CREATE TABLE IF NOT EXISTS game_tournaments (
+ id TEXT PRIMARY KEY,
+ conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ organizer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ title TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('invited','active','finished','cancelled')),
+ seats INTEGER NOT NULL CHECK(seats IN (2,4,8)),
+ round_count INTEGER NOT NULL CHECK(round_count BETWEEN 1 AND 3),
+ champion_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+ reason TEXT NOT NULL DEFAULT '',
+ revision INTEGER NOT NULL DEFAULT 1,
+ created_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS game_tournaments_chat_idx ON game_tournaments(conversation_id,updated_at DESC);
+CREATE TABLE IF NOT EXISTS game_tournament_players (
+ tournament_id TEXT NOT NULL REFERENCES game_tournaments(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 7),
+ accepted INTEGER NOT NULL DEFAULT 0 CHECK(accepted IN (0,1)),
+ show_score INTEGER NOT NULL DEFAULT 0 CHECK(show_score IN (0,1)),
+ PRIMARY KEY(tournament_id,user_id),
+ UNIQUE(tournament_id,position)
+);
+CREATE INDEX IF NOT EXISTS game_tournament_players_user_idx ON game_tournament_players(user_id,tournament_id);
+CREATE TABLE IF NOT EXISTS game_tournament_matches (
+ tournament_id TEXT NOT NULL REFERENCES game_tournaments(id) ON DELETE CASCADE,
+ round INTEGER NOT NULL CHECK(round BETWEEN 1 AND 3),
+ slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 3),
+ player_a TEXT REFERENCES users(id) ON DELETE SET NULL,
+ player_b TEXT REFERENCES users(id) ON DELETE SET NULL,
+ winner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+ status TEXT NOT NULL CHECK(status IN ('waiting','playing','blocked','won','draw','cancelled')),
+ game_id TEXT UNIQUE REFERENCES game_rooms(id) ON DELETE SET NULL,
+ draws INTEGER NOT NULL DEFAULT 0 CHECK(draws BETWEEN 0 AND 3),
+ attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 6),
+ PRIMARY KEY(tournament_id,round,slot)
+);
+CREATE TABLE IF NOT EXISTS game_tournament_match_games (
+ game_id TEXT PRIMARY KEY REFERENCES game_rooms(id) ON DELETE CASCADE,
+ tournament_id TEXT NOT NULL,
+ round INTEGER NOT NULL,
+ slot INTEGER NOT NULL,
+ attempt INTEGER NOT NULL CHECK(attempt BETWEEN 1 AND 6),
+ FOREIGN KEY(tournament_id,round,slot) REFERENCES game_tournament_matches(tournament_id,round,slot) ON DELETE CASCADE,
+ UNIQUE(tournament_id,round,slot,attempt)
+);

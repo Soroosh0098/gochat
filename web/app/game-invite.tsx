@@ -22,6 +22,16 @@ const names: Record<string, [string,string]> = {
   snakes: ["Snakes & ladders","مار و پله"],
   haft: ["Haft Khabis","هفت خبیث"],
   poker: ["Texas Hold'em","پوکر تگزاس هولدم"],
+  "chess": ["Chess", "شطرنج"],
+  "checkers": ["Checkers", "چکرز"],
+  "battleship": ["Battleship", "نبرد دریایی"],
+  "dots": ["Dots & Boxes", "نقطه و مربع"],
+  "ludo": ["Ludo", "منچ"],
+  "dominoes": ["Dominoes", "دومینو"],
+  "mafia": ["Mafia", "مافیا"],
+  "pictionary": ["Pictionary", "نقاشی و حدس"],
+  "quiz": ["Quiz", "مسابقه دانستنی‌ها"],
+  "scattergories": ["Scattergories", "اسم فامیل"],
   "texas-holdem": ["Texas Hold'em","پوکر تگزاس هولدم"],
 };
 const states = {

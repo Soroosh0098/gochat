@@ -1,0 +1,426 @@
+/* Scoped strategy-game surfaces. No external images or runtime assets. */
+.strategy-room {
+  width: min(100%, 620px);
+  margin: 0 auto;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  --wood-dark: #52351f;
+  --wood-mid: #89603b;
+  --board-light: #ead9b5;
+  --board-dark: #a77748;
+  --square-glow: #f2d164;
+  --target-color: #236754;
+}
+.strategy-room.strategy-draughts {
+  --wood-dark: #402528;
+  --wood-mid: #754747;
+  --board-light: #f2dfbf;
+  --board-dark: #81494a;
+  --square-glow: #f6d375;
+  --target-color: #176f5e;
+}
+.strategy-frame {
+  position: relative;
+  padding: clamp(6px, 1.8vw, 14px);
+  border-radius: 12px;
+  background:
+    repeating-linear-gradient(
+      3deg,
+      rgba(255, 255, 255, 0.025) 0 1px,
+      transparent 1px 5px
+    ),
+    linear-gradient(
+      135deg,
+      var(--wood-mid),
+      var(--wood-dark) 60%,
+      var(--wood-mid)
+    );
+  box-shadow:
+    inset 0 0 0 1px #ffffff18,
+    inset 0 -3px 6px #00000055,
+    0 7px 17px #0000002a;
+  min-width: 0;
+}
+.strategy-board {
+  width: 100%;
+  aspect-ratio: 1;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(0, 1fr));
+  isolation: isolate;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  border: 1px solid #301b14b5;
+  border-radius: 3px;
+  box-shadow: 0 1px 4px #0008;
+}
+.strategy-square {
+  appearance: none;
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  aspect-ratio: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  font: inherit;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  color: #47321f;
+  background: var(--board-light);
+  box-shadow: inset 0 0 5px #512e1811;
+  cursor: default;
+  outline-offset: -3px;
+}
+.strategy-square.dark {
+  color: #fbebca;
+  background:
+    repeating-linear-gradient(2deg, #00000004 0 1px, transparent 1px 7px),
+    var(--board-dark);
+}
+.strategy-square.source {
+  cursor: grab;
+}
+.strategy-square.destination {
+  cursor: pointer;
+}
+.strategy-square.source:active {
+  cursor: grabbing;
+}
+.strategy-square.last::before,
+.strategy-square.selected::before,
+.strategy-square.checked::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #fae58363;
+  pointer-events: none;
+  z-index: 1;
+}
+.strategy-square.last-from::before {
+  background: #f8eab745;
+}
+.strategy-square.selected::before {
+  background: #f9d44e76;
+  box-shadow:
+    inset 0 0 0 3px #fff3aebf,
+    inset 0 0 15px #8e590b40;
+}
+.strategy-square.checked::before {
+  background: radial-gradient(circle, #f445466d, #d91e367d);
+  box-shadow: inset 0 0 0 2px #de263f;
+}
+.strategy-square:focus-visible {
+  z-index: 8;
+  outline: 3px solid #125ddd;
+}
+.strategy-square.selected {
+  z-index: 2;
+}
+.strategy-square.dragging-origin .strategy-piece-wrap {
+  opacity: 0.2;
+}
+.strategy-coordinate {
+  position: absolute;
+  font-size: clamp(8px, 1.8vw, 13px);
+  line-height: 1;
+  font-weight: 800;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0.88;
+}
+.strategy-coordinate.rank {
+  top: 3px;
+  left: 3px;
+}
+.strategy-coordinate.file {
+  bottom: 3px;
+  right: 3px;
+}
+.strategy-piece-wrap {
+  width: 92%;
+  height: 92%;
+  display: grid;
+  place-items: center;
+  position: relative;
+  z-index: 2;
+  transition:
+    filter 0.16s ease,
+    opacity 0.12s;
+  pointer-events: none;
+}
+.strategy-chess-piece,
+.strategy-checker {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 1px rgba(34, 20, 7, 0.38));
+  pointer-events: none;
+}
+.strategy-chess-piece.white-piece {
+  --piece-fill: #ffffe7;
+  --piece-edge: #655641;
+  --piece-shade: #ac9b78;
+  --piece-glint: #fff;
+}
+.strategy-chess-piece.black-piece {
+  --piece-fill: #262b31;
+  --piece-edge: #111318;
+  --piece-shade: #777d84;
+  --piece-glint: #9299a1;
+}
+.strategy-checker.red-disc {
+  --disc-edge: #6a1821;
+  --disc-top: #dc4950;
+  --disc-inner: #b9303e;
+  --disc-glint: #ffd2be;
+  --disc-crown: #ffe3a3;
+}
+.strategy-checker.ivory-disc {
+  --disc-edge: #856744;
+  --disc-top: #fff1c9;
+  --disc-inner: #ddc398;
+  --disc-glint: #fffdf0;
+  --disc-crown: #9c7430;
+}
+.strategy-square.source:hover .strategy-piece-wrap {
+  filter: brightness(1.12);
+}
+.strategy-piece-wrap.arriving {
+  animation: strategy-arrive 0.25s cubic-bezier(0.15, 0.72, 0.24, 1) both;
+  z-index: 5;
+}
+.strategy-square:has(.strategy-piece-wrap.arriving) {
+  z-index: 5;
+}
+@keyframes strategy-arrive {
+  from {
+    transform: translate(var(--travel-x), var(--travel-y));
+  }
+  to {
+    transform: translate(0, 0);
+  }
+}
+.strategy-target-dot {
+  position: absolute;
+  width: 29%;
+  aspect-ratio: 1;
+  z-index: 4;
+  border-radius: 50%;
+  background: var(--target-color);
+  opacity: 0.76;
+  box-shadow: 0 0 0 2px #efffd347;
+  pointer-events: none;
+}
+.strategy-square.capture-target .strategy-target-dot {
+  background: #ac233a;
+  box-shadow: 0 0 0 2px #fff0d3a6;
+}
+.strategy-target-ring {
+  position: absolute;
+  inset: 4%;
+  border-radius: 50%;
+  border: clamp(2px, 0.7vw, 5px) solid #d02d3fbb;
+  pointer-events: none;
+  z-index: 4;
+}
+.strategy-drag-ghost {
+  position: fixed;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(1.12);
+  z-index: 10000;
+  width: clamp(43px, 10vw, 80px);
+  height: clamp(43px, 10vw, 80px);
+  opacity: 0.95;
+  filter: drop-shadow(0 5px 5px #0006);
+}
+.strategy-players {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.strategy-player {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 7px 9px;
+  flex: 1;
+  min-width: 0;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+.strategy-player.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft);
+}
+.strategy-player-token {
+  width: 33px;
+  height: 33px;
+  flex: 0 0 33px;
+}
+.strategy-player > div:nth-child(2) {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: 3px;
+}
+.strategy-player strong {
+  font-size: 0.88rem;
+  line-height: 1.05;
+}
+.strategy-player small {
+  font-size: 0.69rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+.strategy-captures {
+  margin-inline-start: auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  justify-content: flex-end;
+  align-items: center;
+}
+.strategy-captures > span {
+  display: flex;
+  align-items: center;
+  font-size: 0.65rem;
+}
+.strategy-captures svg {
+  width: 17px;
+  height: 17px;
+}
+.strategy-disc-count {
+  direction: ltr;
+  unicode-bidi: isolate;
+  color: var(--muted);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.strategy-status {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.83rem;
+  line-height: 1.6;
+  text-align: center;
+}
+.strategy-status small {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.strategy-status strong {
+  color: var(--accent);
+}
+.strategy-status .strategy-check {
+  color: #c23e49;
+}
+.strategy-status .strategy-result {
+  color: var(--ink);
+  font-size: 0.98rem;
+}
+.strategy-choice,
+.strategy-draw-notice {
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  min-width: 0;
+  text-align: center;
+}
+.strategy-choice strong {
+  font-size: 0.9rem;
+}
+.strategy-choice-actions,
+.strategy-draw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+}
+.strategy-choice-actions {
+  margin-top: 8px;
+}
+.strategy-choice-actions button,
+.strategy-draw-actions button {
+  appearance: none;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.strategy-choice-actions button span {
+  display: inline-block;
+  height: 30px;
+  width: 30px;
+  flex: 0 0 30px;
+}
+.strategy-choice-actions button:focus-visible,
+.strategy-draw-actions button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.strategy-choice-actions button:hover,
+.strategy-draw-actions button:hover {
+  border-color: var(--accent);
+}
+.strategy-draw-actions .strategy-accept {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.strategy-draw-notice {
+  color: var(--muted);
+  font-size: 0.82rem;
+  padding: 7px;
+}
+@media (max-width: 440px) {
+  .strategy-room {
+    gap: 8px;
+  }
+  .strategy-player {
+    padding: 5px;
+    gap: 4px;
+  }
+  .strategy-player-token {
+    width: 27px;
+    height: 27px;
+    flex-basis: 27px;
+  }
+  .strategy-coordinate.rank {
+    top: 2px;
+    left: 2px;
+  }
+  .strategy-coordinate.file {
+    right: 2px;
+    bottom: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .strategy-room *,
+  .strategy-drag-ghost {
+    animation: none !important;
+    transition: none !important;
+  }
+}

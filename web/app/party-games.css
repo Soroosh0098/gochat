@@ -1,0 +1,981 @@
+/* New game surfaces stay within GoChat's active game shell. No external
+   images or fonts; all scenery and pieces are CSS/SVG and reduced-motion safe. */
+.party-mafia,
+.party-draw {
+  min-width: 0;
+  width: 100%;
+  margin: auto;
+  display: grid;
+  gap: 7px;
+  max-width: 920px;
+  color: var(--ink);
+}
+.party-mafia {
+  --mafia-tone: #8874e2;
+  --mafia-light: #d9d3ff;
+}
+.party-mafia.mafia-day {
+  --mafia-tone: #c68d34;
+  --mafia-light: #fff0c4;
+}
+.party-mafia.mafia-vote {
+  --mafia-tone: #da6d59;
+  --mafia-light: #ffe0dc;
+}
+.mafia-scene {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border-radius: 17px;
+  padding: 13px 15px;
+  color: #f5f4ff;
+  background: linear-gradient(115deg, #181d39, #303366 66%, #505087);
+  box-shadow: inset 0 0 0 1px #ffffff18;
+}
+.mafia-day .mafia-scene {
+  background: linear-gradient(115deg, #594232, #ab7740 65%, #d89a50);
+}
+.mafia-vote .mafia-scene {
+  background: linear-gradient(115deg, #512c37, #9b5550 65%, #bd6650);
+}
+.mafia-finished .mafia-scene {
+  background: linear-gradient(115deg, #1d5147, #27765c);
+}
+.mafia-sky {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: -1;
+  height: 52%;
+  display: flex;
+  gap: 2%;
+  align-items: flex-end;
+  opacity: 0.34;
+  pointer-events: none;
+}
+.mafia-sky span {
+  width: 7%;
+  height: 64%;
+  background: #070d21;
+  border-radius: 3px 3px 0 0;
+  position: relative;
+}
+.mafia-sky span:nth-child(3n) {
+  height: 92%;
+}
+.mafia-sky span:nth-child(4n) {
+  height: 35%;
+}
+.mafia-sky span::after {
+  content: "";
+  position: absolute;
+  inset: 6px 25%;
+  background: repeating-linear-gradient(
+    0deg,
+    #ffee7860 0,
+    #ffee7860 3px,
+    transparent 3px,
+    transparent 8px
+  );
+}
+.mafia-phase-orb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #ffffff17;
+  border: 1px solid #ffffff30;
+  color: var(--mafia-light);
+  box-shadow: 0 0 30px #ffffff12;
+  animation: party-enter 0.4s ease-out;
+}
+.mafia-scene-text {
+  min-width: 0;
+  flex: 1;
+}
+.mafia-scene .mafia-scene-text h2 {
+  font-size: clamp(16px, 3vw, 23px);
+  line-height: 1.15;
+  margin: 1px 0 3px;
+  color: white;
+}
+.mafia-scene small,
+.mafia-scene p {
+  font-size: 11px;
+  color: #f8f2dfa8;
+  margin: 0;
+}
+.party-spectating {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: #ffffff1a;
+  border: 1px solid #ffffff20;
+  font-size: 10px;
+  font-weight: 650;
+  flex: none;
+}
+.mafia-private-role {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 8px;
+  min-width: 0;
+}
+.mafia-role-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 39px;
+  height: 39px;
+  border-radius: 13px;
+  background: #d9f0e2;
+  color: #218263;
+}
+.mafia-role-icon.role-mafia {
+  background: #f9d5d9;
+  color: #b43c56;
+}
+.mafia-role-icon.role-doctor {
+  background: #d7eeda;
+  color: #27884c;
+}
+.mafia-role-icon.role-detective {
+  background: #d6e8fa;
+  color: #3568b8;
+}
+.mafia-private-role > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.mafia-private-role small {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 10px;
+  color: var(--muted);
+}
+.mafia-private-role strong {
+  font-size: 15px;
+}
+.mafia-private-role span:not(.mafia-role-icon) {
+  font-size: 11px;
+  color: var(--muted);
+}
+.mafia-private-role .mafia-allies {
+  flex: 0 1 36%;
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--line);
+}
+.mafia-allies b {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.mafia-event {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 9px;
+}
+.mafia-event > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--mafia-tone);
+  background: var(--accent-soft);
+}
+.mafia-event > div {
+  display: grid;
+  gap: 2px;
+}
+.mafia-event b {
+  font-size: 12px;
+}
+.mafia-event small {
+  font-size: 10px;
+  color: var(--muted);
+}
+.mafia-result,
+.draw-result {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  animation: party-enter 0.4s ease-out;
+}
+.mafia-investigation {
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: var(--panel);
+  font-size: 11px;
+  border: 1px solid var(--line);
+}
+.mafia-investigation summary {
+  cursor: pointer;
+  color: var(--accent);
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.mafia-investigation ul {
+  padding-inline-start: 18px;
+  margin: 5px 0;
+}
+.mafia-game-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 7px;
+  align-items: start;
+}
+.mafia-roster,
+.mafia-discussion,
+.mafia-night-panel,
+.draw-guess-area {
+  border: 1px solid var(--line);
+  padding: 7px;
+  border-radius: 12px;
+  background: var(--panel);
+  min-width: 0;
+}
+.party-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.party-section-title h3 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px !important;
+  white-space: nowrap;
+  min-width: 0;
+}
+.party-section-title small {
+  font-size: 10px;
+  color: var(--muted);
+  text-align: end;
+}
+.mafia-people {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.mafia-person {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 7px 3px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+}
+.mafia-person:disabled {
+  opacity: 1;
+}
+.mafia-person.mafia-target:not(:disabled) {
+  border-color: var(--mafia-tone);
+  transition:
+    transform 0.15s,
+    background 0.16s;
+}
+.mafia-person.mafia-target:not(:disabled):hover,
+.mafia-person.mafia-target:not(:disabled):focus-visible {
+  background: var(--accent-soft);
+  transform: translateY(-2px);
+  outline: 2px solid var(--mafia-tone);
+}
+.mafia-avatar {
+  display: grid;
+  place-items: center;
+  background: var(--party-player-color);
+  width: 32px;
+  height: 32px;
+  font-weight: 800;
+  color: #fff;
+  border-radius: 50%;
+  box-shadow: inset 0 -3px 0 #0002;
+}
+.mafia-person b {
+  font-size: 11px;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mafia-person small,
+.mafia-tally {
+  font-size: 9px;
+  color: var(--muted);
+}
+.mafia-person.mafia-eliminated {
+  opacity: 0.55;
+}
+.mafia-eliminated .mafia-avatar {
+  background: #7d7e86;
+}
+.mafia-person.mafia-selected {
+  box-shadow: inset 0 0 0 2px var(--mafia-tone);
+  background: var(--accent-soft);
+}
+.mafia-person .mafia-check {
+  position: absolute;
+  top: 3px;
+  inset-inline-end: 3px;
+  color: var(--mafia-tone);
+}
+.mafia-tally {
+  color: var(--mafia-tone);
+  font-weight: 750;
+}
+.mafia-night-panel {
+  min-height: 110px;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.mafia-night-panel svg {
+  color: var(--mafia-tone);
+}
+.mafia-night-panel b {
+  font-size: 13px;
+  color: var(--ink);
+}
+.mafia-night-panel p {
+  font-size: 11px;
+  margin: 0;
+}
+.mafia-messages,
+.draw-guess-list {
+  height: clamp(75px, 22dvh, 190px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  scrollbar-width: thin;
+}
+.mafia-messages p,
+.draw-guess-list p,
+.draw-wait {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 2px;
+}
+.mafia-message,
+.draw-guess {
+  display: flex;
+  gap: 5px;
+  align-items: flex-start;
+  padding: 4px;
+  background: var(--surface);
+  border-radius: 6px;
+  font-size: 11px;
+  animation: party-enter 0.15s ease-out;
+}
+.mafia-message > i,
+.draw-guess > i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 4px;
+}
+.mafia-message > div,
+.draw-guess > span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.mafia-message span,
+.draw-guess span {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.mafia-message b,
+.draw-guess b {
+  font-size: 10px;
+  color: var(--muted);
+}
+.party-input {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-top: 5px;
+  min-width: 0;
+}
+.party-input input {
+  min-width: 0;
+  width: 100%;
+  flex: 1;
+  font-size: 16px;
+  padding: 5px 7px;
+  line-height: 1.2;
+}
+.party-input button {
+  min-width: 36px;
+  width: 36px;
+  padding: 6px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.mafia-actions {
+  display: flex;
+  gap: 7px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--accent-soft);
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.mafia-actions > div {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+.mafia-actions small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.mafia-actions button,
+.draw-actions button {
+  min-height: 36px;
+  white-space: normal;
+  font-size: 12px;
+}
+.draw-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 7px;
+  background: linear-gradient(120deg, #1c827b, #26a681);
+  color: white;
+  padding: 8px 11px;
+  border-radius: 13px;
+}
+.draw-round {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.draw-round > div {
+  display: grid;
+  gap: 2px;
+}
+.draw-round small {
+  font-size: 10px;
+  opacity: 0.8;
+}
+.draw-round b {
+  font-size: 15px;
+  line-height: 1.15;
+}
+.draw-timer {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  position: relative;
+  padding: 3px 6px 7px;
+  background: #0002;
+  border-radius: 8px;
+  color: white;
+  overflow: hidden;
+}
+.draw-timer i {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: #ffffff60;
+}
+.draw-timer i::after {
+  content: "";
+  display: block;
+  width: var(--time-progress);
+  height: 100%;
+  background: #ffdf82;
+  transition: width 0.5s linear;
+}
+.draw-timer-low .draw-timer b,
+.draw-timer-low {
+  color: #fff3be;
+}
+.draw-players {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+}
+.draw-player {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 4px 7px;
+  min-width: 74px;
+  max-width: 140px;
+  background: var(--panel);
+  flex: 1;
+}
+.draw-player-drawer {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.draw-player > i {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--party-player-color);
+  font-size: 10px;
+  color: white;
+  font-weight: 800;
+  font-style: normal;
+  flex: none;
+}
+.draw-player > span {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  flex: 1;
+}
+.draw-player b {
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draw-player small {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  font-size: 9px;
+  color: var(--muted);
+}
+.draw-player > strong {
+  font-size: 14px;
+  color: var(--accent);
+}
+.draw-secret,
+.draw-clue {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--line);
+  padding: 6px 9px;
+  min-width: 0;
+  color: var(--accent);
+}
+.draw-secret > div {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+.draw-secret small {
+  flex-basis: 100%;
+  font-size: 10px;
+  color: var(--muted);
+}
+.draw-secret b {
+  font-size: 20px;
+  line-height: 1.1;
+}
+.draw-secret span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.draw-clue b {
+  font-size: 12px;
+  flex: 1;
+}
+.draw-clue small,
+.draw-clue span {
+  color: var(--muted);
+  font-size: 10px;
+}
+.draw-result > div {
+  display: grid;
+  gap: 2px;
+}
+.draw-result small {
+  font-size: 12px;
+}
+.draw-game-area {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(130px, 1fr);
+  gap: 7px;
+  align-items: start;
+}
+.draw-board-wrap {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.draw-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 4px;
+  border-radius: 9px;
+}
+.draw-paints,
+.draw-widths,
+.draw-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.draw-toolbar button {
+  flex: none;
+}
+.draw-swatch {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid #9ca3af;
+  color: #374151;
+}
+.draw-swatch.selected,
+.draw-width.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.draw-width {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.draw-width i {
+  background: var(--ink);
+  border-radius: 50%;
+}
+.draw-tools .icon {
+  min-height: 26px;
+  height: 26px;
+  width: 26px;
+  padding: 2px;
+}
+.draw-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1000/620;
+  box-shadow: 0 2px 6px #0001;
+  border: 2px solid #bac9c8;
+  border-radius: 12px;
+  background: white;
+  touch-action: pan-y;
+  overflow: hidden;
+}
+.draw-canvas-active {
+  cursor: crosshair;
+  touch-action: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.draw-canvas-caption {
+  font-size: 10px;
+  color: var(--muted);
+  text-align: center;
+}
+.draw-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.draw-actions small {
+  font-size: 10px;
+  color: var(--muted);
+}
+.draw-actions .primary {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+}
+@keyframes party-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (min-width: 650px) and (orientation: landscape) and (max-height: 520px) {
+  .party-mafia,
+  .party-draw {
+    gap: 4px;
+  }
+  .mafia-scene {
+    padding: 5px 8px;
+    gap: 7px;
+  }
+  .mafia-phase-orb {
+    width: 34px;
+    height: 34px;
+  }
+  .mafia-phase-orb svg {
+    width: 20px;
+    height: 20px;
+  }
+  .mafia-scene .mafia-scene-text h2 {
+    font-size: 15px;
+    margin: 0;
+  }
+  .mafia-scene small,
+  .mafia-scene p {
+    font-size: 9px;
+  }
+  .mafia-private-role,
+  .mafia-event {
+    padding: 4px 6px;
+    gap: 5px;
+  }
+  .mafia-role-icon {
+    width: 29px;
+    height: 29px;
+  }
+  .mafia-role-icon svg {
+    width: 19px;
+    height: 19px;
+  }
+  .mafia-private-role span:not(.mafia-role-icon) {
+    font-size: 9px;
+  }
+  .mafia-private-role strong {
+    font-size: 12px;
+  }
+  .mafia-private-role small {
+    font-size: 9px;
+  }
+  .mafia-event > span {
+    width: 22px;
+    height: 22px;
+  }
+  .mafia-event b {
+    font-size: 10px;
+  }
+  .mafia-event small {
+    font-size: 9px;
+  }
+  .mafia-people {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .mafia-person {
+    gap: 1px;
+    padding: 3px 1px;
+  }
+  .mafia-avatar {
+    width: 22px;
+    height: 22px;
+    font-size: 10px;
+  }
+  .mafia-avatar svg {
+    height: 14px;
+    width: 14px;
+  }
+  .mafia-person b {
+    font-size: 9px;
+  }
+  .mafia-person small,
+  .mafia-tally {
+    font-size: 8px;
+  }
+  .mafia-roster,
+  .mafia-discussion,
+  .mafia-night-panel,
+  .draw-guess-area {
+    padding: 4px;
+  }
+  .mafia-actions {
+    padding: 4px;
+    font-size: 11px;
+  }
+  .mafia-actions button,
+  .draw-actions button {
+    min-height: 30px;
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+  .mafia-messages,
+  .draw-guess-list {
+    height: clamp(58px, 19dvh, 110px);
+  }
+  .draw-top {
+    padding: 4px 7px;
+  }
+  .draw-round b {
+    font-size: 12px;
+  }
+  .draw-round small {
+    font-size: 9px;
+  }
+  .draw-timer {
+    padding: 2px 5px 4px;
+    font-size: 12px;
+  }
+  .draw-players {
+    gap: 2px;
+  }
+  .draw-player {
+    padding: 2px 4px;
+    min-width: 55px;
+    gap: 3px;
+  }
+  .draw-player > i {
+    width: 17px;
+    height: 17px;
+    font-size: 9px;
+  }
+  .draw-player small {
+    font-size: 8px;
+  }
+  .draw-player b {
+    font-size: 9px;
+  }
+  .draw-secret,
+  .draw-clue {
+    padding: 3px 6px;
+  }
+  .draw-secret > div {
+    gap: 4px;
+  }
+  .draw-secret small {
+    flex-basis: auto;
+  }
+  .draw-secret b {
+    font-size: 14px;
+  }
+  .draw-clue b {
+    font-size: 10px;
+  }
+  .draw-toolbar {
+    padding: 3px;
+    gap: 3px;
+  }
+  .draw-swatch,
+  .draw-width {
+    width: 18px;
+    height: 18px;
+  }
+  .draw-tools .icon {
+    width: 23px;
+    height: 23px;
+  }
+  .draw-board-wrap .draw-canvas {
+    max-height: calc(100dvh - 190px);
+    max-width: calc((100dvh - 190px) * 1.62);
+    margin: auto;
+  }
+  .draw-canvas-caption {
+    font-size: 9px;
+  }
+  .draw-round svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+@media (max-width: 600px) {
+  .mafia-game-area,
+  .draw-game-area {
+    grid-template-columns: 1fr;
+  }
+  .mafia-people {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .mafia-person {
+    padding: 5px 2px;
+  }
+  .mafia-avatar {
+    width: 26px;
+    height: 26px;
+  }
+  .mafia-person b {
+    font-size: 10px;
+  }
+  .mafia-messages,
+  .draw-guess-list {
+    height: clamp(65px, 12dvh, 120px);
+  }
+  .mafia-private-role span:not(.mafia-role-icon) {
+    font-size: 10px;
+  }
+  .mafia-night-panel {
+    min-height: 75px;
+  }
+  .draw-player {
+    min-width: 65px;
+    max-width: 120px;
+    padding: 3px 5px;
+  }
+  .draw-toolbar {
+    gap: 4px;
+  }
+  .draw-canvas {
+    max-height: 40dvh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .party-mafia *,
+  .party-draw * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.party-draw .draw-canvas {
+  direction: ltr;
+}

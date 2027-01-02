@@ -63,6 +63,21 @@ func (a *App) setSpectators(w http.ResponseWriter, r *http.Request, u User, _ st
 		fail(w, 409, "invalid_game_action")
 		return
 	}
+	// Tournament participation consents to the bracket, not public spectators.
+	if v.Allow {
+		if !a.allowDirectContact(w, r, tx, g.Chat, u.ID) {
+			return
+		}
+		var tied int
+		if err = tx.QueryRow("SELECT count(*) FROM game_tournament_match_games WHERE game_id=?", id).Scan(&tied); err != nil {
+			a.internal(w, err)
+			return
+		}
+		if tied != 0 {
+			fail(w, 409, "invalid_game_action")
+			return
+		}
+	}
 	if _, err = tx.Exec("INSERT INTO game_room_options(game_id,allow_spectators) VALUES(?,?) ON CONFLICT(game_id) DO UPDATE SET allow_spectators=excluded.allow_spectators", id, v.Allow); err != nil {
 		a.internal(w, err)
 		return
@@ -100,7 +115,7 @@ func (a *App) rematchGame(w http.ResponseWriter, r *http.Request, u User, _ stri
 		a.internal(w, err)
 		return
 	}
-	if g.Status != "finished" && g.Status != "cancelled" {
+	if g.Tournament || (g.Status != "finished" && g.Status != "cancelled") {
 		fail(w, 409, "invalid_game_action")
 		return
 	}

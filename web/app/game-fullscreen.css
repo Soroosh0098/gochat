@@ -1254,3 +1254,15 @@
 @keyframes gochat-result-enter{from{opacity:0;transform:translateY(5px) scale(.98)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.game-turn.mine .status-dot,.game-result.interactive-result{animation:none}}
 @media(max-height:500px) and (orientation:landscape){.spectator-table{grid-template-columns:1fr 1.1fr;border-width:2px;gap:.4rem;padding:.4rem;}.spectator-seat-list{grid-template-columns:repeat(2,minmax(0,1fr));}.spectator-public-board{padding:.35rem;}}
+
+/* Extended games fit the same immersive viewport as the original catalog. */
+.game-center-playing .game-board-shell:is(.game-board-chess,.game-board-checkers,.game-board-battleship,.game-board-dots,.game-board-ludo,.game-board-dominoes,.game-board-mafia,.game-board-pictionary,.game-board-quiz,.game-board-scattergories) {
+  width: 100%;
+  max-width: 1000px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.game-center-playing .game-board-shell > * { min-width: 0; max-width: 100%; }
+@media(min-width:650px) and (orientation:landscape) {
+  .game-center-full .game-content-playing > .game-board-shell:is(.game-board-mafia,.game-board-pictionary,.game-board-quiz,.game-board-scattergories) {max-width:1000px;}
+}

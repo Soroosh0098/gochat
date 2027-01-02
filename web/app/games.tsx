@@ -1,6 +1,14 @@
 "use client";
+import {ChessBoard, CheckersBoard} from "./strategy-boards";
+import {BattleshipBoard} from "./battleship-board";
+import {DotsBoard} from "./dots-board";
+import {LudoBoard, DominoesBoard} from "./games-family";
+import {MafiaBoard} from "./mafia-game";
+import {PictionaryBoard} from "./pictionary-game";
+import {QuizBoard, ScattergoriesBoard} from "./round-games";
 import "./game-interactive.css";
 import "./game-fullscreen.css";
+import { GameCompetition } from "./game-competition";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -33,7 +41,17 @@ type Kind =
   | "hokm"
   | "snakes"
   | "haft"
-  | "poker";
+  | "poker"
+  | "chess"
+  | "checkers"
+  | "battleship"
+  | "dots"
+  | "ludo"
+  | "dominoes"
+  | "mafia"
+  | "pictionary"
+  | "quiz"
+  | "scattergories";
 type Action = {
   kind: string;
   from?: number;
@@ -54,6 +72,7 @@ type Room = {
   directRestricted?:boolean;
   spectator:boolean;
   watchAllowed:boolean;
+  tournament?:boolean;
   turn:number;
   id: string;
   chat: string;
@@ -132,6 +151,7 @@ type View = {
   direction?: number;
   drawPile?: number;
   phase?: string;
+  round?: number;
   hakem?: number;
   handNumber?: number;
   trump?: string;
@@ -232,6 +252,16 @@ const catalog: {
     rulesFa:
       "تگزاس هولدم با امتیاز مجازی؛ دو کارت شخصی و پنج کارت مشترک، بلایند چرخشی، بهترین دست پنج‌کارتی. حداکثر ۱۲ دست؛ بدون پول واقعی، جایزه یا ژتون قابل تبدیل.",
   },
+  {"kind": "chess", "en": "Chess", "fa": "شطرنج", "icon": "♞", "min": 2, "max": 2, "rulesEn": "Play legal chess moves; checkmate wins.", "rulesFa": "حرکت قانونی مهره‌ها؛ کیش و مات برنده است."},
+  {"kind": "checkers", "en": "Checkers", "fa": "چکرز", "icon": "◉", "min": 2, "max": 2, "rulesEn": "Capture opposing pieces; jumps are mandatory.", "rulesFa": "مهره‌های حریف را بگیرید؛ پرش اجباری است."},
+  {"kind": "battleship", "en": "Battleship", "fa": "نبرد دریایی", "icon": "⚓", "min": 2, "max": 2, "rulesEn": "Place your fleet secretly and sink all opposing ships.", "rulesFa": "ناوگان را مخفی بچینید و کشتی‌های حریف را غرق کنید."},
+  {"kind": "dots", "en": "Dots & Boxes", "fa": "نقطه و مربع", "icon": "▦", "min": 2, "max": 4, "rulesEn": "Complete a box to gain a point and another turn.", "rulesFa": "با بستن مربع، امتیاز و یک نوبت دیگر بگیرید."},
+  {"kind": "ludo", "en": "Ludo", "fa": "منچ", "icon": "⚅", "min": 2, "max": 4, "rulesEn": "Race all four pieces home. Rolls and legal moves are server-controlled.", "rulesFa": "هر چهار مهره را به مقصد برسانید؛ تاس و حرکت‌ها توسط سرور کنترل می‌شوند."},
+  {"kind": "dominoes", "en": "Dominoes", "fa": "دومینو", "icon": "▣", "min": 2, "max": 4, "rulesEn": "Match tiles at either end; empty your hand or score on a blocked round.", "rulesFa": "کاشی‌ها را از دو سر جفت کنید و دست خود را خالی کنید."},
+  {"kind": "mafia", "en": "Mafia", "fa": "مافیا", "icon": "◈", "min": 6, "max": 12, "rulesEn": "Private roles, night actions and public discussion/voting.", "rulesFa": "نقش‌های مخفی، اقدامات شبانه، گفتگو و رأی‌گیری."},
+  {"kind": "pictionary", "en": "Pictionary", "fa": "نقاشی و حدس", "icon": "✎", "min": 3, "max": 10, "rulesEn": "Take turns drawing a secret prompt while others guess.", "rulesFa": "یکی نقاشی می‌کند و دیگران کلمه را حدس می‌زنند."},
+  {"kind": "quiz", "en": "Quiz", "fa": "مسابقه دانستنی‌ها", "icon": "?", "min": 2, "max": 8, "rulesEn": "Answer timed questions simultaneously; score for correct answers.", "rulesFa": "هم‌زمان در مهلت مقرر پاسخ دهید و امتیاز بگیرید."},
+  {"kind": "scattergories", "en": "Scattergories", "fa": "اسم فامیل", "icon": "ا", "min": 2, "max": 8, "rulesEn": "Write category answers starting with the shared letter; review and score.", "rulesFa": "با حرف مشترک پاسخ دسته‌ها را بنویسید، بررسی کنید و امتیاز بگیرید."},
 ];
 const words = {
   en: {
@@ -427,7 +457,7 @@ const suitFa: Record<string, string> = {
     D: "Diamonds",
     C: "Clubs",
   };
-const colors = ["#078b75", "#f46453", "#7e66de", "#d59b24", "#2686db"];
+const colors = ["#078b75", "#f46453", "#7e66de", "#d59b24", "#2686db", "#a53d89", "#427b37", "#a96042", "#4b72b3", "#ac3e4c", "#765a22", "#607281"];
 function gameInfo(kind: Kind) {
   return catalog.find((x) => x.kind === kind)!;
 }
@@ -1981,6 +2011,24 @@ function SpectatorCards({room,lang}:{room:Room;lang:Lang}){
     </div>
   </div>
 }
+function AddedBoard({room,lang,busy,move}:{room:Room;lang:Lang;busy:boolean;move:(a:Action)=>void}){
+  const props={view:room.view as any,seat:room.seat,lang,busy,spectator:room.spectator,move};
+  const players=room.players,names=players.map(p=>p.name);
+  switch(room.kind){
+    case "chess":return <ChessBoard {...props}/>;
+    case "checkers":return <CheckersBoard {...props}/>;
+    case "battleship":return <BattleshipBoard {...props}/>;
+    case "dots":return <DotsBoard {...props}/>;
+    case "ludo":return <LudoBoard {...props}/>;
+    case "dominoes":return <DominoesBoard {...props}/>;
+    case "mafia":return <MafiaBoard {...props} players={players}/>;
+    case "pictionary":return <PictionaryBoard {...props} players={players}/>;
+    case "quiz":return <QuizBoard {...props} names={names}/>;
+    case "scattergories":return <ScattergoriesBoard {...props} names={names}/>;
+    default:return null;
+  }
+}
+const addedKinds = new Set<Kind>(["chess","checkers","battleship","dots","ludo","dominoes","mafia","pictionary","quiz","scattergories"]);
 export function GameCenter({
   lang,
   user,
@@ -2107,12 +2155,12 @@ export function GameCenter({
   const finishedKey=rooms.filter(r=>r.status==="finished").map(r=>r.id).join(",");
   useEffect(()=>{let live=true;void api<GameStat[]>("games/stats").then(v=>{if(live)setStats(v);}).catch(()=>{});return()=>{live=false;};},[user,finishedKey]);
   async function rematch(){
-    if(!room||busy||room.spectator||room.directRestricted)return;setBusy(true);setError("");
+    if(!room||busy||room.spectator||room.directRestricted||room.tournament)return;setBusy(true);setError("");
     try{const r=await api<{id:string}>("games/"+encodeURIComponent(room.id)+"/rematch",{});select(r.id);await refresh();}
     catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   async function toggleWatch(){
-    if(!room||busy||room.creator!==user||room.spectator)return;
+    if(!room||busy||room.creator!==user||room.spectator||room.tournament||(room.directRestricted&&!room.watchAllowed))return;
     const gameId=room.id;setBusy(true);setError("");
     try{await api("games/"+encodeURIComponent(gameId)+"/spectators",{allow:!room.watchAllowed});await fetchRoom(gameId);await refresh();}
     catch(e){setError((e as Error).message);}finally{setBusy(false);}
@@ -2156,8 +2204,17 @@ export function GameCenter({
       setBusy(false);
     }
   }
+  const acting = useRef(false);
+  const [retryMove,setRetryMove]=useState<{id:string;phase?:string;round?:number;move:Action}|null>(null);
+  const canRetry=!!(retryMove && room?.id===retryMove.id && room.status==="active" && !room.directRestricted &&
+    room.view?.phase===retryMove.phase && room.view?.round===retryMove.round &&
+    room.view?.legal.some(a=>a.kind===retryMove.move.kind &&
+      (a.to===undefined || a.to===retryMove.move.to || (a.to===0 && retryMove.move.to===undefined))));
+
   async function act(action: string, move?: Action) {
-    if (!room || busy || room.spectator) return;
+    if (!room || busy || room.spectator || acting.current || (room.directRestricted && (action==="accept"||action==="move"))) return;
+    acting.current=true;
+    setRetryMove(null);
     setBusy(true);
     setError("");
     const gameId = room.id;
@@ -2171,8 +2228,14 @@ export function GameCenter({
       await refresh();
     } catch (e) {
       setError((e as Error).message);
+      // A stale revision was rejected before execution. Preserve explicit
+      // payloads for same-phase player submissions; never auto-replay.
+      if ((e as Error).message==="game_changed" && move && ["mafia","pictionary","quiz","scattergories","battleship"].includes(room.kind)) {
+        setRetryMove({id:gameId,phase:room.view?.phase,round:room.view?.round,move});
+      }
       await fetchRoom(gameId);
     } finally {
+      acting.current=false;
       setBusy(false);
     }
   }
@@ -2279,10 +2342,12 @@ export function GameCenter({
           {error && (
             <div role="alert" className="error">
               {sayError}
+              {canRetry&&<button type="button" className="secondary compact" disabled={busy} onClick={()=>void act("move",retryMove!.move)}>{lang==="fa"?"تلاش دوباره":"Retry this move"}</button>}
             </div>
           )}
           {!id && !creating && (
             <>
+              {chat && <GameCompetition key={chat.id} lang={lang} user={user} chat={chat} kinds={catalog} onOpenRoom={select} />}
               <div className="game-section-head">
                 <h3>{t("choose")}</h3>
                 {chat && <span className="game-chip">{chat.title}</span>}
@@ -2491,9 +2556,10 @@ export function GameCenter({
                       {t(room.status === "invited" ? "waiting" : room.status)}
                     </span>
                   </div>
+                  {room.tournament&&<div className="game-watch-banner"><Flag size={17}/>{lang==="fa"? (terminal?"بازی مسابقه؛ برای مرحله بعد به جدول مسابقه برگردید.":"بازی مسابقه · خصوصی برای شرکت‌کنندگان این بازی") : (terminal?"Tournament match · return to the bracket for the next assigned game.":"Tournament match · private to the assigned players")}</div>}
                   {room.spectator&&<div className="game-watch-banner" role="status"><Eye size={17}/>{t("watching")}</div>}
                   {!room.spectator&&room.watchAllowed&&room.creator!==user&&<div className="game-watch-banner"><Eye size={17}/>{t("spectatorsOn")}</div>}
-                  {!room.spectator&&room.creator===user&&room.status!=="cancelled"&&<label className="game-watch-option compact"><input type="checkbox" checked={room.watchAllowed} onChange={()=>void toggleWatch()} disabled={busy}/><span>{t("watchAllowed")}{busy&&<LoaderCircle className="spin" size={14}/>}</span></label>}
+                  {!room.spectator&&!room.tournament&&room.creator===user&&room.status!=="cancelled"&&<label className="game-watch-option compact"><input type="checkbox" checked={room.watchAllowed} onChange={()=>void toggleWatch()} disabled={busy || (!!room.directRestricted&&!room.watchAllowed)}/><span>{t("watchAllowed")}{busy&&<LoaderCircle className="spin" size={14}/>}</span></label>}
                   {terminal ? (
                     <div
                       className="game-result interactive-result"
@@ -2516,7 +2582,7 @@ export function GameCenter({
                         </h3>
                         <p>{title(room.kind, lang)}</p>
                       </div>
-                      {!room.spectator&&!unavailable&&!room.directRestricted&&<button className="secondary" disabled={busy} onClick={()=>void rematch()}>{busy?<LoaderCircle className="spin"/>:null}{t("rematch")}</button>}
+                      {!room.spectator&&!room.tournament&&!unavailable&&!room.directRestricted&&<button className="secondary" disabled={busy} onClick={()=>void rematch()}>{busy?<LoaderCircle className="spin"/>:null}{t("rematch")}</button>}
                     </div>
                   ) : (
                     <div
@@ -2524,7 +2590,7 @@ export function GameCenter({
                       aria-live="polite"
                       className={
                         "game-turn " +
-                        (!room.spectator&&room.view?.turn === room.seat ? "mine" : "")
+                        (!room.spectator&&room.seat>=0 && room.view?.turn === room.seat ? "mine" : "")
                       }
                     >
                       <span
@@ -2538,13 +2604,15 @@ export function GameCenter({
                       />
                       {room.status === "invited"
                         ? t("waiting")
-                        : !room.spectator&&room.view?.turn === room.seat
+                        : !room.spectator&&room.seat>=0 && room.view?.turn === room.seat
                           ? t("myturn")
                           : room.view?.turn === -1 && room.kind === "poker"
                             ? lang === "fa"
                               ? "پایان دست؛ آمادهٔ دست بعد"
                               : "Hand complete · ready for next hand"
-                            : t("turn") +
+                            : room.view?.turn === -1 && addedKinds.has(room.kind)
+                              ? (lang === "fa" ? "مرحله هم‌زمان بازیکنان" : "Simultaneous player phase")
+                              : t("turn") +
                               ": " +
                               who(room, room.view?.turn ?? -1, lang)}
                     </div>
@@ -2640,7 +2708,7 @@ export function GameCenter({
                   {room.directRestricted&&<div className="error">{lang==="fa"?"ارتباط مستقیم مسدود است؛ بازی فقط قابل مشاهده است.":"Direct contact is blocked. This game is read-only."}</div>}
                   {board && (
                     <div className={"game-board-shell game-board-" + room.kind}>
-                      {room.spectator&&["hokm","haft","poker"].includes(room.kind)?<SpectatorCards room={room} lang={lang}/>:room.kind === "tic-tac-toe" ||
+                      {addedKinds.has(room.kind)?<AddedBoard room={room} lang={lang} busy={busy || !!unavailable || room.spectator || terminal || !!room.directRestricted} move={(a)=>void act("move",a)}/>:room.spectator&&["hokm","haft","poker"].includes(room.kind)?<SpectatorCards room={room} lang={lang}/>:room.kind === "tic-tac-toe" ||
                       room.kind === "connect-four" ? (
                         <GridBoard
                           room={room}

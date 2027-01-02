@@ -317,4 +317,30 @@ jobs:
           name: gochat-offline-installers
           path: /tmp/gochat-installers/
           if-no-files-found: error
+      - name: Smoke test all ten extended games and spectator privacy
+        run: |
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/games_v17_smoke.py
+      - name: Smoke test scoped matchmaking, tournaments and leaderboard consent
+        run: |
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/competition_smoke.py
       - run: docker build -t gochat:ci .
