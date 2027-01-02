@@ -53,6 +53,7 @@ type App struct {
 	uploadMu      sync.Mutex
 	typingMu      sync.Mutex
 	typing        map[string]map[string]time.Time
+	calls         *callService
 }
 
 type bucket struct {
@@ -61,6 +62,10 @@ type bucket struct {
 }
 
 func Open(cfg Config) (*App, error) {
+	callICE, callErr := parseCallICE(os.Getenv("GOCHAT_ICE_SERVERS"))
+	if callErr != nil {
+		return nil, callErr
+	}
 	u, err := url.Parse(cfg.Origin)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("GOCHAT_ORIGIN must be an absolute origin without path")
@@ -118,13 +123,14 @@ func Open(cfg Config) (*App, error) {
 		db.Close()
 		return nil, errors.New("first run requires GOCHAT_SETUP_TOKEN (at least 32 characters)")
 	}
-	a := &App{startedAt: time.Now(), db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket), dataLock: lock}
+	a := &App{startedAt: time.Now(), db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket), dataLock: lock, calls: newCallService(callICE)}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.bgCancel = cancel
 	a.bgCtx = ctx
-	a.bg.Add(2)
+	a.bg.Add(3)
 	go a.maintenance(ctx)
 	go a.scheduledLoop(ctx)
+	go a.callMaintenance(ctx)
 	success = true
 	return a, nil
 }
@@ -228,6 +234,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("GET /api/v1/games/{game}", a.auth(a.getGame))
 	m.HandleFunc("POST /api/v1/games/{game}/action", a.auth(a.gameAction))
 	m.HandleFunc("GET /ws", a.auth(a.socket))
+	a.registerCallRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "not_found") })
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" && r.Method != "HEAD" {
@@ -256,7 +263,7 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
+		w.Header().Set("Permissions-Policy", "camera=(self), microphone=(self), display-capture=(self), geolocation=()")
 		// Permit only the exact inline scripts from the embedded export.
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'"+hashes+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self' "+a.origin+" "+strings.Replace(a.origin, "http", "ws", 1)+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; worker-src 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws" {

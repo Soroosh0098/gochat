@@ -2,11 +2,11 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v1.3.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v1.4.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Download and install
 
-**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.3.0)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
+**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.4.0)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
 
 GoChat installs from a single Linux executable, with SQLite and the complete frontend embedded. No Docker, external database, package manager or Internet connection is required on the destination server. HTTPS is supported but optional on trusted private networks.
 
@@ -256,16 +256,16 @@ card/board controls. Mobile chat height follows the visual viewport.
 ## Completely offline Linux installation (v0.6.2)
 
 Download or transfer the **single executable** for your server's architecture
-(`gochat-v1.3.0-linux-amd64.run` for standard 64-bit x86 servers, or
-`gochat-v1.3.0-linux-arm64.run` for ARM64). Verify it against the release's
+(`gochat-v1.4.0-linux-amd64.run` for standard 64-bit x86 servers, or
+`gochat-v1.4.0-linux-arm64.run` for ARM64). Verify it against the release's
 `SHA256SUMS`. There is no Docker, Node.js, Go compiler, external database, package
 manager, mirror, CDN, or Internet requirement on the destination server. SQLite,
 the static frontend, icons, fonts, and installer are built into this executable.
 Linux with systemd is required only for system service installation.
 
 ```sh
-chmod +x gochat-v1.3.0-linux-amd64.run
-sudo ./gochat-v1.3.0-linux-amd64.run install
+chmod +x gochat-v1.4.0-linux-amd64.run
+sudo ./gochat-v1.4.0-linux-amd64.run install
 ```
 
 The installer proposes the detected server IP and port 8080, asks you to
@@ -277,7 +277,7 @@ DNS, Caddy, existing service, or external database is modified.
 For a non-interactive private HTTP installation:
 
 ```sh
-sudo ./gochat-v1.3.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+sudo ./gochat-v1.4.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
 ```
 
 **HTTPS is optional.** HTTP exposes credentials and messages on the network; use
@@ -293,7 +293,7 @@ No external CA is contacted. Supply a certificate trusted by users' devices;
 valid public certificates and renewal require advance provisioning.
 
 No root or systemd? Run in the foreground with
-`./gochat-v1.3.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
+`./gochat-v1.4.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
 You can specify a private LAN address instead. The process prints its setup
 token; the same data directory persists accounts and chats.
 
@@ -432,3 +432,11 @@ and preview limitations. Project-owned tests are **not an independent audit**.
 - Search encrypted text or attachment names **only within the current page's already-decrypted messages**, in browser memory. No encrypted query or cleartext index goes to the server or disk. Scheduling and polls are explicitly unavailable in encrypted chats.
 
 [Messaging organization guide (English / فارسی)](docs/MESSAGING-ORGANIZATION.md)
+
+
+## GoChat v1.4.0: private and group calls
+
+- Explicit voice/video call invitations, up to four current chat members, with audio-only fallback, mute/camera controls, and screen sharing where supported.
+- Responsive independent call panel; switching chats does not end a call. Incoming invitations never activate media devices.
+- Ephemeral authenticated signaling through the embedded Go server, WebRTC media; optional operator-configured STUN/TURN without mandatory third-party services. A relay may be needed across different NATs. Existing message encryption is separate; call signaling is not device-verified E2EE.
+- [Call setup, network requirements, and limitations](docs/CALLS.md).

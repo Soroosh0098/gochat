@@ -97,6 +97,20 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/messaging_more_smoke.py
+      - name: Smoke test authenticated WebRTC voice/video calls with inbound RTP
+        run: |
+          export GOCHAT_ORIGIN=http://localhost:8791
+          export GOCHAT_ADDR=127.0.0.1:8791
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          unset GOCHAT_ICE_SERVERS GOCHAT_CALLS_SIGNALING_ONLY
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/calls_smoke.py
       - name: Smoke test enhanced security settings
         run: |
           export GOCHAT_ORIGIN=http://localhost:8788

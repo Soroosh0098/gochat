@@ -8,6 +8,7 @@ import "./presence.css";
 import { cancelResumable } from "./resumable";
 import { useAppVersion, AppVersionPanel, AppVersionLabel } from "./app-version";
 import { GameCenter, GameButton, useGames } from "./games";
+import { useCalls, CallButton, CallPanel } from "./calls";
 import { GameInviteCard, type GameInvitation } from "./game-invite";
 import {
   CryptoPanel,
@@ -770,6 +771,7 @@ export default function Home() {
   const [gamesOpen, setGamesOpen] = useState(false);
   const [initialGameRoom, setInitialGameRoom] = useState("");
   const games = useGames(user?.id || "",lowBandwidth);
+  const calls = useCalls(user?.id || "", secureContext === true, lang, lowBandwidth);
   const inviteCount = games.rooms.filter(
     (r) =>
       (r.status === "invited" && !r.players.find((p) => p.id === user?.id)?.accepted)||(r.status==="active"&&r.turn===r.seat),
@@ -913,7 +915,7 @@ export default function Home() {
     Object.fromEntries(
       Object.entries(v).filter(([id]) => !knownSecure.current.has(id)),
     );
-  const updateBlocked = Boolean(modal==="scheduleMessage"||modal==="createPoll"||modal==="chatPreferences"||busy || (modal==="forward"&&!!forwardSource?.clear) || actBusy || recording || sealing || sending.length || storing.length || pickedFile || editing ||
+  const updateBlocked = Boolean(calls.room || calls.busy || modal==="scheduleMessage"||modal==="createPoll"||modal==="chatPreferences"||busy || (modal==="forward"&&!!forwardSource?.clear) || actBusy || recording || sealing || sending.length || storing.length || pickedFile || editing ||
     Object.entries(drafts).some(([id, value]) => value.trim() && knownSecure.current.has(id)));
   const updateSnapshot = useRef({ blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending });
   updateSnapshot.current = { blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending };
@@ -2653,6 +2655,7 @@ export default function Home() {
               <button className="icon" title={t("deleteChat")} aria-label={t("deleteChat")} onClick={()=>{
                 setError("");setChatDeleteScope("self");setModal("deleteChat");
               }}><Trash2 size={19}/></button>
+              <CallButton calls={calls} chat={active.id} lang={lang} />
               <GameButton
                 lang={lang}
                 count={
@@ -3197,6 +3200,7 @@ export default function Home() {
           </>
         )}
       </section>
+      <CallPanel calls={calls} lang={lang} />
       {gamesOpen && user && (
         <GameCenter
           lang={lang}
