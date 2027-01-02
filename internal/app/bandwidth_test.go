@@ -9,7 +9,7 @@ import (
 )
 
 func TestBandwidthConditionalMetadataAndRanges(t *testing.T) {
-	_, h, owner, member, _, mu := adminFixture(t)
+	a, h, owner, member, _, _ := adminFixture(t)
 	p := func(path string, data any, c *http.Cookie) requestResult {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
@@ -25,7 +25,7 @@ func TestBandwidthConditionalMetadataAndRanges(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec
 	}
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	chat := read[map[string]string](t, r)["id"]
 	base := "/api/v1/chats/" + chat
@@ -45,13 +45,13 @@ func TestBandwidthConditionalMetadataAndRanges(t *testing.T) {
 		t.Fatal(noAuth.Code)
 	}
 	// New message changes metadata; an append-only after cursor returns delta.
-	r = p(base+"/messages", sendInput{Body: "first", ClientID: "bandwidth-msg-0001"}, owner)
+	r = encryptedFixtureSend(t, a, h, base, owner, "bandwidth-msg-0001", 0)
 	want(t, r, 200)
 	m := read[Message](t, r)
-	r = p(base+"/messages", sendInput{Body: "second", ClientID: "bandwidth-msg-0002"}, owner)
+	r = encryptedFixtureSend(t, a, h, base, owner, "bandwidth-msg-0002", 0)
 	want(t, r, 200)
 	delta := get(fmt.Sprintf("%s/messages?after=%d", base, m.ID), member, nil)
-	if delta.Code != 200 || strings.Contains(delta.Body.String(), "\"body\":\"first\"") || !strings.Contains(delta.Body.String(), "\"body\":\"second\"") {
+	if delta.Code != 200 || strings.Contains(delta.Body.String(), "bandwidth-msg-0001") || !strings.Contains(delta.Body.String(), "bandwidth-msg-0002") {
 		t.Fatal(delta.Body)
 	}
 	next := get("/api/v1/chats", member, map[string]string{"If-None-Match": tag})
@@ -59,9 +59,7 @@ func TestBandwidthConditionalMetadataAndRanges(t *testing.T) {
 		t.Fatal("metadata failed to update")
 	}
 	payload := []byte("abcdefghijklmnop")
-	r = uploadTest(t, h, base+"/files", "range.txt", "file", "bandwidth-file-0001", "", payload, owner, testOrigin)
-	want(t, r, 200)
-	file := read[Message](t, r)
+	file := legacyFixtureFile(t, a, h, base, owner, "bandwidth-file-0001", "", "range.txt", "application/octet-stream", "file", payload)
 	path := base + "/attachments/" + file.Attachment.ID
 	full := get(path, member, nil)
 	if full.Code != 200 || full.Body.String() != string(payload) {
@@ -86,17 +84,9 @@ func TestBandwidthConditionalMetadataAndRanges(t *testing.T) {
 	if get(path, member, map[string]string{"Range": "bytes=5-", "If-Range": validator}).Code != 404 {
 		t.Fatal("cleared range allowed")
 	}
-	// Encrypted envelopes use exactly the same range semantics, but remain ciphertext.
-	for _, x := range []struct {
-		id, password string
-		c            *http.Cookie
-	}{{"owner-device-00001", "a good example password", owner}, {"member-device-0001", "another example password", member}} {
-		want(t, p("/api/v1/crypto/devices", map[string]any{"id": x.id, "password": x.password, "label": "Device", "encryption": testPublic(t), "signing": testPublic(t)}, x.c), 200)
-	}
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}, Encrypted: true}, owner)
-	want(t, r, 201)
-	enc := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
-	r = p(enc+"/encrypted", map[string]any{"clientId": "bandwidth-encrypted01", "senderDeviceId": "owner-device-00001", "envelope": testEnvelope(t, "owner-device-00001", "member-device-0001")}, owner)
+	// Encrypted envelopes use the same range semantics and remain ciphertext.
+	enc := base
+	r = encryptedFixtureSend(t, a, h, enc, owner, "bandwidth-encrypted01", 0)
 	want(t, r, 200)
 	encrypted := read[Message](t, r)
 	wire := fmt.Sprintf("%s/encrypted/%d", enc, encrypted.ID)

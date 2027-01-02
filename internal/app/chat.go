@@ -225,9 +225,8 @@ type chatInput struct {
 }
 
 func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ string) {
-	// Omitted mode selects encryption. Older callers sending an explicit bool
-	// retain their chosen mode; explicit encrypted=true remains strict unless
-	// firstContact is requested. Existing rooms are never converted in place.
+	// New messages must be encrypted, including legacy direct/group rooms.
+	// A legacy client requesting plaintext must update rather than downgrade.
 	var request struct {
 		Kind         string   `json:"kind"`
 		Title        string   `json:"title"`
@@ -238,7 +237,11 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 	if !decode(w, r, &request) {
 		return
 	}
-	v := chatInput{Kind: request.Kind, Title: request.Title, Members: request.Members, Encrypted: request.Encrypted == nil || *request.Encrypted}
+	if request.Encrypted != nil && !*request.Encrypted {
+		fail(w, 409, "encryption_required")
+		return
+	}
+	v := chatInput{Kind: request.Kind, Title: request.Title, Members: request.Members, Encrypted: true}
 	firstContact := v.Encrypted && (request.Encrypted == nil || request.FirstContact)
 	if v.Encrypted && !a.encryptedTransportAllowed() {
 		fail(w, 400, "crypto_unavailable")
@@ -313,6 +316,12 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 					prefix = "e2ee-first:"
 				}
 				err = tx.QueryRow("SELECT id FROM conversations WHERE direct_key=?", prefix+strings.Join(ids, ":")).Scan(&existing)
+			}
+			// A previously ordinary direct chat was upgraded in place at startup.
+			// Prefer a matching automatic E2EE room if already one exists; otherwise
+			// reopen the legacy room without replacing its existing history.
+			if checkRow(err) && firstContact {
+				err = tx.QueryRow("SELECT c.id FROM conversations c JOIN conversation_first_contact f ON f.conversation_id=c.id WHERE c.direct_key=?", strings.Join(ids, ":")).Scan(&existing)
 			}
 		} else {
 			err = tx.QueryRow("SELECT id FROM conversations WHERE direct_key=?", k).Scan(&existing)

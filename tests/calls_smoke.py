@@ -70,7 +70,7 @@ with sync_playwright() as pw:
     for page,name in [(q,"callmember"),(z,"callthird")]:
         token=post(p,"invites",{},201)["token"]
         post(page,"register",{"username":name,"name":name,"password":"another disposable password","token":token})
-    direct=post(p,"chats",{"kind":"direct","members":["callmember"],"encrypted":False},201)["id"]
+    direct=post(p,"chats",{"kind":"direct","members":["callmember"],"encrypted":True,"firstContact":True},201)["id"]
     for page in pages:
         page.goto(URL)
         expect(page.get_by_role("heading",name="Messages")).to_be_visible(timeout=20000)
@@ -181,7 +181,7 @@ with sync_playwright() as pw:
     for page in (p,q):
         assert page.evaluate("window.__callPeers.every(pc => pc.connectionState==='closed')"),"media peer left open"
     # Create a group with 3 accounts and accept as audio-only on both peers.
-    group=post(p,"chats",{"kind":"group","title":"Call Team","members":["callmember","callthird"],"encrypted":False},201)
+    group=post(p,"chats",{"kind":"group","title":"Call Team","members":["callmember","callthird"],"encrypted":True,"firstContact":True},201)
     p.reload()
     p.locator(".chat-row").filter(has_text="Call Team").click()
     p.get_by_role("button",name="Voice or video call").click()

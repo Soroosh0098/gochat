@@ -59,8 +59,9 @@ func TestEncryptedConversations(t *testing.T) {
 	want(t, p("/api/v1/crypto/devices", map[string]any{"id": d1, "label": "Changed", "encryption": testPublic(t), "signing": testPublic(t)}, owner), 409)
 	bad := map[string]any{"kty": "EC", "crv": "P-256", "x": "1", "y": "2", "d": "private"}
 	want(t, p("/api/v1/crypto/devices", map[string]any{"id": "invalid-device-001", "label": "Bad", "encryption": bad, "signing": testPublic(t)}, owner), 400)
-	// Plain and encrypted chats are distinct. Neither path can downgrade a secure chat.
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner)
+	// Mandatory encryption rejects new ordinary conversations.
+	want(t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner), 409)
+	r := p("/api/v1/chats", chatInput{Kind: "group", Title: "Different room", Members: []string{"member"}, Encrypted: true}, owner)
 	want(t, r, 201)
 	plain := read[map[string]string](t, r)["id"]
 	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}, Encrypted: true}, owner)
@@ -77,7 +78,7 @@ func TestEncryptedConversations(t *testing.T) {
 	route := "/api/v1/chats/" + secure
 	want(t, p(route+"/messages", sendInput{Body: "plaintext must never persist", ClientID: "cannot-downgrade-01"}, owner), 409)
 	want(t, uploadTest(t, h, route+"/files", "plain.txt", "file", "cannot-downgrade-02", "", []byte("plaintext"), owner, testOrigin), 409)
-	want(t, g("/api/v1/chats/"+plain+"/devices", owner), 404)
+	want(t, g("/api/v1/chats/"+plain+"/devices", owner), 200)
 	want(t, p(route+"/encrypted", map[string]any{"clientId": "missing-recipient-01", "senderDeviceId": d1, "envelope": testEnvelope(t, d1)}, owner), 409)
 	register(d2, member)
 	roster := read[CryptoDirectory](t, g(route+"/devices", owner))
@@ -188,15 +189,11 @@ func TestEncryptedDefaultsAndFirstOnlyEnrollment(t *testing.T) {
 	enroll(d1, "a good example password", true, owner, 200)
 	enroll(d2, "another example password", true, member, 200)
 
-	// Raw omitted mode is the new default, distinct from legacy plaintext.
-	plain := read[map[string]string](t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}}, owner))["id"]
-	want(t, p("/api/v1/chats/"+plain+"/messages", sendInput{Body: "prior readable history", ClientID: "legacy-clear-message01"}, owner), 200)
+	// Raw omitted mode is mandatory automatic encryption.
+	want(t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}}, owner), 409)
 	r := p("/api/v1/chats", map[string]any{"kind": "direct", "members": []string{mu.ID}}, owner)
 	want(t, r, 201)
 	secure := read[map[string]string](t, r)["id"]
-	if secure == plain {
-		t.Fatal("default silently reopened plaintext")
-	}
 	route := "/api/v1/chats/" + secure
 	d := read[CryptoDirectory](t, g(route+"/devices", owner))
 	if !d.FirstContact || len(d.Devices) != 2 {

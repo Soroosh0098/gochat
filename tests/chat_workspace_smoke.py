@@ -2,6 +2,7 @@
 Run only against a fresh disposable GoChat process.
 """
 import os
+from secure_test_helpers import open_enrolled_page,seed_legacy_history,send_text
 from playwright.sync_api import sync_playwright, expect
 URL = os.environ.get("GOCHAT_TEST_URL", "http://localhost:8788")
 TOKEN = os.environ["GOCHAT_TEST_SETUP_TOKEN"]
@@ -22,12 +23,11 @@ with sync_playwright() as pw:
     post(pctx,"setup",{"username":"workspaceowner","name":"Workspace Owner","password":"disposable password here","token":TOKEN})
     token=post(pctx,"invites",{})["token"]
     member=post(qctx,"register",{"username":"workspacemember","name":"Workspace Member","password":"disposable other password here","token":token})
-    # Explicitly ordinary fixture so unrelated crypto enrollment isn't needed.
-    chat=post(pctx,"chats",{"kind":"direct","members":[member["id"]],"encrypted":False})["id"]
-    for i in range(102):
-        post(pctx,f"chats/{chat}/messages",{"body":f"Workspace message {i:03d}","clientId":f"workspace-msg-{i:03d}"})
-    p=pctx.new_page();q=qctx.new_page()
-    p.goto(URL);q.goto(URL)
+    # Seed bounded historical cleartext only; real live events use browser ciphertext.
+    chat=post(pctx,"chats",{"kind":"direct","members":[member["id"]],"encrypted":True,"firstContact":True})["id"]
+    seed_legacy_history(URL,pctx,chat,[(f"workspace-msg-{i:03d}",f"Workspace message {i:03d}") for i in range(102)])
+    p=open_enrolled_page(pctx,URL,"workspaceowner","disposable password here")
+    q=open_enrolled_page(qctx,URL,"workspacemember","disposable other password here")
     p.locator(".chat-row").filter(has_text="Workspace Member").click()
     q.locator(".chat-row").filter(has_text="Workspace Owner").click()
     expect(p.locator("[data-message-id]")).to_have_count(100,timeout=20000)
@@ -63,8 +63,10 @@ with sync_playwright() as pw:
         const el=[...box.querySelectorAll('[data-message-id]')].find(x=>x.getBoundingClientRect().bottom>=top+4);
         return {id:el.dataset.messageId,offset:el.getBoundingClientRect().top-top};
     }""")
-    post(qctx,f"chats/{chat}/messages",{"body":"Live incoming workspace marker","clientId":"workspace-live-marker-1"})
-    expect(p.locator(".message").filter(has_text="Live incoming workspace marker")).to_have_count(1,timeout=20000)
+    send_text(q,"Live incoming workspace marker")
+    received=qctx.request.get(URL+f"/api/v1/chats/{chat}/messages").json()[-1]
+    assert received["secure"] and "Live incoming workspace marker" not in str(received)
+    expect(p.locator(f'[data-message-id="{received["id"]}"]')).to_have_count(1,timeout=20000)
     expect(p.locator("[data-message-id]")).to_have_count(100)
     actual=p.evaluate("""id => {
         const box=document.querySelector('.message-scroll');
@@ -79,7 +81,8 @@ with sync_playwright() as pw:
       return box.scrollHeight-box.scrollTop-box.clientHeight<10;
     }""")
     expect(jump).to_have_count(0)
-    post(qctx,f"chats/{chat}/messages",{"body":"Following bottom marker","clientId":"workspace-live-marker-2"})
+    expect(p.locator(".secure-clear").filter(has_text="Live incoming workspace marker")).to_be_visible(timeout=20000)
+    send_text(q,"Following bottom marker")
     expect(p.locator(".message").filter(has_text="Following bottom marker")).to_have_count(1,timeout=20000)
     p.wait_for_function("""() => {
       const box=document.querySelector('.message-scroll');

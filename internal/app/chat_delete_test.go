@@ -15,15 +15,13 @@ func TestDeleteConversationScopes(t *testing.T) {
 	r := p("/api/v1/invites", map[string]string{}, owner)
 	want(t, r, 201)
 	outsider := p("/api/v1/register", credentials{Username: "outsider", Name: "Outsider", Password: "another example password", Token: read[map[string]any](t, r)["token"].(string)}, nil).cookie
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	id := read[map[string]string](t, r)["id"]
 	route := "/api/v1/chats/" + id
 	oldInput := sendInput{Body: "old private content", ClientID: "delete-demo-msg-old1"}
-	old := read[Message](t, p(route+"/messages", oldInput, member))
-	r = uploadTest(t, h, route+"/files", "old-private.txt", "file", "delete-demo-file-01", "", []byte("private file"), owner, testOrigin)
-	want(t, r, 200)
-	file := read[Message](t, r)
+	oldID := legacyFixtureMessage(t, a, h, route, member, oldInput.ClientID, oldInput.Body, 0)
+	file := legacyFixtureFile(t, a, h, route, owner, "delete-demo-file-01", "", "old-private.txt", "application/octet-stream", "file", []byte("private file"))
 	oldURL := route + "/attachments/" + file.Attachment.ID
 	want(t, g(oldURL, member), 200)
 	want(t, p(route+"/delete", map[string]string{"scope": "both"}, outsider), 404)
@@ -37,21 +35,22 @@ func TestDeleteConversationScopes(t *testing.T) {
 	if list := read[[]Chat](t, g("/api/v1/chats?id="+id, member)); len(list) != 0 {
 		t.Fatal("exact lookup exposed hidden chat")
 	}
-	for _, q := range []string{"", "?q=old", "?after=0", "?before=999999"} {
+	for _, q := range []string{"", "?after=0", "?before=999999"} {
 		if list := read[[]Message](t, g(route+"/messages"+q, member)); len(list) != 0 {
 			t.Fatal("cleared history", list)
 		}
 	}
+	want(t, g(route+"/messages?q=old", member), 409)
 	want(t, g(oldURL, member), 404)
 	want(t, g(oldURL, owner), 200)
-	want(t, p(fmt.Sprintf("%s/messages/%d/action", route, old.ID), map[string]string{"action": "delete"}, member), 404)
+	want(t, p(fmt.Sprintf("%s/messages/%d/action", route, oldID), map[string]string{"action": "delete"}, member), 404)
 	want(t, p(route+"/messages", oldInput, member), 409)
-	want(t, p(route+"/messages", sendInput{Body: "hidden reply", ClientID: "hidden-parent-00001", ReplyTo: old.ID}, member), 400)
+	want(t, encryptedFixtureSend(t, a, h, route, member, "hidden-parent-00001", oldID), 400)
 	if list := read[[]Message](t, g(route+"/messages", owner)); len(list) != 2 {
 		t.Fatal("peer history changed", list)
 	}
 	// Explicitly opening resumes same conversation, not old content.
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{ou.ID}}, member)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{ou.ID}}, member)
 	want(t, r, 200)
 	if read[map[string]string](t, r)["id"] != id {
 		t.Fatal("unexpected chat ID")
@@ -61,12 +60,13 @@ func TestDeleteConversationScopes(t *testing.T) {
 	}
 	// New reply to hidden content must never expose the old reply or old filename.
 	want(t, p(route+"/delete", map[string]string{"scope": "self"}, member), 200)
-	r = p(route+"/messages", sendInput{Body: "new message", ClientID: "delete-demo-msg-new1", ReplyTo: file.ID}, owner)
+	r = encryptedFixtureSend(t, a, h, route, owner, "delete-demo-msg-new1", file.ID)
 	want(t, r, 200)
-	if list := read[[]Message](t, g(route+"/messages", member)); len(list) != 1 || list[0].Body != "new message" || list[0].ReplyBody != "" || list[0].ReplyName != "" || list[0].ReplyTo != 0 {
+	if list := read[[]Message](t, g(route+"/messages", member)); len(list) != 1 || !list[0].Secure || list[0].Body != "" || list[0].ReplyBody != "" || list[0].ReplyName != "" || list[0].ReplyTo != file.ID {
+		// Signed ciphertext binds the reply ID; the inaccessible quote content/name remain absent.
 		t.Fatal("resurrection/quoted privacy", list)
 	}
-	if list := read[[]Chat](t, g("/api/v1/chats", member)); len(list) != 1 || list[0].Preview != "new message" || list[0].Unread != 1 {
+	if list := read[[]Chat](t, g("/api/v1/chats", member)); len(list) != 1 || list[0].PreviewKind != "encrypted" || list[0].Unread != 1 {
 		t.Fatal("revive on message", list)
 	}
 	// Deleting both invalidates the entire original conversation and its replies/files.
@@ -82,13 +82,13 @@ func TestDeleteConversationScopes(t *testing.T) {
 	if err := a.db.QueryRow("SELECT count(*) FROM messages WHERE conversation_id=?", id).Scan(&count); err != nil || count != 0 {
 		t.Fatal("messages not removed", err, count)
 	}
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	if read[map[string]string](t, r)["id"] == id {
 		t.Fatal("deleted chat reused")
 	}
 	// Group admins and members cannot delete everybody's group history.
-	r = p("/api/v1/chats", chatInput{Kind: "group", Title: "Test group", Members: []string{"member"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Test group", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	group := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
 	want(t, p(group+"/delete", map[string]string{"scope": "both"}, owner), 403)
@@ -97,8 +97,8 @@ func TestDeleteConversationScopes(t *testing.T) {
 	if list := read[[]Chat](t, g("/api/v1/chats?kind=group", member)); len(list) != 0 {
 		t.Fatal("group not hidden")
 	}
-	want(t, p(group+"/messages", sendInput{Body: "group restored", ClientID: "group-restored-0001"}, owner), 200)
-	if list := read[[]Chat](t, g("/api/v1/chats?kind=group", member)); len(list) != 1 || list[0].Preview != "group restored" {
+	want(t, encryptedFixtureSend(t, a, h, group, owner, "group-restored-0001", 0), 200)
+	if list := read[[]Chat](t, g("/api/v1/chats?kind=group", member)); len(list) != 1 || list[0].PreviewKind != "encrypted" {
 		t.Fatal("group didn't resume", list)
 	}
 }

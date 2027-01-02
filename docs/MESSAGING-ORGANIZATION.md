@@ -1,5 +1,9 @@
 # Chat organization and richer messaging
 
+> Since v1.12 mandatory encryption, the plaintext-only schedule, poll-creation and mention picker descriptions below are historical. Existing held scheduled drafts can be reviewed/canceled, and prior polls remain historical records. New message and attachment content must be encrypted.
+
+> از نسخهٔ ۱٫۱۲ ارسال رمزنگاری‌شده اجباری است. توضیحات زمان‌بندی، ایجاد نظرسنجی و انتخاب اشارهٔ متن ساده در پایین تاریخی هستند؛ پیش‌نویس‌های زمان‌بندی‌شدهٔ قبلی را می‌توان بررسی یا لغو کرد.
+
 ## English
 
 **Folders and archive.** Open a conversation's Organization button. A folder is optional (up to 48 characters), with at most 20 folder names per account. Archive hides a chat from the normal list without changing its messages or other members' lists. Choose the folder/archive selectors to find it again; open Organization to unarchive. An archived chat may still receive notifications according to its preferences.

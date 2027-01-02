@@ -57,7 +57,7 @@ jobs:
           pid=$!
           trap 'kill "$pid" || true' EXIT
           for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
-          /tmp/gochat-venv/bin/python tests/default_encryption_smoke.py
+          /tmp/gochat-venv/bin/python tests/mandatory_encryption_smoke.py
       - name: Smoke test game artwork, keyboard movement, reconnect and automatic timers
         run: |
           export GOCHAT_ORIGIN=http://localhost:8796

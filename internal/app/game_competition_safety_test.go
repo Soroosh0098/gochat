@@ -9,7 +9,7 @@ import (
 func TestCompetitionDirectBlockAndSharedGroupPolicy(t *testing.T) {
 	f := newCompTest(t)
 	owner, member := f.cookies[f.ids[0]], f.cookies[f.ids[1]]
-	direct := read[map[string]string](t, f.post("/api/v1/chats", chatInput{Kind: "direct", Members: []string{f.ids[1]}}, owner, 201))["id"]
+	direct := read[map[string]string](t, f.post("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{f.ids[1]}}, owner, 201))["id"]
 	base := "/api/v1/chats/" + direct
 	join := map[string]any{"action": "join", "kind": "chess"}
 	cup := map[string]any{"kind": "chess", "title": "Direct cup", "players": []string{f.ids[1]}}

@@ -174,6 +174,10 @@ func (a *App) addUploadPart(w http.ResponseWriter, r *http.Request, u User, _ st
 		a.internal(w, err)
 		return
 	}
+	if s.Kind != "encrypted" {
+		fail(w, 409, "encryption_required")
+		return
+	}
 	if s.Complete {
 		reply(w, 200, map[string]int64{"received": s.Total})
 		return

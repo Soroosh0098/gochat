@@ -121,3 +121,18 @@ export function acknowledgeMessage(id:string,clientId:string) {
 export function clearPendingChat(id:string,chat:string) {
   return changeLocal(id,previous=>({...previous,pending:previous.pending.filter(p=>p.chat!==chat)}));
 }
+
+// Replace a pre-upgrade clear-text outbox item atomically with sealed content.
+// A concurrent tab may already have sealed it or acknowledged/discarded it:
+// reuse the stored ciphertext and never recreate a missing item.
+export async function upgradePendingEncryption(id:string,item:Pending):Promise<Pending|null>{
+  if(!item.encrypted||item.body||item.file)throw new Error("encryption_required");
+  let result:Pending|null=null;
+  await changeLocal(id,previous=>{
+    const current=previous.pending.find(p=>p.clientId===item.clientId&&p.chat===item.chat);
+    if(!current)return previous;
+    result=current.encrypted?current:item;
+    return {...previous,pending:previous.pending.map(p=>p.clientId===item.clientId&&p.chat===item.chat?result!:p)};
+  });
+  return result;
+}

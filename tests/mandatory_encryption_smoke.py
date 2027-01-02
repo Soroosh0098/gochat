@@ -36,7 +36,7 @@ def new_chat(page,peer,group=None):
         page.get_by_role("button",name="Start a conversation").click()
     else:page.get_by_role("button",name="New chat",exact=True).last.click()
     dialog=page.get_by_role("dialog")
-    expect(dialog.locator('input[type="checkbox"]')).to_be_checked()
+    expect(dialog.get_by_text("End-to-end encrypted (preview)")).to_be_visible()
     if group:
         dialog.get_by_role("button",name="Group",exact=True).click()
         dialog.get_by_label("Group name").fill(group)
@@ -60,18 +60,12 @@ with sync_playwright() as pw:
     setup(p,"firstowner","First Owner",TOKEN,True)
     setup(q,"firstpeer","First Peer",post(p,"invites",{},201)["token"])
     p_device=identity(p)[0]["id"];q_device=identity(q)[0]["id"]
-    # Existing server-readable history remains separate. It has not been
-    # transformed into pretend ciphertext.
-    prior=post(p,"chats",{"kind":"direct","members":[account(q)],"encrypted":False},201)["id"]
-    post(p,"chats/"+prior+"/messages",{"body":"Legacy ordinary history","clientId":"legacy-clear-test-01"})
-    row(p,"First Peer",False).click()
-    expect(p.get_by_text("Unencrypted conversation · the server can read messages")).to_be_visible()
-    p.get_by_role("button",name="Start encrypted chat").click()
-    expect(row(p,"First Peer",True)).to_be_visible(timeout=15000)
-    c=next(x for x in api(p,"chats") if x["encrypted"] and x["kind"]=="direct")
-    chat=c["id"]
-    assert chat!=prior and api(p,f"chats/{chat}/devices")["firstContact"]
-    assert api(p,f"chats/{prior}/messages")[0]["body"]=="Legacy ordinary history"
+    # No plaintext creation, even through an older API client.
+    denied=p.request.post(URL+"/api/v1/chats",data={"kind":"direct","members":[account(q)],"encrypted":False},headers=headers)
+    assert denied.status==409
+    new_chat(p,"First Peer")
+    chat=next(x["id"] for x in api(p,"chats") if x["encrypted"] and x["kind"]=="direct")
+    assert api(p,f"chats/{chat}/devices")["firstContact"]
     expect(row(q,"First Owner",True)).to_be_visible(timeout=15000)
     row(q,"First Owner",True).click()
     expect(p.get_by_text("Encrypted · identity not independently verified",exact=True)).to_be_visible(timeout=15000)
@@ -89,6 +83,15 @@ with sync_playwright() as pw:
     history=api(p,f"chats/{chat}/messages")
     assert len(history)==2 and all(m["secure"] and m["body"]=="" for m in history),history
     assert {m["senderDeviceId"] for m in history}=={p_device,q_device}
+    # A browser may retain a legacy plaintext outbox item through an upgrade.
+    # Convert it locally and persist only the ciphertext before network retry.
+    legacy_pending="Legacy offline pending must encrypt 7239"
+    p.evaluate("""async ({owner,chat,body})=>{const db=await new Promise((ok,no)=>{const req=indexedDB.open('gochat-private-v1',1);req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error)}); await new Promise((ok,no)=>{const tx=db.transaction('account','readwrite'),store=tx.objectStore('account'),r=store.get(owner);r.onsuccess=()=>{const old=r.result||{drafts:{},pending:[]};store.put({...old,pending:[...old.pending,{chat,clientId:'legacy-pending-7239',body}]},owner)};tx.oncomplete=ok;tx.onerror=()=>no(tx.error)});db.close()}""",{"owner":account(p),"chat":chat,"body":legacy_pending})
+    p.reload();row(p,"First Peer",True).click()
+    expect(secure_body(q,legacy_pending)).to_be_visible(timeout=20000)
+    assert not any(legacy_pending in x for x in posts)
+    upgraded=next(m for m in api(p,f"chats/{chat}/messages") if m["clientId"]=="legacy-pending-7239")
+    assert upgraded["secure"] and upgraded["body"]==""
     # First contact is only provisional. A strict conversation cannot silently
     # reuse a provisional pin as independently verified.
     strict=post(p,"chats",{"kind":"group","title":"Strict Identity Test","members":[account(q)],"encrypted":True},201)["id"]
@@ -104,36 +107,49 @@ with sync_playwright() as pw:
     group=next(x for x in api(p,"chats") if x["title"]=="Auto Group")["id"]
     assert api(p,f"chats/{group}/devices")["firstContact"]
     expect(p.get_by_text("Encrypted · identity not independently verified")).to_be_visible(timeout=15000)
-    # New key on an existing account: later browser must not auto-enroll.
+    # A second browser automatically enrolls at password sign-in, and a
+    # default chat automatically accepts the new device provisionally.
     c3=browser.new_context();r=c3.new_page();r.goto(URL)
     r.get_by_label("Username").fill("firstpeer");r.get_by_label("Password",exact=True).fill(PW)
     r.get_by_role("button",name="Sign in",exact=True).click()
     expect(r.get_by_role("heading",name="Messages")).to_be_visible(timeout=15000)
-    assert len(identity(r))==1 and identity(r)[0]["id"]==q_device
+    assert len(identity(r))==2 and all(d["active"] for d in identity(r))
+    extra=next(x for x in identity(r) if x["id"]!=q_device)
+    post(r,"crypto/devices/"+extra["id"]+"/rename",{"label":"Second Browser"})
+    row(p,"First Peer",True).click()
+    row(r,"First Owner",True).click()
+    expect(p.get_by_text("Encrypted · identity not independently verified",exact=True)).to_be_visible(timeout=15000)
+    send(p,"Automatic second browser message")
+    expect(secure_body(q,"Automatic second browser message")).to_be_visible(timeout=20000)
+    expect(secure_body(r,"Automatic second browser message")).to_be_visible(timeout=20000)
+    send(r,"Second browser automatic reply")
+    expect(secure_body(p,"Second browser automatic reply")).to_be_visible(timeout=20000)
+    expect(secure_body(q,"Second browser automatic reply")).to_be_visible(timeout=20000)
+    # Same policy in a group: real two-way ciphertext, no user verification.
+    p.locator(".chat-row").filter(has_text="Auto Group").click()
+    r.locator(".chat-row").filter(has_text="Auto Group").click()
+    expect(p.get_by_text("Encrypted · identity not independently verified",exact=True)).to_be_visible(timeout=15000)
+    send(p,"Automatic encrypted group message")
+    expect(secure_body(r,"Automatic encrypted group message")).to_be_visible(timeout=20000)
+    send(r,"Automatic encrypted group reply")
+    expect(secure_body(p,"Automatic encrypted group reply")).to_be_visible(timeout=20000)
     r.get_by_role("button",name="Settings",exact=True).first.click()
     r.get_by_role("tab",name="Privacy & security",exact=True).click()
     r.get_by_role("button",name="Encrypted devices",exact=True).click()
     d=r.get_by_role("dialog",name="Encrypted devices")
-    d.get_by_label("Device name").fill("Second Browser")
-    d.get_by_label("Confirm account password").fill(PW)
-    d.get_by_role("button",name="Create keys on this device").click()
     expect(d.locator("[data-current-fingerprint]")).to_be_visible(timeout=15000)
     fp=d.locator("[data-current-fingerprint]").inner_text()
     d.get_by_role("button",name="Show my QR code").click()
     qr = d.locator(".device-qr-code").screenshot()
     d.get_by_role("button",name="Close",exact=True).click()
-    extra=next(x for x in identity(r) if x["id"]!=q_device)
     row(p,"First Peer",True).click()
-    expect(p.get_by_text("New or changed device · verify identity before sending")).to_be_visible(timeout=15000)
-    count=len(posts)
-    send(p,"Must not send to unverified new device")
+    p.get_by_role("button",name="Security",exact=True).click()
     verify=p.get_by_role("dialog",name="Verify chat devices")
     expect(verify).to_be_visible(timeout=15000)
-    assert len(posts)==count
     old=verify.locator(".crypto-device").filter(has_text="First Peer").filter(has_not_text="Second Browser")
-    expect(old.locator(".admin-badge")).to_have_text("First contact · identity not verified")
+    expect(old.locator(".admin-badge")).to_have_text("Automatically trusted · identity not verified")
     extra_card=verify.locator(".crypto-device").filter(has_text="Second Browser")
-    expect(extra_card.locator(".admin-badge")).to_have_text("Not verified")
+    expect(extra_card.locator(".admin-badge")).to_have_text("Automatically trusted · identity not verified")
     old.get_by_role("button",name="Verify fingerprint").click()
     old.get_by_label("Read QR from a photo").set_input_files({"name":"wrong-device.png","mimeType":"image/png","buffer":qr})
     expect(old.get_by_role("status")).to_have_text("This QR does not match the selected device and server.",timeout=10000)
@@ -198,7 +214,7 @@ with sync_playwright() as pw:
     d=p.get_by_role("dialog",name="Verify chat devices")
     d.get_by_role("button",name="Refresh",exact=True).click()
     old=d.locator(".crypto-device").filter(has_text="First Peer").filter(has_not_text="Second Browser")
-    expect(old.locator(".admin-badge")).to_have_text("First contact · identity not verified",timeout=10000)
+    expect(old.locator(".admin-badge")).to_have_text("Automatically trusted · identity not verified",timeout=10000)
     old.get_by_role("button",name="Forget verification").click()
     expect(old.locator(".admin-badge")).to_have_text("Not verified",timeout=10000)
     d.get_by_role("button",name="Refresh",exact=True).click()
@@ -256,4 +272,4 @@ with sync_playwright() as pw:
     expect(secure_body(p,"Quick setup encrypted message")).to_be_visible(timeout=20000)
     assert not errors,errors
     browser.close()
-    print("PASS: automatic first device and quick setup; fresh multi-device roster; separate strict/default direct; local matching and wrong-device QR; cross-profile ciphertext; later/changed/forgotten key refusal.")
+    print("PASS: required encryption, automatic multi-device enrollment and group messaging; optional identity verification, strict and changed/forgotten keys refuse downgrade.")

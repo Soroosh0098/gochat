@@ -22,7 +22,7 @@ with sync_playwright() as pw:
         return post(ctx,"register",{"username":uname,"name":name,"password":"another disposable password","token":token})
     member=register(q,"invitemember","Invite Member")
     outsider=register(third,"inviteobserver","Invite Observer")
-    chat=post(p,"chats",{"kind":"group","encrypted":False,"title":"Game Invite Group","members":[member["id"],outsider["id"]]})["id"]
+    chat=post(p,"chats",{"kind":"group","encrypted":True,"firstContact":True,"title":"Game Invite Group","members":[member["id"],outsider["id"]]})["id"]
     one=p.new_page(); two=q.new_page(); three=third.new_page()
     for page in [one,two,three]:
         page.goto(URL)

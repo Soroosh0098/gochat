@@ -33,6 +33,8 @@ def login(page,username,password):
     expect(page.get_by_role("heading",name="Welcome back")).to_be_visible(timeout=15000)
     page.get_by_label("Username").fill(username)
     page.get_by_label("Password",exact=True).fill(password)
+    page.get_by_text("Advanced identity verification").click()
+    page.get_by_label("Set up encryption manually (advanced recovery options)").check()
     page.get_by_role("button",name="Sign in",exact=True).click()
     expect(page.get_by_role("heading",name="Messages")).to_be_visible(timeout=15000)
 
@@ -185,7 +187,6 @@ with sync_playwright() as pw:
     peerdevice=idb_identity(q,peerid)["id"]
 
     p.get_by_role("button",name="Start a conversation").click()
-    p.get_by_role("dialog").locator("input[type=checkbox]").check()
     p.get_by_role("dialog").get_by_text("Advanced identity verification").click()
     p.get_by_role("dialog").get_by_label("Identity verification").select_option("strict")
     p.get_by_role("dialog").get_by_role("button",name="Recovery Peer").click()

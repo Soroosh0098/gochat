@@ -21,7 +21,7 @@ func TestGameInviteTimelineAndPrivacy(t *testing.T) {
 		return r.cookie
 	}
 	third, outsider := register("third"), register("outsider")
-	r := p("/api/v1/chats", chatInput{Kind: "group", Title: "Invites group", Members: []string{"member", "third"}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Invites group", Members: []string{"member", "third"}}, owner)
 	want(t, r, 201)
 	chat := read[map[string]string](t, r)["id"]
 	base := "/api/v1/chats/" + chat
@@ -51,7 +51,7 @@ func TestGameInviteTimelineAndPrivacy(t *testing.T) {
 	want(t, g(base+"/messages", outsider), 404)
 	want(t, p(roomPath+"/action", map[string]any{"action": "accept", "revision": 1}, third), 404)
 	want(t, p(fmt.Sprintf("%s/messages/%d/action", base, event.ID), map[string]string{"action": "edit", "body": "fake plaintext"}, owner), 409)
-	want(t, p(base+"/messages", sendInput{Body: "invalid reply to invite", ClientID: "game-reply-test001", ReplyTo: event.ID}, member), 400)
+	want(t, p(base+"/messages", sendInput{Body: "invalid reply to invite", ClientID: "game-reply-test001", ReplyTo: event.ID}, member), 409)
 	want(t, p(roomPath+"/action", map[string]any{"action": "accept", "revision": 1}, member), 200)
 	list = read[[]Message](t, g(base+"/messages?after=0", member))
 	if len(list) != 1 || list[0].GameInvite.Status != "active" || list[0].GameInvite.Accepted != 2 || !list[0].GameInvite.MyAccepted {

@@ -22,10 +22,10 @@ func TestPresenceIsScopedAndMultiConnection(t *testing.T) {
 		want(t, r, 200)
 		return r
 	}
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{mu.ID}}, owner)
 	want(t, r, 201)
 	direct := read[map[string]string](t, r)["id"]
-	r = p("/api/v1/chats", chatInput{Kind: "group", Title: "Presence group", Members: []string{mu.ID}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Presence group", Members: []string{mu.ID}}, owner)
 	want(t, r, 201)
 	group := read[map[string]string](t, r)["id"]
 	invite := p("/api/v1/invites", map[string]string{}, owner)

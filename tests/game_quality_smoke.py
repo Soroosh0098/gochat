@@ -15,7 +15,7 @@ with sync_playwright() as pw:
         resp=c.request.get(URL+'/api/v1/games/'+room);assert resp.ok,(resp.status,resp.text());return resp.json()
     ids=[post(cs[0],'setup',{'username':'qualityowner','name':'Quality Owner','password':PW,'token':TOKEN})['id']]
     ids.append(post(cs[1],'register',{'username':'qualitypeer','name':'Quality Peer','password':PW,'token':post(cs[0],'invites',{})['token']})['id'])
-    chat=post(cs[0],'chats',{'kind':'direct','members':[ids[1]],'encrypted':False})['id']
+    chat=post(cs[0],'chats',{'kind':'direct','members':[ids[1]],'encrypted':True,'firstContact':True})['id']
     pages=[c.new_page() for c in cs];errors=[]
     for i,p in enumerate(pages):
         p.on('pageerror',lambda e: errors.append(str(e)));p.goto(URL);p.locator('.chat-row').click(timeout=15000)

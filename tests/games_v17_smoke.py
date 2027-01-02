@@ -23,7 +23,7 @@ with sync_playwright() as pw:
         if i==9: time.sleep(61) # preserve production registration rate limit
         invite=post(ctx[0],"invites",{})["token"]
         u.append(post(ctx[i],"register",{"username":f"arenaplayer{i:02}","name":f"Arena Player {i:02}","password":password,"token":invite})["id"])
-    chat=post(ctx[0],"chats",{"kind":"group","encrypted":False,"title":"Extended Arena","members":u[1:]})["id"]
+    chat=post(ctx[0],"chats",{"kind":"group","encrypted":True,"firstContact":True,"title":"Extended Arena","members":u[1:]})["id"]
     errors=[]
     pages={}
     def page(i):

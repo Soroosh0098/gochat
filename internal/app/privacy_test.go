@@ -27,15 +27,15 @@ func TestPrivateUserDiscovery(t *testing.T) {
 	p := func(path string, data any, c *http.Cookie) requestResult {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
-	want(t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"owner"}}, member), 400)
-	want(t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{ou.ID}}, member), 201)
+	want(t, p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"owner"}}, member), 400)
+	want(t, p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{ou.ID}}, member), 201)
 	r := p("/api/v1/invites", map[string]string{}, owner)
 	want(t, r, 201)
 	token := read[map[string]any](t, r)["token"].(string)
 	r = p("/api/v1/register", credentials{Username: "another", Name: "Another", Password: "another example password", Token: token}, nil)
 	want(t, r, 200)
 	third := read[User](t, r)
-	r = p("/api/v1/chats", chatInput{Kind: "group", Title: "Private", Members: []string{ou.ID}}, member)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Private", Members: []string{ou.ID}}, member)
 	want(t, r, 201)
 	path := "/api/v1/chats/" + read[map[string]string](t, r)["id"] + "/members"
 	want(t, p(path, map[string]string{"action": "add", "username": "another"}, member), 400)

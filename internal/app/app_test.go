@@ -109,10 +109,10 @@ func TestChatLifecycle(t *testing.T) {
 	result = p("/api/v1/register", other, nil)
 	want(t, result, 200)
 	eve := result.cookie
-	c := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"bob"}}, owner)
+	c := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"bob"}}, owner)
 	want(t, c, 201)
 	id := read[map[string]string](t, c)["id"]
-	c = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{read[User](t, g("/api/v1/me", owner)).ID}}, bob)
+	c = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{read[User](t, g("/api/v1/me", owner)).ID}}, bob)
 	want(t, c, 200)
 	if read[map[string]string](t, c)["id"] != id {
 		t.Fatal("duplicate direct chat")
@@ -121,21 +121,32 @@ func TestChatLifecycle(t *testing.T) {
 	want(t, g(path, eve), 404)
 	want(t, p(path, sendInput{Body: "not mine", ClientID: "example-client-id-000"}, eve), 404)
 	want(t, p("/api/v1/chats/"+id+"/read", map[string]int{"through": 1}, eve), 404)
-	m := sendInput{Body: "سلام Bob", ClientID: "client-example-id-001"}
-	result = p(path, m, owner)
+	const ownerDevice = "lifecycle-owner-device-01"
+	const bobDevice = "lifecycle-bob-device-0001"
+	for _, d := range []struct {
+		id, pw string
+		c      *http.Cookie
+	}{
+		{ownerDevice, ownerCred.Password, owner}, {bobDevice, bobCred.Password, bob},
+	} {
+		want(t, p("/api/v1/crypto/devices", map[string]any{"id": d.id, "password": d.pw, "label": "Browser", "encryption": testPublic(t), "signing": testPublic(t)}, d.c), 200)
+	}
+	encPath := "/api/v1/chats/" + id + "/encrypted"
+	m := map[string]any{"clientId": "client-example-id-001", "senderDeviceId": ownerDevice, "envelope": testEnvelope(t, ownerDevice, bobDevice)}
+	result = p(encPath, m, owner)
 	want(t, result, 200)
 	one := read[Message](t, result)
-	result = p(path, m, owner)
+	result = p(encPath, m, owner)
 	want(t, result, 200)
 	if read[Message](t, result).ID != one.ID {
-		t.Fatal("retry duplicated message")
+		t.Fatal("retry duplicated encrypted message")
 	}
-	m.Body = "changed"
-	want(t, p(path, m, owner), 409)
+	m["envelope"] = testEnvelope(t, ownerDevice, bobDevice)
+	want(t, p(encPath, m, owner), 409)
 	got := g(path, bob)
 	want(t, got, 200)
 	msgs := read[[]Message](t, got)
-	if len(msgs) != 1 || msgs[0].Body != "سلام Bob" {
+	if len(msgs) != 1 || !msgs[0].Secure || msgs[0].Body != "" {
 		t.Fatalf("messages: %+v", msgs)
 	}
 	list := read[[]Chat](t, g("/api/v1/chats", bob))
@@ -147,13 +158,13 @@ func TestChatLifecycle(t *testing.T) {
 	if list[0].Unread != 0 {
 		t.Fatal("unread not cleared")
 	}
-	group := p("/api/v1/chats", chatInput{Kind: "group", Title: "Team", Members: []string{"bob", "eve"}}, owner)
+	group := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Team", Members: []string{"bob", "eve"}}, owner)
 	want(t, group, 201)
 	if len(read[[]Chat](t, g("/api/v1/chats", eve))) != 1 {
 		t.Fatal("group member missing")
 	}
 	// Browser-origin restrictions on mutating requests apply even with a valid cookie.
-	want(t, do(t, h, "POST", path, m, bob, "https://other.invalid"), 403)
+	want(t, do(t, h, "POST", encPath, m, bob, "https://other.invalid"), 403)
 	// Session revocation and logout.
 	second := p("/api/v1/login", bobCred, nil)
 	want(t, second, 200)

@@ -21,7 +21,7 @@ func TestGameInvitationPermissionsAndMove(t *testing.T) {
 	want(t, r, 200)
 	third := r.cookie
 	tu := read[User](t, r)
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	chat := read[map[string]string](t, r)["id"]
 	base := "/api/v1/chats/" + chat + "/games"
@@ -74,7 +74,7 @@ func TestGameInvitationPermissionsAndMove(t *testing.T) {
 		t.Fatal(persisted, e)
 	}
 	// Both players get only their own cards, and membership removal revokes access.
-	r = p("/api/v1/chats", chatInput{Kind: "group", Title: "Game Team", Members: []string{"member", "third"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Game Team", Members: []string{"member", "third"}}, owner)
 	want(t, r, 201)
 	chat = read[map[string]string](t, r)["id"]
 	r = p("/api/v1/chats/"+chat+"/games", map[string]any{"kind": "haft", "players": []string{mu.ID, tu.ID}}, owner)

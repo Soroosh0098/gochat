@@ -69,7 +69,6 @@ with sync_playwright() as pw:
     q.get_by_role("button", name="Cancel", exact=True).click()
     p.get_by_role("button", name="Start a conversation").click()
     p.get_by_role("button", name="Test Member").click()
-    p.get_by_role("dialog").locator("input[type=checkbox]").uncheck()
     p.get_by_role("button", name="Create conversation (1)").click()
     expect(p.get_by_role("textbox", name="Write a message…")).to_be_visible()
     p.get_by_role("textbox", name="Write a message…").fill("سلام از گوچت")
@@ -89,31 +88,28 @@ with sync_playwright() as pw:
     msg = p.locator(".message").filter(has_text="سلام از گوچت").first
     expect(msg.get_by_label("Read by all recipients")).to_be_visible(timeout=20000)
     msg.get_by_role("button", name="Message actions").click()
-    msg.get_by_role("button", name="Edit message", exact=True).click()
-    p.get_by_role("textbox", name="Write a message…").fill("سلام ویرایش شده")
-    p.get_by_role("button", name="Save", exact=True).click()
-    expect(q.get_by_text("سلام ویرایش شده", exact=True).last).to_be_visible(timeout=20000)
-    incoming = q.locator(".message").filter(has_text="سلام ویرایش شده").first
+    # Plaintext-only mutations must not silently leak a protected message.
+    expect(msg.get_by_role("button", name="Edit message", exact=True)).to_have_count(0)
+    expect(msg.get_by_role("button", name="👍", exact=True)).to_have_count(0)
+    incoming = q.locator(".message").filter(has_text="سلام از گوچت").first
     incoming.get_by_role("button", name="Message actions").click()
-    assert q.evaluate("document.documentElement.scrollWidth <= innerWidth"), "reaction menu overflow"
-    q.screenshot(path="/tmp/gochat-message-actions.png")
-    incoming.get_by_role("button", name="👍", exact=True).click()
-    expect(p.locator(".reaction-row").get_by_role("button",name="👍 1")).to_be_visible(timeout=20000)
-    incoming.get_by_role("button", name="Message actions").click()
+    assert q.evaluate("document.documentElement.scrollWidth <= innerWidth"), "message menu overflow"
     incoming.get_by_role("button", name="Reply", exact=True).click()
     q.get_by_role("textbox", name="Write a message…").fill("A linked reply")
     q.get_by_role("button", name="Send", exact=True).click()
     linked = p.locator(".message").filter(has_text="A linked reply")
-    expect(linked.locator(".quoted")).to_contain_text("سلام ویرایش شده",timeout=20000)
+    expect(linked).to_be_visible(timeout=20000)
+    # Reply metadata never reveals the referenced cleartext.
+    expect(linked.locator(".quoted")).not_to_contain_text("سلام از گوچت")
     p.get_by_role("button", name="Search messages", exact=True).click()
     p.get_by_role("textbox", name="Search this conversation").fill("linked reply")
     expect(p.locator(".search-result")).to_contain_text("A linked reply")
     p.get_by_role("button", name="Cancel", exact=True).click()
-    msg = p.locator(".message").filter(has_text="سلام ویرایش شده").first
-    msg.get_by_role("button", name="Message actions").click()
+    msg = p.locator(".message").filter(has_text="سلام از گوچت").first
+    if not msg.get_by_role("button", name="Delete message", exact=True).count():
+        msg.get_by_role("button", name="Message actions").click()
     msg.get_by_role("button", name="Delete message", exact=True).click()
     msg.get_by_role("button", name="Delete message", exact=True).last.click()
-    expect(linked.locator(".quoted")).to_contain_text("Message deleted",timeout=20000)
     expect(q.locator(".deleted-message")).to_contain_text("Message deleted",timeout=20000)
     p.get_by_role("button",name="More chat options",exact=True).click()
     p.get_by_role("button", name="Chat members", exact=True).click()
@@ -124,9 +120,11 @@ with sync_playwright() as pw:
     expect(p.locator(".file-preview")).to_contain_text("notes.txt")
     p.get_by_role("button",name="Send",exact=True).click()
     expect(q.locator(".file-card").filter(has_text="notes.txt")).to_be_visible(timeout=20000)
-    href=q.locator(".file-card").filter(has_text="notes.txt").get_attribute("href")
-    res=q.request.get(URL+href)
-    assert res.status==200 and res.body()==b"gochat test file"
+    file=q.locator(".file-card").filter(has_text="notes.txt")
+    assert file.get_attribute("href").startswith("blob:")
+    with q.expect_download() as downloading:
+        file.click()
+    assert Path(downloading.value.path()).read_bytes()==b"gochat test file"
     png=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mP8z/C/HwAFgAI/2aRB4AAAAABJRU5ErkJggg==")
     q.locator("input[type=file]").set_input_files({"name":"tiny.png","mimeType":"image/png","buffer":png})
     q.get_by_role("button",name="Send",exact=True).click()
@@ -149,22 +147,23 @@ with sync_playwright() as pw:
     expect(p.locator(".file-preview audio")).to_be_visible(timeout=10000)
     play_media(p.locator(".file-preview audio"))
     p.get_by_role("button",name="Send",exact=True).click()
+    q.locator(".message").last.get_by_role("button",name="Open encrypted message").click()
     voice=q.locator(".media-attachment audio")
     play_media(voice)
     voice_url=voice.get_attribute("src")
-    assert voice_url.startswith("/api/v1/")
-    wav=q.request.get(URL+voice_url)
-    assert wav.status==200 and wav.headers["content-type"]=="audio/wav"
-    voice_bytes=wav.body()
+    assert voice_url.startswith("blob:")
+    with q.expect_download() as audio_download:
+        q.locator(".message").last.locator(".file-card").click()
+    voice_bytes=Path(audio_download.value.path()).read_bytes()
     assert voice_bytes[:4]==b"RIFF" and voice_bytes[8:12]==b"WAVE"
     assert int.from_bytes(voice_bytes[24:28],"little")==24000 and int.from_bytes(voice_bytes[22:24],"little")==1
     assert len(voice_bytes)>24000 and any(voice_bytes[44:]), "empty/silent voice payload"
-    probe=q.request.get(URL+voice_url,headers={"Range":"bytes=0-1"})
-    assert probe.status==206 and probe.body()==b"RI" and probe.headers["content-range"].startswith("bytes 0-1/")
-    assert q.request.head(URL+voice_url).status==200
     # Audio sent as a normal attachment also plays in the conversation.
     q.locator("input[type=file]").set_input_files({"name":"sound.wav","mimeType":"audio/wav","buffer":voice_bytes})
-    q.get_by_role("button",name="Send",exact=True).click()
+    with q.expect_response(lambda r: r.request.method=="POST" and r.url.endswith("/encrypted") and r.ok) as uploaded:
+        q.get_by_role("button",name="Send",exact=True).click()
+    sound_id=uploaded.value.json()["id"]
+    p.locator(f'[data-message-id="{sound_id}"]').get_by_role("button",name="Open encrypted message").click()
     play_media(p.locator(".media-attachment audio[aria-label='sound.wav']"))
     # Original 2-second 32×32 blue frame VP8 fixture, no third-party content.
     video_bytes=base64.b64decode("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAALQEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggK67AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAn0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIJl7H3mwH62acgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JCwgSC6gSCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIJl7H3mwH62ZnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAyLjAwMDAwMDAwMAAfQ7Z1QRHngQCjvYEAAIDQAgCdASogACAAAEcIhYWIhYSIAgICdaoD+AIIIQg9AP7/TRL//FhX8WFfxYV/8WFf/PzO7cX85gCjlYEAyACxAQAFEKwAGAAYWC/0AAhwAKOVgQGQALEBAAUQrAAYABhYL/QACHAAo5WBAlgAsQEABRCsABgAGFgv9AAIcACjlYEDIACxAQAFEKwAGAAYWC/0AAhwAKOVgQPoALEBAAUQrAAYABhYL/QACHAAo5WBBLAAsQEABRCsABgAGFgv9AAIcACjlYEFeACxAQAFEBAUYABhYL/QACHAAKOVgQZAALEBAAUQrAAYABhYL/QACHAAo5WBBwgAsQEABRCsABgAGFgv9AAIcAAcU7trkbuPs4EAt4r3gQHxggGj8IED")
@@ -172,6 +171,8 @@ with sync_playwright() as pw:
     expect(p.locator(".file-preview video")).to_be_visible()
     p.get_by_role("button",name="Send",exact=True).click()
     clip=q.locator(".media-attachment video[aria-label='blue.webm']")
+    if q.locator(".message").last.get_by_role("button",name="Open encrypted message").count():
+        q.locator(".message").last.get_by_role("button",name="Open encrypted message").click()
     play_media(clip)
     assert clip.evaluate("e=> e.videoWidth===32 && e.videoHeight===32")
     assert q.evaluate("document.documentElement.scrollWidth <= innerWidth"), "media overflow"
@@ -180,39 +181,48 @@ with sync_playwright() as pw:
     def fail_send(route):
         if route.request.method=="POST": route.abort()
         else: route.continue_()
-    p.route(re.compile(r"/api/v1/chats/[^/]+/messages$"),fail_send)
+    p.route(re.compile(r"/api/v1/chats/[^/]+/encrypted$"),fail_send)
     p.get_by_role("textbox",name="Write a message…").fill("Persisted unsent message")
     p.get_by_role("button",name="Send",exact=True).click()
-    expect(p.locator(".pending").filter(has_text="Persisted unsent message")).to_be_visible()
-    expect(p.locator(".pending").filter(has_text="Persisted unsent message").get_by_role("button",name="Discard local retry")).to_be_visible()
+    expect(p.locator(".pending").filter(has_text="Encrypted message queued")).to_be_visible()
+    expect(p.locator(".pending").filter(has_text="Encrypted message queued").get_by_role("button",name="Discard local retry")).to_be_visible()
     p.reload()
     p.get_by_role("button",name=re.compile("Test Member")).click()
-    expect(p.locator(".pending").filter(has_text="Persisted unsent message")).to_be_visible(timeout=15000)
-    p.unroute(re.compile(r"/api/v1/chats/[^/]+/messages$"),fail_send)
+    expect(p.locator(".pending").filter(has_text="Encrypted message queued")).to_be_visible(timeout=15000)
+    p.unroute(re.compile(r"/api/v1/chats/[^/]+/encrypted$"),fail_send)
     p.reload()
     p.get_by_role("button",name=re.compile("Test Member")).click()
+    # The mobile reader may remain anchored above the newest message. Reopen
+    # the conversation so the authenticated ciphertext is actually decrypted.
+    expect(p.locator(".pending").filter(has_text="Encrypted message queued")).to_have_count(0,timeout=20000)
+    q.reload()
+    q.locator(".chat-row").filter(has_text="Test Owner").click()
     expect(q.locator(".message").filter(has_text="Persisted unsent message")).to_have_count(1,timeout=20000)
-    # Draft survives reload without being sent.
+    # Unsealed encrypted draft is not persisted across reload (privacy).
     p.get_by_role("textbox",name="Write a message…").fill("Saved local draft")
     p.wait_for_timeout(200)
     p.reload()
     p.get_by_role("button",name=re.compile("Test Member")).click()
-    expect(p.get_by_role("textbox",name="Write a message…")).to_have_value("Saved local draft")
+    expect(p.get_by_role("textbox",name="Write a message…")).to_have_value("")
     p.get_by_role("textbox",name="Write a message…").fill("")
     # Pending file bytes are preserved in IndexedDB and sent after reconnection.
-    p.route(re.compile(r"/api/v1/chats/[^/]+/files$"),fail_send)
+    p.route(re.compile(r"/api/v1/chats/[^/]+/encrypted$"),fail_send)
     p.locator("input[type=file]").set_input_files({"name":"offline-file.txt","mimeType":"text/plain","buffer":b"durable offline file"})
     p.get_by_role("button",name="Send",exact=True).click()
-    expect(p.locator(".pending").filter(has_text="offline-file.txt").get_by_role("button",name="Discard local retry")).to_be_visible(timeout=10000)
+    expect(p.locator(".pending").filter(has_text="Encrypted message queued").get_by_role("button",name="Discard local retry")).to_be_visible(timeout=10000)
     p.reload()
     p.get_by_role("button",name=re.compile("Test Member")).click()
-    expect(p.locator(".pending").filter(has_text="offline-file.txt")).to_be_visible(timeout=15000)
-    p.unroute(re.compile(r"/api/v1/chats/[^/]+/files$"),fail_send)
+    expect(p.locator(".pending").filter(has_text="Encrypted message queued")).to_be_visible(timeout=15000)
+    p.unroute(re.compile(r"/api/v1/chats/[^/]+/encrypted$"),fail_send)
     p.reload()
     p.get_by_role("button",name=re.compile("Test Member")).click()
+    expect(p.locator(".pending").filter(has_text="Encrypted message queued")).to_have_count(0,timeout=20000)
+    q.reload()
+    q.locator(".chat-row").filter(has_text="Test Owner").click()
     expect(q.locator(".file-card").filter(has_text="offline-file.txt")).to_have_count(1,timeout=20000)
-    offline_href=q.locator(".file-card").filter(has_text="offline-file.txt").get_attribute("href")
-    assert q.request.get(URL+offline_href).body()==b"durable offline file"
+    with q.expect_download() as downloading:
+        q.locator(".file-card").filter(has_text="offline-file.txt").click()
+    assert Path(downloading.value.path()).read_bytes()==b"durable offline file"
     # Real WebCrypto end-to-end encryption across independent browser profiles.
     def prepare_device(page, label):
         page.get_by_role("button", name="Settings", exact=True).first.click()
@@ -227,16 +237,19 @@ with sync_playwright() as pw:
     q.get_by_role("button", name="Back", exact=True).click()
     qfp = prepare_device(q, "Member Browser")
     p.get_by_role("button", name="New chat", exact=True).last.click()
-    p.get_by_role("dialog").locator("input[type=checkbox]").check()
     p.get_by_role("dialog").get_by_role("button", name="Test Member").click()
     p.get_by_role("dialog").get_by_text("Advanced identity verification").click()
     p.get_by_role("dialog").get_by_label("Identity verification").select_option("strict")
     p.get_by_role("button",name="Create conversation (1)").click()
     expect(p.get_by_role("textbox",name="Write a message…")).to_be_visible()
-    secure_row = ".chat-row:has(.chat-lock)"
-    plain_row = ".chat-row:not(:has(.chat-lock))"
-    expect(q.locator(secure_row)).to_have_count(1, timeout=20000)
+    strict_id=next(c["id"] for c in p.request.get(URL+"/api/v1/chats").json() if not p.request.get(URL+"/api/v1/chats/"+c["id"]+"/devices").json()["firstContact"])
+    secure_row = ".chat-row:has(.strict-identity-badge)"
+    auto_row = ".chat-row:not(:has(.strict-identity-badge))"
+    # The new strict conversation sorts first until a message is sent.
+    expect(q.locator(".chat-row")).to_have_count(2, timeout=20000)
     q.locator(secure_row).click()
+    assert q.request.get(URL+"/api/v1/chats/"+strict_id+"/devices").ok
+
     marker = "Confidential E2EE smoke marker X928193"
     posts = []
     p.on("request", lambda r: posts.append(r.post_data or "") if r.method == "POST" and r.url.endswith("/encrypted") else None)
@@ -263,7 +276,7 @@ with sync_playwright() as pw:
     assert posts and marker not in posts[-1], "Plaintext in encrypted upload"
     chat_list=p.request.get(URL+"/api/v1/chats").json()
     if isinstance(chat_list, dict): chat_list=chat_list["chats"]
-    cid=next(c["id"] for c in chat_list if c.get("encrypted"))
+    cid=strict_id
     response=p.request.get(URL+"/api/v1/chats/"+cid+"/messages")
     assert response.ok and marker not in response.text(), "Plaintext metadata"
     q.locator("input[type=file]").set_input_files({"name":"secret-file.txt","mimeType":"text/plain","buffer":b"secret file bytes"})
@@ -273,7 +286,6 @@ with sync_playwright() as pw:
     assert file.get_attribute("href").startswith("blob:")
     with p.expect_download() as downloading:
         file.click()
-    from pathlib import Path
     assert Path(downloading.value.path()).read_bytes()==b"secret file bytes"
     assert "secret-file.txt" not in p.request.get(URL+"/api/v1/chats/"+cid+"/messages").text()
     # Encrypted voice must record, send, decrypt locally and actually play.
@@ -311,18 +323,17 @@ with sync_playwright() as pw:
     # Secure forwarding is a fresh signed/encrypted message; no plaintext target is offered.
     p.locator(".message").filter(has_text=marker).get_by_role("button",name="Forward securely").click()
     fd=p.get_by_role("dialog",name="Forward message")
-    expect(fd.locator(".person")).to_have_count(1,timeout=10000)
-    fd.locator(".person").click()
+    expect(fd.locator(".person")).to_have_count(2,timeout=10000)
+    fd.locator(".person").filter(has_text="Automatic device trust").click()
     fd.get_by_role("button",name="Forward message",exact=True).click()
+    q.get_by_role("button",name="Back",exact=True).click()
+    q.locator(auto_row).filter(has_text="Test Owner").click()
     expect(q.locator(".message").filter(has_text=marker).filter(has_text="Forwarded")).to_have_count(1,timeout=20000)
     assert marker not in posts[-1], "Forward leaked encrypted plaintext"
     assert marker not in p.request.get(URL+"/api/v1/chats/"+cid+"/messages").text()
-    p.locator(plain_row).filter(has_text="Test Member").click()
-    q.get_by_role("button",name="Back",exact=True).click()
-    q.locator(plain_row).filter(has_text="Test Owner").click()
     # Refresh the actual Go-served build; durable history must survive.
     p.reload()
-    p.locator(".chat-row:not(:has(.chat-lock))").filter(has_text="Test Member").click()
+    p.locator(auto_row).filter(has_text="Test Member").click()
     expect(p.get_by_text("Hello back!",exact=True).last).to_be_visible()
     for page in [p,q]:
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
@@ -370,7 +381,6 @@ with sync_playwright() as pw:
     p.get_by_role("button",name="Group",exact=True).click()
     p.get_by_label("Group name").fill("Example Team")
     p.get_by_role("dialog").get_by_role("button",name="Test Member").click()
-    p.get_by_role("dialog").locator("input[type=checkbox]").uncheck()
     p.get_by_role("button",name="Create conversation (1)").click()
     expect(p.get_by_role("textbox",name="Write a message…")).to_be_visible()
     p.get_by_role("button",name="More chat options",exact=True).click()
@@ -386,7 +396,7 @@ with sync_playwright() as pw:
     expect(z.get_by_role("button",name=__import__("re").compile("Example Team"))).to_have_count(0,timeout=20000)
     expect(z.get_by_role("textbox",name="Write a message…")).not_to_be_visible()
     p.get_by_role("button",name="Cancel",exact=True).click()
-    p.locator(".chat-row:not(:has(.chat-lock))").filter(has_text="Test Member").click()
+    p.locator(auto_row).filter(has_text="Test Member").click()
     expect(p.get_by_text("Hello back!",exact=True).last).to_be_visible()
     # Owner console: permissions, user suspension, invites, policies, verified backups/audit.
     assert z.request.get(URL+"/api/v1/admin/overview").status==403
@@ -454,5 +464,5 @@ with sync_playwright() as pw:
     expect(q.get_by_role("heading",name="خوش برگشتی")).to_be_visible()
     assert q.evaluate("""uid => new Promise(resolve=>{const r=indexedDB.open('gochat-private-v1',1);r.onsuccess=()=>{const d=r.result;const x=d.transaction('account').objectStore('account').get(uid);x.onsuccess=()=>{resolve(x.result===undefined);d.close()};};})""",uid), "local state remained after signout"
     assert not errors, errors
-    print("PASS: owner setup, invitation, three browser sessions, text, file/image, voice recording, offline retry/drafts, profile, replies, edits, deletion, reactions, read state, search, group members, history reload, Persian/RTL, theme, owner admin, account restrictions, quotas, snapshot creation/deletion, audit, real E2EE device verification, text, file and tamper rejection, and desktop/mobile overflow")
+    print("PASS: owner setup, invitation, three browser sessions, text, file/image, voice recording, offline encrypted retry and draft privacy, profile, encrypted replies, refusal of plaintext edits and reactions, deletion, read state, search, group members, history reload, Persian/RTL, theme, owner admin, account restrictions, quotas, snapshot creation/deletion, audit, real E2EE device verification, text, file and tamper rejection, and desktop/mobile overflow")
     browser.close()

@@ -33,7 +33,6 @@ with sync_playwright() as pw:
     expect(member.get_by_role("heading",name="Messages")).to_be_visible()
     owner.get_by_role("button",name="Start a conversation").click()
     owner.get_by_role("dialog").get_by_role("button",name="Safety Member").click()
-    owner.get_by_role("dialog").locator("input[type=checkbox]").uncheck()
     owner.get_by_role("button",name="Create conversation (1)").click()
     owner.get_by_role("textbox",name="Write a message…").fill("private message not part of any report")
     owner.get_by_role("button",name="Send",exact=True).click()

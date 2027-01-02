@@ -44,20 +44,19 @@ with sync_playwright() as pw:
     q.get_by_role("button",name="Create account").click()
     expect(q.get_by_role("heading",name="Messages")).to_be_visible()
     p.get_by_role("button",name="Start a conversation").click()
-    expect(p.get_by_role("dialog").locator("input[type=checkbox]")).to_be_checked()
     p.get_by_role("dialog").get_by_role("button",name="Offline Member").click()
     expect(p.get_by_role("button",name="Create conversation (1)")).to_be_disabled()
-    p.get_by_role("dialog").locator("input[type=checkbox]").uncheck()
-    expect(p.get_by_text("Unencrypted messages are readable by the server.")).to_be_visible()
-    p.get_by_role("button",name="Create conversation (1)").click()
-    p.get_by_role("textbox",name="Write a message…").fill("Offline HTTP message")
-    p.get_by_role("button",name="Send",exact=True).click()
-    expect(p.get_by_text("Offline HTTP message",exact=True).last).to_be_visible()
-    q.locator(".chat-row").filter(has_text="Offline Owner").click()
-    expect(q.get_by_text("Offline HTTP message",exact=True).last).to_be_visible()
-    expect(q.get_by_role("button",name="Record voice message",exact=True)).to_be_disabled()
-    q.get_by_role("textbox",name="Write a message…").fill("Reply without HTTPS")
-    q.get_by_role("button",name="Send",exact=True).click()
-    expect(p.get_by_text("Reply without HTTPS",exact=True).last).to_be_visible()
+    assert p.get_by_role("dialog").locator("input[type=checkbox]").count()==0
+    p.get_by_role("dialog").get_by_role("button",name="Group",exact=True).click()
+    p.get_by_role("dialog").get_by_label("Group name").fill("Private group")
+    p.get_by_role("dialog").get_by_role("button",name="Offline Member").click()
+    expect(p.get_by_role("button",name="Create conversation (1)")).to_be_disabled()
+    user=q.request.get(URL+"/api/v1/me").json()["id"]
+    payloads=[{"kind":"direct","members":[user],"encrypted":False}]
+    if not SIMULATED:payloads.append({"kind":"group","title":"No clear group","members":[user],"encrypted":True})
+    for body in payloads:
+        result=p.request.post(URL+"/api/v1/chats",data=body,headers={"Origin":URL})
+        assert result.status in (400,409) and result.json()["error"] in ("crypto_unavailable","encryption_required")
+    assert p.request.get(URL+"/api/v1/chats").json()==[]
     browser.close()
-    print("PASS: insecure-context HTTP sign-in and chat; safe feature gating; no external DNS")
+    print("PASS: insecure-context HTTP sign-in, explicit secure-context messaging gate, no plaintext fallback")

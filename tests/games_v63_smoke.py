@@ -71,7 +71,6 @@ with sync_playwright() as pw:
     # Direct chat invitation is a real timeline event; no trip through Games lobby for the recipient.
     owner.get_by_role("button", name="Start a conversation").click()
     owner.get_by_role("dialog").get_by_role("button", name=names[1]).click()
-    owner.get_by_role("dialog").locator("input[type=checkbox]").uncheck()
     owner.get_by_role("button", name="Create conversation (1)").click()
     expect(owner.get_by_role("textbox", name="Write a message…")).to_be_visible(timeout=15000)
     pages[1].locator(".chat-row").filter(has_text=names[0]).click()
@@ -93,7 +92,6 @@ with sync_playwright() as pw:
     owner.get_by_label("Group name").fill("Five-player Arena")
     for name in names[1:]:
         owner.get_by_role("dialog").get_by_role("button", name=name).click()
-    owner.get_by_role("dialog").locator("input[type=checkbox]").uncheck()
     owner.get_by_role("button", name="Create conversation (4)").click()
     expect(owner.get_by_role("textbox", name="Write a message…")).to_be_visible(timeout=15000)
     for page in pages[1:]:

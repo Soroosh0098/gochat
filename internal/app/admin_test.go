@@ -89,17 +89,15 @@ func TestAdministration(t *testing.T) {
 	policy["confirmRetention"] = true
 	want(t, p(base+"settings", policy, owner), 200)
 	want(t, p(base+"settings", map[string]any{"userQuotaMiB": 100, "serverQuotaMiB": 12, "retentionDays": 0}, owner), 400)
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	chat := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
-	r = uploadTest(t, h, chat+"/files", "old.txt", "file", "old-message-id-0001", "old body", []byte("old file"), owner, testOrigin)
-	want(t, r, 200)
-	old := read[Message](t, r)
+	old := legacyFixtureFile(t, a, h, chat, owner, "old-message-id-0001", "old body", "old.txt", "application/octet-stream", "file", []byte("old file"))
 	// Fill simulated accounting quota (payload stays small, actual size is checked on GET).
 	if _, err := a.db.Exec("UPDATE message_attachments SET size=? WHERE message_id=?", maxFileSize, old.ID); err != nil {
 		t.Fatal(err)
 	}
-	want(t, uploadTest(t, h, chat+"/files", "new.txt", "file", "quota-fail-id-0001", "", []byte("x"), owner, testOrigin), 413)
+	want(t, encryptedFixtureSend(t, a, h, chat, owner, "quota-fail-id-0001", 0), 413)
 	// Restore the real size for integrity checks, mark the older message as eligible.
 	if _, err := a.db.Exec("UPDATE message_attachments SET size=? WHERE message_id=?", len("old file"), old.ID); err != nil {
 		t.Fatal(err)
@@ -107,7 +105,7 @@ func TestAdministration(t *testing.T) {
 	if _, err := a.db.Exec("UPDATE messages SET created_at=? WHERE id=?", time.Now().AddDate(0, 0, -8).UnixMilli(), old.ID); err != nil {
 		t.Fatal(err)
 	}
-	r = p(chat+"/messages", sendInput{Body: "new reply", ClientID: "new-message-id-0001", ReplyTo: old.ID}, member)
+	r = encryptedFixtureSend(t, a, h, chat, member, "new-message-id-0001", old.ID)
 	want(t, r, 200)
 	want(t, p(base+"retention", map[string]bool{"confirm": false}, owner), 400)
 	overview = read[adminOverview](t, g(base+"overview", owner))
@@ -120,11 +118,11 @@ func TestAdministration(t *testing.T) {
 		t.Fatal(r)
 	}
 	msgs := read[[]Message](t, g(chat+"/messages", member))
-	if len(msgs) != 2 || msgs[0].DeletedAt == 0 || msgs[0].Attachment != nil || msgs[0].Body != "" || !msgs[1].ReplyDeleted || msgs[1].Body != "new reply" {
+	if len(msgs) != 2 || msgs[0].DeletedAt == 0 || msgs[0].Attachment != nil || msgs[0].Body != "" || !msgs[1].ReplyDeleted || !msgs[1].Secure || msgs[1].Body != "" {
 		t.Fatal(msgs)
 	}
 	want(t, g(chat+"/attachments/"+old.Attachment.ID, owner), 404)
-	want(t, uploadTest(t, h, chat+"/files", "old.txt", "file", "old-message-id-0001", "old body", []byte("old file"), owner, testOrigin), 200)
+	want(t, uploadTest(t, h, chat+"/files", "old.txt", "file", "old-message-id-0001", "old body", []byte("old file"), owner, testOrigin), 409)
 	r = g(base+"audit", owner)
 	want(t, r, 200)
 	if len(read[[]AuditEvent](t, r)) < 5 || strings.Contains(string(r.body), token) || strings.Contains(string(r.body), "old body") {
@@ -138,10 +136,10 @@ func TestSnapshotAndRestore(t *testing.T) {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
 	g := func(path string, c *http.Cookie) requestResult { return do(t, h, "GET", path, nil, c, "") }
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	chat := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
-	r = p(chat+"/messages", sendInput{Body: "before snapshot", ClientID: "before-snapshot-001"}, owner)
+	r = encryptedFixtureSend(t, a, h, chat, owner, "before-snapshot-001", 0)
 	want(t, r, 200)
 	ctx := context.Background()
 	out := filepath.Join(t.TempDir(), "verified.sqlite")
@@ -186,7 +184,7 @@ func TestSnapshotAndRestore(t *testing.T) {
 	want(t, p(base+"/"+name+"/delete", map[string]bool{"confirm": false}, owner), 400)
 	want(t, p(base+"/"+name+"/delete", map[string]bool{"confirm": true}, owner), 200)
 	// New messages after snapshot must not be in restored database. The previous database is backed up.
-	want(t, p(chat+"/messages", sendInput{Body: "after snapshot", ClientID: "after-snapshot-001"}, member), 200)
+	want(t, encryptedFixtureSend(t, a, h, chat, member, "after-snapshot-001", 0), 200)
 	cfg := a.cfg
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
@@ -212,7 +210,7 @@ func TestSnapshotAndRestore(t *testing.T) {
 	r = p("/api/v1/login", credentials{Username: "owner", Password: "a good example password"}, nil)
 	want(t, r, 200)
 	msgs := read[[]Message](t, g(chat+"/messages", r.cookie))
-	if len(msgs) != 1 || msgs[0].Body != "before snapshot" {
+	if len(msgs) != 1 || !msgs[0].Secure || msgs[0].ClientID != "before-snapshot-001" {
 		t.Fatal(fmt.Sprintf("restore messages %+v", msgs))
 	}
 }

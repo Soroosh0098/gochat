@@ -21,7 +21,7 @@ func TestSpectateRematchAndStats(t *testing.T) {
 		return r.cookie
 	}
 	viewer, outsider := register("viewer"), register("outsider")
-	r := p("/api/v1/chats", chatInput{Kind: "group", Title: "Game group", Members: []string{"member", "viewer"}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Game group", Members: []string{"member", "viewer"}}, owner)
 	want(t, r, 201)
 	chat := read[map[string]string](t, r)["id"]
 	base := "/api/v1/chats/" + chat

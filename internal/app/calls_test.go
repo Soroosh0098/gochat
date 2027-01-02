@@ -43,7 +43,7 @@ func callTestPost(t *testing.T, h http.Handler, path string, c *http.Cookie, v a
 func TestCallsScopedAndBound(t *testing.T) {
 	t.Setenv("GOCHAT_ICE_SERVERS", `[{"urls":["turn:relay.example.test:3478"],"username":"call-user","credential":"call-only-secret"}]`)
 	a, h, owner, bob, bobUser, eve, eveUser := callTestSetup(t)
-	group := callTestPost(t, h, "/api/v1/chats", owner, chatInput{Kind: "direct", Members: []string{"bob"}}, 201)
+	group := callTestPost(t, h, "/api/v1/chats", owner, chatInput{Encrypted: true, Kind: "direct", Members: []string{"bob"}}, 201)
 	chat := read[map[string]string](t, group)["id"]
 	start := "/api/v1/chats/" + chat + "/call"
 	callTestPost(t, h, start, eve, map[string]string{"client": callTestClientC, "mode": "audio"}, 404)
@@ -111,7 +111,7 @@ func TestCallsScopedAndBound(t *testing.T) {
 func TestCallsGroupRemovalAndNoNewEnrollment(t *testing.T) {
 	a, h, owner, bob, bobUser, eve, eveUser := callTestSetup(t)
 	dave, daveUser := callTestAccount(t, h, owner, "dave")
-	group := callTestPost(t, h, "/api/v1/chats", owner, chatInput{Kind: "group", Title: "Team", Members: []string{"bob", "eve"}}, 201)
+	group := callTestPost(t, h, "/api/v1/chats", owner, chatInput{Encrypted: true, Kind: "group", Title: "Team", Members: []string{"bob", "eve"}}, 201)
 	chat := read[map[string]string](t, group)["id"]
 	r := callTestPost(t, h, "/api/v1/chats/"+chat+"/call", owner, map[string]string{"client": callTestClientA, "mode": "audio"}, 201)
 	room := read[callRoomView](t, r)
@@ -175,7 +175,7 @@ func TestCallsValidationAndExpiry(t *testing.T) {
 
 func TestCallsQueueAndGroupLimit(t *testing.T) {
 	a, h, owner, bob, bobUser, _, _ := callTestSetup(t)
-	group := callTestPost(t, h, "/api/v1/chats", owner, chatInput{Kind: "direct", Members: []string{"bob"}}, 201)
+	group := callTestPost(t, h, "/api/v1/chats", owner, chatInput{Encrypted: true, Kind: "direct", Members: []string{"bob"}}, 201)
 	chat := read[map[string]string](t, group)["id"]
 	r := callTestPost(t, h, "/api/v1/chats/"+chat+"/call", owner, map[string]string{"client": callTestClientA, "mode": "audio"}, 201)
 	room := read[callRoomView](t, r)
@@ -200,7 +200,7 @@ func TestCallsQueueAndGroupLimit(t *testing.T) {
 	}
 	_, _ = callTestAccount(t, h, owner, "dave")
 	_, _ = callTestAccount(t, h, owner, "faye")
-	r = callTestPost(t, h, "/api/v1/chats", owner, chatInput{Kind: "group", Title: "Too big", Members: []string{"bob", "eve", "dave", "faye"}}, 201)
+	r = callTestPost(t, h, "/api/v1/chats", owner, chatInput{Encrypted: true, Kind: "group", Title: "Too big", Members: []string{"bob", "eve", "dave", "faye"}}, 201)
 	chat = read[map[string]string](t, r)["id"]
 	callTestPost(t, h, "/api/v1/chats/"+chat+"/call", owner, map[string]string{"client": callTestClientA, "mode": "audio"}, 409)
 }
@@ -210,7 +210,7 @@ func TestCallTemporaryRelayCredentials(t *testing.T) {
 	t.Setenv("GOCHAT_TURN_SECRET", secret)
 	t.Setenv("GOCHAT_ICE_SERVERS", `[{"urls":["stun:relay.example.test:3478"]},{"urls":["turn:relay.example.test:3478"]}]`)
 	_, h, owner, bob, _, eve, _ := callTestSetup(t)
-	group := callTestPost(t, h, "/api/v1/chats", owner, chatInput{Kind: "direct", Members: []string{"bob"}}, 201)
+	group := callTestPost(t, h, "/api/v1/chats", owner, chatInput{Encrypted: true, Kind: "direct", Members: []string{"bob"}}, 201)
 	chat := read[map[string]string](t, group)["id"]
 	room := read[callRoomView](t, callTestPost(t, h, "/api/v1/chats/"+chat+"/call", owner, map[string]string{"client": callTestClientA, "mode": "audio"}, 201))
 	poll := func(c *http.Cookie, client string) callPollView {

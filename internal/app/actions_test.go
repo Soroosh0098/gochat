@@ -24,83 +24,64 @@ func TestMessageActionsAndGroupMembership(t *testing.T) {
 		return r.cookie
 	}
 	bob, eve := createUser("bob"), createUser("eve")
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"bob"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"bob"}}, owner)
 	want(t, r, 201)
 	id := read[map[string]string](t, r)["id"]
 	route := "/api/v1/chats/" + id
 	messages := route + "/messages"
-	input := sendInput{Body: "Original", ClientID: "example-client-id-001"}
-	r = p(messages, input, owner)
+	input := encryptedFixtureInput(t, a, h, route, owner, "example-client-id-001", 0)
+	r = p(route+"/encrypted", input, owner)
 	want(t, r, 200)
 	first := read[Message](t, r)
 	action := fmt.Sprintf("%s/%d/action", messages, first.ID)
-	want(t, p(action, map[string]any{"action": "edit", "body": "intruder"}, bob), 403)
+	want(t, p(action, map[string]any{"action": "edit", "body": "intruder"}, bob), 409)
 	want(t, p(action, map[string]any{"action": "react", "emoji": "👍", "active": true}, eve), 404)
 	want(t, g(route+"/members", eve), 404)
-	want(t, p(messages, sendInput{Body: "invalid", ClientID: "example-client-id-002", ReplyTo: 999}, bob), 400)
-	// A reply preserves the parent ID, sender and live quote. Cross-conversation IDs are rejected.
-	r = p(messages, sendInput{Body: "Reply", ClientID: "example-client-id-003", ReplyTo: first.ID}, bob)
+	want(t, encryptedFixtureSend(t, a, h, route, bob, "example-client-id-002", 999), 400)
+	r = encryptedFixtureSend(t, a, h, route, bob, "example-client-id-003", first.ID)
 	want(t, r, 200)
 	replyMsg := read[Message](t, r)
-	if replyMsg.ReplyTo != first.ID || replyMsg.ReplyBody != "Original" || replyMsg.ReplyName != "Owner" {
-		t.Fatalf("bad reply: %+v", replyMsg)
+	if replyMsg.ReplyTo != first.ID || replyMsg.ReplyBody != "" || replyMsg.ReplyName != "Owner" || !replyMsg.Secure {
+		t.Fatal(replyMsg)
 	}
-	r = p(action, map[string]any{"action": "react", "emoji": "👍", "active": true}, bob)
-	want(t, r, 200)
-	want(t, p(action, map[string]any{"action": "react", "emoji": "👍", "active": true}, bob), 200)
-	rs := read[[]Message](t, g(messages, bob))
-	if len(rs[0].Reactions) != 1 || rs[0].Reactions[0].Count != 1 || rs[0].Reactions[0].Mine != 1 {
-		t.Fatal(rs)
-	}
-	rs = read[[]Message](t, g(messages, owner))
-	if rs[0].Reactions[0].Mine != 0 {
-		t.Fatal("reaction leaked mine state")
-	}
-	want(t, p(action, map[string]any{"action": "react", "emoji": "👍", "active": false}, bob), 200)
-	r = p(action, map[string]any{"action": "edit", "body": "New text"}, owner)
-	want(t, r, 200)
-	if msg := read[Message](t, r); msg.Body != "New text" || msg.EditedAt == 0 {
-		t.Fatal(msg)
-	}
-	rs = read[[]Message](t, g(messages, bob))
-	if rs[1].ReplyBody != "New text" {
-		t.Fatal("stale quote", rs)
-	}
-	want(t, p(messages, input, owner), 200)
-	if n := len(read[[]Message](t, g(messages+"?q=NEW", bob))); n != 1 {
-		t.Fatal("search count", n)
-	}
+	// Content edits and reactions cannot leave clear text on this server.
+	want(t, p(action, map[string]any{"action": "react", "emoji": "👍", "active": true}, bob), 409)
+	want(t, p(action, map[string]any{"action": "edit", "body": "New text"}, owner), 409)
+	want(t, p(route+"/encrypted", input, owner), 200)
+	want(t, g(messages+"?q=NEW", bob), 409)
 	want(t, p(route+"/read", map[string]int64{"through": first.ID}, bob), 200)
 	cs := read[[]Chat](t, g("/api/v1/chats", owner))
-	if cs[0].ReadThrough != first.ID || cs[0].Revision < 1 {
-		t.Fatal("read/revision", cs)
+	if cs[0].ReadThrough != first.ID {
+		t.Fatal("read cursor", cs)
 	}
 	want(t, p(action, map[string]string{"action": "delete"}, owner), 200)
 	want(t, p(action, map[string]string{"action": "delete"}, owner), 200)
-	want(t, p(messages, input, owner), 200)
-	rs = read[[]Message](t, g(messages, bob))
+	want(t, p(route+"/encrypted", input, owner), 200)
+	cs = read[[]Chat](t, g("/api/v1/chats", owner))
+	if cs[0].Revision < 1 {
+		t.Fatal("deletion revision", cs)
+	}
+	rs := read[[]Message](t, g(messages, bob))
 	if rs[0].Body != "" || rs[0].DeletedAt == 0 || !rs[1].ReplyDeleted || rs[1].ReplyBody != "" {
 		t.Fatal("tombstone", rs)
 	}
-	if n := len(read[[]Message](t, g(messages+"?q=New", bob))); n != 0 {
-		t.Fatal("deleted searchable")
-	}
+	want(t, g(messages+"?q=New", bob), 409)
 	var raw string
 	if err := a.db.QueryRow("SELECT body FROM messages WHERE id=?", first.ID).Scan(&raw); err != nil || raw != "" {
 		t.Fatalf("deleted body still in active row: %s %v", raw, err)
 	}
 	want(t, p(action, map[string]any{"action": "react", "emoji": "👍", "active": true}, bob), 409)
 	want(t, p(route+"/members", map[string]string{"action": "add", "username": "eve"}, owner), 403)
-	r = p("/api/v1/chats", chatInput{Kind: "group", Title: "Team", Members: []string{"bob"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Team", Members: []string{"bob"}}, owner)
 	want(t, r, 201)
 	group := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
-	want(t, p(group+"/messages", sendInput{Body: "cross", ClientID: "example-client-id-005", ReplyTo: replyMsg.ID}, bob), 400)
+	want(t, encryptedFixtureSend(t, a, h, group, bob, "example-client-id-005", replyMsg.ID), 400)
 	want(t, p(group+"/members", map[string]string{"action": "add", "username": "eve"}, bob), 403)
 	want(t, p(group+"/members", map[string]string{"action": "add", "username": "eve"}, owner), 200)
 	if n := len(read[[]ChatMember](t, g(group+"/members", eve))); n != 3 {
 		t.Fatal("members", n)
 	}
-	want(t, p(group+"/messages", sendInput{Body: "group message", ClientID: "example-client-id-006"}, eve), 200)
+	want(t, encryptedFixtureSend(t, a, h, group, eve, "example-client-id-006", 0), 200)
 	want(t, p(group+"/members", map[string]string{"action": "remove", "username": "eve"}, owner), 200)
 	want(t, g(group+"/messages", eve), 404)
 	want(t, p(group+"/messages", sendInput{Body: "not allowed", ClientID: "example-client-id-007"}, eve), 404)
@@ -147,6 +128,6 @@ func TestLegacyMessageUpgrade(t *testing.T) {
 		t.Fatal(msgs)
 	}
 	id := msgs[0].ID
-	want(t, p(fmt.Sprintf("/api/v1/chats/legacy/messages/%d/action", id), map[string]string{"action": "edit", "body": "updated"}, owner), 200)
-	want(t, p("/api/v1/chats/legacy/messages", sendInput{Body: "legacy", ClientID: "legacy-client-id-001"}, owner), 200)
+	want(t, p(fmt.Sprintf("/api/v1/chats/legacy/messages/%d/action", id), map[string]string{"action": "edit", "body": "updated"}, owner), 409)
+	want(t, p("/api/v1/chats/legacy/messages", sendInput{Body: "legacy", ClientID: "legacy-client-id-001"}, owner), 409)
 }

@@ -13,14 +13,14 @@ func TestMessagingExperience(t *testing.T) {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
 	g := func(path string, c *http.Cookie) requestResult { return do(t, h, "GET", path, nil, c, "") }
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	id := read[map[string]string](t, r)["id"]
 	route := "/api/v1/chats/" + id
-	r = p(route+"/messages", sendInput{Body: "forwarded copy", ClientID: "forward-test-00001", Forwarded: true}, owner)
+	r = encryptedFixtureSend(t, a, h, route, owner, "forward-test-00001", 0)
 	want(t, r, 200)
 	msg := read[Message](t, r)
-	if !msg.Forwarded {
+	if !msg.Secure || msg.Body != "" {
 		t.Fatal(msg)
 	}
 	want(t, p(route+"/messages", sendInput{Body: "forwarded copy", ClientID: "forward-test-00001", Forwarded: false}, owner), 409)
@@ -31,7 +31,7 @@ func TestMessagingExperience(t *testing.T) {
 	act := fmt.Sprintf("%s/messages/%d/action", route, msg.ID)
 	want(t, p(act, map[string]any{"action": "pin", "active": true}, member), 200)
 	pins := read[[]Message](t, g(route+"/pins", owner))
-	if len(pins) != 1 || !pins[0].Pinned || !pins[0].Forwarded {
+	if len(pins) != 1 || !pins[0].Pinned || !pins[0].Secure {
 		t.Fatal(pins)
 	}
 	c = read[[]Chat](t, g("/api/v1/chats", owner))
@@ -65,10 +65,10 @@ func TestMessagingExperience(t *testing.T) {
 	if len(read[[]Message](t, g(route+"/pins", member))) != 0 {
 		t.Fatal("deleted pin visible")
 	}
-	r = p("/api/v1/chats", chatInput{Kind: "group", Title: "Test group", Members: []string{"member"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Test group", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	group := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
-	r = p(group+"/messages", sendInput{Body: "group text", ClientID: "group-pin-test-0001"}, owner)
+	r = encryptedFixtureSend(t, a, h, group, owner, "group-pin-test-0001", 0)
 	want(t, r, 200)
 	mid := read[Message](t, r).ID
 	want(t, p(fmt.Sprintf("%s/messages/%d/action", group, mid), map[string]any{"action": "pin", "active": true}, member), 403)

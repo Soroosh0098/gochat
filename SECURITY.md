@@ -9,8 +9,9 @@ protections from limitations; it is not a representation of independent audit.
   Argon2id passwords, scoped authorization, rate and concurrency limits.
 - Self-managed invitations, maximum 32 active sessions for newly signed-in
   accounts, individual session revocation, no raw session token or IP in the UI.
-- Ordinary chat contents are readable by the host. Encrypted chats are an
-  explicit distinct mode and accepted only over HTTPS or loopback.
+- Legacy ordinary chat contents remain readable by the host. New direct and
+  group chat writes require browser-side encryption over HTTPS or trustworthy
+  loopback. Existing conversations migrate without rewriting historical content.
 - Encrypted devices generate non-extractable P-256 encryption and signing keys
   in browser WebCrypto. Signed content binds chat, sender, client and reply ID.
   A General JWE uses AES-GCM and ECDH-ES+A256KW wrapping for the active roster.
@@ -22,7 +23,13 @@ protections from limitations; it is not a representation of independent audit.
   cannot retract copies already received. The server sees metadata (members,
   device identifiers, timing, lengths, and delivery status).
 
-- Default first contact provisionally pins a previously unseen peer's initial active roster. Additional or changed devices after first contact, blocked pins, and strict rooms still require independent confirmation. An initial compromised directory can substitute the entire roster; provisional is not verified. Optional locally decoded verification QR binds origin/account/device/fingerprint and requires independent confirmation. No QR image or private key is uploaded for verification.
+- Automatic rooms provisionally pin newly observed active devices, including new
+  browser registrations, without a routine manual step. Known changed or blocked
+  pins are not overwritten, and strict rooms still require independent verification.
+  An initially or later compromised directory may introduce substituted device
+  keys; provisional trust is not verified identity. Optional local verification QR
+  binds origin/account/device/fingerprint with independent confirmation.
+
 
 ## Limitations
 - **No independent external security audit has been performed.** Internal code
@@ -35,10 +42,11 @@ protections from limitations; it is not a representation of independent audit.
   server, endpoint, browser extension, or unverified recipient can undermine
   confidentiality. HTTPS alone does not eliminate these risks. HTTP mode
   intentionally does not support E2EE, voice capture or installable PWA on
-  remote insecure origins, and is suitable only on trusted isolated networks.
-- Local pending ordinary messages may be readable by the browser profile.
-  Already-encrypted pending content is ciphertext; encrypted drafts are not
-  saved in local plaintext. Do not use shared/untrusted browser profiles.
+  remote insecure origins, and new message/file writes are disabled there.
+- Legacy local pending plaintext may remain readable by the browser profile
+  until opened and sealed for retry. New encrypted pending content is ciphertext;
+  encrypted drafts are not saved in local plaintext. Server-scheduled legacy
+  drafts remain held until reviewed/canceled. Do not use shared browser profiles.
 - Data retained in backups or on recipient devices cannot be remotely erased.
 
 Report security problems privately to the maintainer; do not post secrets,

@@ -272,16 +272,22 @@ export async function ownDevices() {
     await api<Omit<Device, "fingerprint">[]>("crypto/devices"),
   );
 }
-// The password is the one the user just entered in the sign-in form. Never
-// save it, never skip reauthentication, and never auto-replace an old key.
-// FirstOnly is enforced atomically by the server, including concurrent logins.
-export async function provisionFirstDevice(account:string,password:string,current:()=>boolean) {
+// Reuse the proof from this password sign-in, including on a new browser.
+// Never save the password, replace an existing/revoked local identity, or
+// register from a session cookie alone. The server enforces device limits.
+export async function provisionLoginDevice(account:string,password:string,current:()=>boolean) {
   if(!window.isSecureContext||!crypto.subtle||!password||!current())return;
   const [existing,registered]=await Promise.all([readDevice(account),ownDevices()]);
-  if(!current()||registered.length!==0)return;
+  if(!current())return;
+  if(existing){
+    const enrolled=registered.find(d=>d.id===existing.id);
+    // An active matching key needs no write. A revoked/conflicting identity
+    // needs deliberate recovery or replacement, not silent re-enrollment.
+    if(enrolled)return;
+  }
   const local=existing||await createLocalDevice(account,"Browser");
   if(!current())return;
-  await registerLocal(local,password,true);
+  await registerLocal(local,password);
 }
 export async function restoreLocalDevice(account:string,file:File,password:string):Promise<LocalDevice>{
   const existing=await readDevice(account);
@@ -324,34 +330,43 @@ export function isTrusted(d: Device, local: LocalDevice | null, pins: Pins, allo
 export function independentlyVerified(d:Device,local:LocalDevice|null,pins:Pins){
   return isTrusted(d,local,pins,false);
 }
-// First-contact trust is provisional, not verified. Pin an unseen peer's
-// entire initial active roster in a single transaction. Once any pin exists
-// (including legacy or blocked pins), new device IDs and changed fingerprints
-// require independent confirmation. Never auto-trust our own other devices.
+// Default automatic trust is provisional, not independently verified.
+// Pin new active device IDs, including one's own additional browsers, in
+// a transaction. No existing pin (including blocked/unbound legacy pins)
+// may be overwritten automatically, even when other devices are enrolled.
+// Strict rooms never use provisional pins. A substituted directory can
+// introduce an unseen key; users wanting stronger authenticity use strict
+// verification. This is not a key-transparency protocol.
 export async function trustFirstContacts(account:string,local:LocalDevice|null,d:Directory):Promise<Pins>{
   if(!d.firstContact||!local||local.ownerId!==account)return readPins(account);
   const members=new Set(d.members.map(m=>m.id));
   const allIds=new Set(d.devices.map(k=>k.id));
+  const activeFingerprints=d.devices.filter(k=>k.active).map(k=>normalizeFingerprint(k.fingerprint));
   const self=d.devices.find(k=>k.active&&k.id===local.id&&k.userId===account&&isTrusted(k,local,{}));
   if(!self||members.size!==d.members.length||allIds.size!==d.devices.length||
-    !members.has(account)||d.members.length<2||d.members.some(m=>!validAccountId(m.id))||
+    new Set(activeFingerprints).size!==activeFingerprints.length||!members.has(account)||d.members.length<2||d.members.some(m=>!validAccountId(m.id))||
     d.devices.some(k=>!validDeviceId(k.id)||!validAccountId(k.userId)||!(/^[a-f0-9]{64}$/.test(normalizeFingerprint(k.fingerprint)))||
       (k.active&&(!members.has(k.userId)||k.revokedAt!==0))))return readPins(account);
-  const candidates=d.members.filter(m=>m.id!==account).map(m=>({
-    userId:m.id, devices:d.devices.filter(k=>k.userId===m.id&&k.active),
-  }));
+  const candidates=d.devices.filter(k=>k.active&&k.id!==local.id);
   const db=await dbOpen();
   try{
     await new Promise<void>((resolve,reject)=>{
       const tx=db.transaction("pins","readwrite"),s=tx.objectStore("pins");
       const get=s.getAll(IDBKeyRange.bound([account,""],[account,"\uffff"]));
       get.onsuccess=()=>{
-        const rows=get.result as {deviceId:string;peerUserId?:string}[];
-        for(const candidate of candidates){
-          if(rows.some(r=>!r.peerUserId||r.peerUserId===candidate.userId||candidate.devices.some(k=>k.id===r.deviceId)))continue;
-          for(const device of candidate.devices){
-            s.add({userId:account,deviceId:device.id,peerUserId:device.userId,fingerprint:device.fingerprint,mode:"first-contact"});
-          }
+        const rows=get.result as {deviceId:string;peerUserId?:string;fingerprint:string;mode?:DevicePin["mode"]}[];
+        const known=new Set(rows.map(r=>r.deviceId));
+        const byId=new Map(rows.map(r=>[r.deviceId,r]));
+        // Do not expand a roster that contains a known conflicting key or
+        // an explicitly forgotten device. Identity recovery remains explicit.
+        if(candidates.some(k=>{
+          const pin=byId.get(k.id);
+          return (pin&&(pin.peerUserId!==k.userId||pin.mode==="blocked"||normalizeFingerprint(pin.fingerprint)!==normalizeFingerprint(k.fingerprint)))||
+            rows.some(r=>r.deviceId!==k.id&&normalizeFingerprint(r.fingerprint)===normalizeFingerprint(k.fingerprint));
+        }))return;
+        for(const device of candidates){
+          if(known.has(device.id))continue;
+          s.add({userId:account,deviceId:device.id,peerUserId:device.userId,fingerprint:device.fingerprint,mode:"first-contact"});
         }
       };
       tx.oncomplete=()=>resolve();
@@ -388,7 +403,7 @@ export async function encryptMessage(
   // the exact recipient set in its message transaction; an old roster cannot send.
   const dir = await chatDirectory(chat);
   // Re-read durable trust, including changes made in other tabs. No
-  // ciphertext is sealed for a new/changed key whose identity is unknown.
+  // ciphertext is sealed for a changed or blocked pinned key.
   pins = await trustFirstContacts(account,local,dir);
   const active = dir.devices.filter((d) => d.active);
   const memberIds=new Set(dir.members.map(m=>m.id));

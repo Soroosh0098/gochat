@@ -43,7 +43,6 @@ with sync_playwright() as pw:
     owner.get_by_label("Group name").fill("Cup Friends")
     for name in ["Cup Member","Cup Viewer"]:
         owner.get_by_role("dialog").get_by_role("button",name=name).click()
-    owner.get_by_role("dialog").locator("input[type=checkbox]").uncheck()
     owner.get_by_role("button",name="Create conversation (2)").click()
     expect(owner.get_by_role("textbox",name="Write a message…")).to_be_visible()
     for page in [member, viewer]:
@@ -168,7 +167,7 @@ with sync_playwright() as pw:
     owner.get_by_role("dialog",name="Games").get_by_role("button",name="Close",exact=True).click()
     member.get_by_role("dialog",name="Games").get_by_role("button",name="Close",exact=True).click()
     member_id=member.request.get(URL+"/api/v1/me").json()["id"]
-    direct=owner.request.post(URL+"/api/v1/chats",data={"kind":"direct","encrypted":False,"members":[member_id]},headers={"Origin":URL}).json()["id"]
+    direct=owner.request.post(URL+"/api/v1/chats",data={"kind":"direct","encrypted":True,"firstContact":True,"members":[member_id]},headers={"Origin":URL}).json()["id"]
     response=member.request.post(URL+"/api/v1/chats/"+direct+"/safety",data={"action":"block","confirm":True},headers={"Origin":URL})
     assert response.ok,response.text()
     owner.locator(".chat-row").filter(has_text="Cup Member").click(timeout=15000)

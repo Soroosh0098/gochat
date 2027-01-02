@@ -3,6 +3,8 @@ import struct
 import zlib
 import os
 import random
+from pathlib import Path
+from secure_test_helpers import open_enrolled_page,send_text
 from playwright.sync_api import sync_playwright,expect
 URL=os.environ.get("GOCHAT_TEST_URL","http://localhost:8788")
 TOKEN=os.environ["GOCHAT_TEST_SETUP_TOKEN"]
@@ -18,40 +20,46 @@ with sync_playwright() as pw:
         r=ctx.request.post(URL+"/api/v1/"+path,data=body,headers={"Origin":URL})
         assert r.ok,(path,r.status,r.text())
         return r.json()
-    def upload(ctx,chat,name,payload,mime,client):
-        r=ctx.request.post(URL+f"/api/v1/chats/{chat}/files",multipart={"clientId":client,"kind":"file","body":"","file":{"name":name,"mimeType":mime,"buffer":payload}},headers={"Origin":URL})
-        assert r.ok,(r.status,r.text())
-        return r.json()
     owner=post(p,"setup",{"username":"bandwidthowner","name":"Bandwidth Owner","password":"disposable password here","token":TOKEN})
     token=post(p,"invites",{})["token"]
     member=post(q,"register",{"username":"bandwidthmember","name":"Bandwidth Member","password":"another disposable password","token":token})
-    chat=post(p,"chats",{"kind":"direct","encrypted":False,"members":[member["id"]]})["id"]
-    original_msg=post(p,f"chats/{chat}/messages",{"body":"Initial history","clientId":"bandwidth-history-01"})
+    chat=post(p,"chats",{"kind":"direct","encrypted":True,"firstContact":True,"members":[member["id"]]})["id"]
     pixels=random.Random(42).randbytes(800*800*3)
     def chunk(name,data): return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data)&0xffffffff)
     photo=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",800,800,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(b"".join(b"\0"+pixels[i:i+2400] for i in range(0,len(pixels),2400))))+chunk(b"IEND",b"")
-    first=upload(p,chat,"original.png",photo,"image/png","bandwidth-picture-01")
     payload=random.Random(44).randbytes(250000)
-    ranged=upload(p,chat,"resume.bin",payload,"application/octet-stream","bandwidth-resume-01")
     q.add_init_script("localStorage.setItem('gochat-bandwidth-v1','on')")
-    one=p.new_page();two=q.new_page()
+    one=open_enrolled_page(p,URL,"bandwidthowner","disposable password here")
+    two=open_enrolled_page(q,URL,"bandwidthmember","another disposable password")
+    one.locator(".chat-row").filter(has_text="Bandwidth Member").click()
+    send_text(one,"Initial history")
+    def upload_ui(name,content,mime):
+        one.locator("input[type=file]").set_input_files({"name":name,"mimeType":mime,"buffer":content})
+        if mime.startswith("image/"):
+            one.get_by_role("combobox",name="Attachment quality").select_option("original")
+        with one.expect_response(lambda r: r.request.method=="POST" and (r.url.endswith("/encrypted") or r.url.endswith("/finish") ) and r.ok,timeout=45000) as sent:
+            one.get_by_role("button",name="Send",exact=True).click()
+        meta=sent.value.json()
+        assert meta.get("secure"),meta
+        return meta
+    first=upload_ui("original.png",photo,"image/png")
+    ranged=upload_ui("resume.bin",payload,"application/octet-stream")
     seen=[]
     two.on("request",lambda req: seen.append((req.url,req.headers.get("if-none-match",""))))
-    one.goto(URL);two.goto(URL)
     two.locator(".chat-row").filter(has_text="Bandwidth Owner").click(timeout=15000)
     expect(two.get_by_text("Data saver active",exact=False).first).to_be_visible()
-    expect(two.get_by_role("button",name="Load media",exact=False)).to_be_visible()
-    assert not any("/attachments/" in item[0] for item in seen),"media fetched automatically"
+    expect(two.get_by_role("button",name="Open encrypted message",exact=True)).to_have_count(2)
+    assert not any(item[0].endswith("/encrypted/"+str(first["id"])) or item[0].endswith("/encrypted/"+str(ranged["id"])) for item in seen),"large ciphertext fetched automatically"
     before=len(seen)
-    fresh=post(p,f"chats/{chat}/messages",{"body":"Incremental only","clientId":"bandwidth-history-02"})
+    send_text(one,"Incremental only")
     expect(two.locator(".message-scroll").get_by_text("Incremental only",exact=True)).to_be_visible(timeout=20000)
     assert any("/messages?after=" in u for u,_ in seen[before:]),seen[before:]
     assert any("/chats?" in u and tag for u,tag in seen[before:]),seen[before:]
-    two.get_by_role("button",name="Load media",exact=False).click()
+    two.locator(f'[data-message-id="{first["id"]}"]').get_by_role("button",name="Open encrypted message").click()
     expect(two.locator(".message-scroll img[alt='original.png']")).to_be_visible(timeout=10000)
     # First response is a valid partial range. Interrupt the following transfer;
     # then Resume must continue at the saved byte offset with If-Range.
-    file_path=URL+f"/api/v1/chats/{chat}/attachments/"+ranged["attachment"]["id"]+"?download=1"
+    file_path=URL+f"/api/v1/chats/{chat}/encrypted/{ranged['id']}"
     offsets=[]
     def intercept(route):
         hdr=route.request.headers
@@ -65,10 +73,11 @@ with sync_playwright() as pw:
         else:
             route.continue_()
     two.route(file_path,intercept)
-    two.locator(".file-card").filter(has_text="resume.bin").click()
-    expect(two.get_by_role("button",name="Resume download",exact=True)).to_be_visible(timeout=15000)
+    two.locator(f'[data-message-id="{ranged["id"]}"]').get_by_role("button",name="Open encrypted message").click()
+    file=two.locator(".file-card").filter(has_text="resume.bin")
+    expect(file).to_be_visible(timeout=30000)
     with two.expect_download(timeout=15000) as event:
-        two.get_by_role("button",name="Resume download",exact=True).click()
+        file.click()
     download=event.value
     with open(download.path(),"rb") as file:
         assert file.read()==payload
@@ -80,17 +89,27 @@ with sync_playwright() as pw:
     expect(quality).to_have_value("optimized")
     quality.select_option("original")
     two.get_by_role("button",name="Send",exact=True).click()
-    expect(two.locator(".message-scroll").get_by_text("my-photo.png",exact=True)).to_be_visible(timeout=20000)
-    messages=p.request.get(URL+f"/api/v1/chats/{chat}/messages").json()
-    sent=next(m["attachment"] for m in messages if m.get("attachment",{}).get("name")=="my-photo.png")
-    assert sent["size"]==len(photo)
+    outgoing=two.locator(".message").last
+    expect(outgoing.get_by_role("button",name="Open encrypted message")).to_be_visible(timeout=45000)
+    outgoing.get_by_role("button",name="Open encrypted message").click()
+    original=outgoing.locator("img[alt='my-photo.png']")
+    expect(original).to_be_visible(timeout=30000)
+    with two.expect_download() as original_dl:
+        outgoing.locator(".file-card").click()
+    assert Path(original_dl.value.path()).read_bytes()==photo
     two.locator('input[type="file"]').set_input_files({"name":"smaller-photo.png","mimeType":"image/png","buffer":photo})
     expect(quality).to_have_value("optimized",timeout=15000)
     two.get_by_role("button",name="Send",exact=True).click()
-    expect(two.locator(".message-scroll").get_by_text("smaller-photo.webp",exact=True)).to_be_visible(timeout=20000)
+    optimized=two.locator(".message").last
+    expect(optimized.get_by_role("button",name="Open encrypted message")).to_be_visible(timeout=45000)
+    optimized.get_by_role("button",name="Open encrypted message").click()
+    image=optimized.locator("img[alt='smaller-photo.webp']")
+    expect(image).to_be_visible(timeout=30000)
+    with two.expect_download() as optimized_dl:
+        optimized.locator(".file-card").click()
+    assert Path(optimized_dl.value.path()).stat().st_size<len(photo)*0.95
     messages=p.request.get(URL+f"/api/v1/chats/{chat}/messages").json()
-    chosen=next(m["attachment"] for m in messages if m.get("attachment",{}).get("name")=="smaller-photo.webp")
-    assert chosen["size"]<len(photo)*0.95
+    assert all(m.get("secure") and not m.get("attachment") for m in messages)
     assert two.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),"mobile overflow"
     browser.close()
     print("PASS: data saver, lazy media, delta sync/conditional metadata, interrupted authenticated Range resume, local optimized/original upload")

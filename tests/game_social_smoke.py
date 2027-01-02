@@ -19,7 +19,7 @@ with sync_playwright() as pw:
         r=c.request.post(URL+"/api/v1/register",headers=headers,data={"username":name.lower(),"name":name,"password":password,"token":inv})
         assert r.ok,r.text();return r.json()["id"]
     member=add(player,"Member");add(watcher,"Watcher")
-    chat=ctx.request.post(URL+"/api/v1/chats",headers=headers,data={"kind":"group","encrypted":False,"title":"Game group","members":["member","watcher"]}).json()["id"]
+    chat=ctx.request.post(URL+"/api/v1/chats",headers=headers,data={"kind":"group","encrypted":True,"firstContact":True,"title":"Game group","members":["member","watcher"]}).json()["id"]
     base=URL+f"/api/v1/chats/{chat}"
     poker=ctx.request.post(base+"/games",headers=headers,data={"kind":"poker","players":[member],"allowSpectators":True}).json()["id"]
     route=URL+"/api/v1/games/"+poker

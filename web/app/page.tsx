@@ -22,7 +22,7 @@ import {
 } from "./secure";
 import {
   encryptMessage,
-  provisionFirstDevice,
+  provisionLoginDevice,
   isTrusted,
   independentlyVerified,
   uploadEncrypted,
@@ -35,7 +35,6 @@ import {
   MediaAttachment,
   FilePreview,
   VoiceRecorder,
-  uploadFile,
   attachmentURL,
   maxFileSize,
   humanSize,
@@ -45,6 +44,7 @@ import {
   loadLocal,
   saveDrafts,
   queueMessage,
+  upgradePendingEncryption,
   acknowledgeMessage,
   clearPendingChat,
   clearLocal,
@@ -166,7 +166,8 @@ const words = {
     unreadDivider: "Unread messages",
     encryptedChat: "End-to-end encrypted (preview)",
     encryptedHint:
-      "Encrypted by default. First contact is automatic; verify identity optionally in Security. Existing messages are not migrated.",
+      "Encryption is required. New active devices are provisionally trusted automatically; optional independent verification strengthens identity assurance. Old clear-text history remains readable.",
+    legacyHistory:"Previous unencrypted message · server-readable history",
     plainWarning:"Unencrypted messages are readable by the server.",
     plainChatHint:"Unencrypted conversation · the server can read messages",
     plainStartSecure:"Start encrypted chat",
@@ -182,7 +183,7 @@ const words = {
     securityReady:"Encrypted · verified devices",
     identityAdvanced:"Advanced identity verification",
     identityMode:"Identity verification",
-    identityFirst:"Automatic first contact (not independently verified)",
+    identityFirst:"Automatic device trust (not independently verified)",
     identityStrict:"Require independent confirmation",
     identityManualSetup:"Set up encryption manually (advanced recovery options)",
     encryptedMessage: "Encrypted message",
@@ -360,7 +361,7 @@ const words = {
     serverDown:
       "Cannot reach this server. Check your connection and try again.",
     retry: "Try again",
-    insecureHTTP: "HTTP mode: your password and messages are not encrypted in transit. Use a trusted private network. Encryption, voice recording and PWA installation need a secure browser context.",
+    insecureHTTP: "HTTP mode: passwords and legacy history are not protected in transit. New messaging, voice recording and PWA installation require HTTPS or trustworthy localhost.",
     httpsNeeded: "HTTPS or localhost is required for this feature.",
     privacy:
       "Self-hosted · new chats encrypted by default; ordinary chats remain server-readable",
@@ -416,7 +417,8 @@ const words = {
     unreadDivider: "پیام‌های خوانده‌نشده",
     gameInvitation: "دعوت به بازی",
     encryptedChat: "رمزنگاری سرتاسری (پیش‌نمایش)",
-    encryptedHint:"رمزنگاری پیش‌فرض است. اولین دستگاه به‌صورت موقت پذیرفته می‌شود؛ برای تأیید هویت، اثرانگشت را جداگانه تطبیق دهید. پیام‌های قدیمی منتقل نمی‌شوند.",
+    encryptedHint:"رمزنگاری اجباری است. دستگاه‌های فعال جدید به‌صورت موقت خودکار پذیرفته می‌شوند؛ تأیید مستقل هویت اختیاری است. تاریخچهٔ بدون رمزنگاری قبلی خواندنی می‌ماند.",
+    legacyHistory:"پیام قدیمی بدون رمزنگاری · تاریخچه قابل خواندن در سرور",
     plainWarning:"پیام‌های بدون رمزنگاری برای سرور خواندنی هستند.",
     plainChatHint:"گفت‌وگوی بدون رمزنگاری · سرور پیام‌ها را می‌خواند",
     plainStartSecure:"شروع گفت‌وگوی رمزنگاری‌شده",
@@ -432,7 +434,7 @@ const words = {
     securityReady:"رمزنگاری‌شده · دستگاه‌های تأییدشده",
     identityAdvanced:"تأیید هویت پیشرفته",
     identityMode:"تأیید هویت",
-    identityFirst:"اولین ارتباط خودکار (بدون تأیید مستقل)",
+    identityFirst:"اعتماد خودکار به دستگاه‌ها (بدون تأیید مستقل)",
     identityStrict:"الزام تأیید مستقل",
     identityManualSetup:"راه‌اندازی دستی رمزنگاری (گزینه‌های پیشرفتهٔ بازیابی)",
     encryptedMessage: "پیام رمز‌شده",
@@ -608,7 +610,7 @@ const words = {
     error: "خطایی رخ داد",
     serverDown: "اتصال به سرور برقرار نشد. دوباره تلاش کنید.",
     retry: "تلاش مجدد",
-    insecureHTTP: "حالت HTTP: گذرواژه و پیام‌ها در مسیر رمزنگاری نمی‌شوند. فقط در شبکهٔ مورداعتماد استفاده کنید. رمزنگاری، ضبط صدا و نصب PWA به بستر امن نیاز دارند.",
+    insecureHTTP: "حالت HTTP: گذرواژه و تاریخچهٔ قبلی در مسیر محافظت نمی‌شوند. ارسال پیام جدید، ضبط صدا و نصب PWA نیازمند HTTPS یا localhost مورداعتماد است.",
     httpsNeeded: "این قابلیت به HTTPS یا localhost نیاز دارد.",
     privacy:
       "خودمیزبان · گفتگوهای جدید به‌صورت پیش‌فرض رمزنگاری می‌شوند؛ گفتگوهای عادی برای سرور خواناست",
@@ -852,7 +854,6 @@ export default function Home() {
       (r.status === "invited" && !r.players.find((p) => p.id === user?.id)?.accepted)||(r.status==="active"&&r.turn===r.seat),
   ).length;
   const [cryptoPanel, setCryptoPanel] = useState<"own" | "chat" | null>(null),
-    [newEncrypted, setNewEncrypted] = useState(true),
     [strictNew,setStrictNew] = useState(false),
     [sealing, setSealing] = useState(false);
   const knownSecure = useRef(new Set<string>()),
@@ -973,7 +974,8 @@ export default function Home() {
   ).slice(-100);
   const remainingSlots = 100 - visiblePending.length;
   const visibleMessages = remainingSlots ? messages.slice(-remainingSlots) : [];
-  const activeSecure = !!active?.encrypted || knownSecure.current.has(selected);
+  // Messaging is encrypted-only even while an old cached chat list refreshes.
+  const activeSecure = !!selected;
   const localResults=activeSecure&&messageQuery.trim()?visibleMessages.filter(m=>m.secure&&!m.deletedAt&&(secureIndex[m.id]||"").toLocaleLowerCase().includes(messageQuery.trim().toLocaleLowerCase())).map(m=>({...m,body:secureIndex[m.id]})): [];
   const displaySearchResults=activeSecure?localResults:searchResults;
   const onSearchText=useCallback((chat:string,id:number,text:string|null)=>{
@@ -995,7 +997,7 @@ export default function Home() {
     secureDevices.some(d=>!isTrusted(d,deviceCrypto.local,deviceCrypto.pins,secureDirectory.firstContact))?"securityNeedsVerify":
     secureDevices.some(d=>!independentlyVerified(d,deviceCrypto.local,deviceCrypto.pins))?"securityProvisional":"securityReady";
   async function startEncryptedChat(){
-    if(!user||!active||!secureContext||(activeSecure&&(active.kind!=="direct"||!secureDirectory||secureDirectory.firstContact)))return;
+    if(!user||!active||!secureContext||(activeSecure&&(!secureDirectory||secureDirectory.firstContact)))return;
     if(activeSecure&&!window.confirm(t("securityLegacyHint")))return;
     const source=active.id,gen=generation.current;
     setError("");setActBusy(true);
@@ -1282,9 +1284,9 @@ export default function Home() {
       const gen=generation.current;
       const authenticated=await api<User>(path,form);
       // The submitted password is already the user's current authentication
-      // proof. Use it once for first-ever device registration, never store it.
-      // An existing/revoked key is never silently replaced or enrolled.
-      try{if(!manualCryptoSetup)await provisionFirstDevice(authenticated.id,form.password,()=>generation.current===gen);}
+      // proof. Enroll this browser if needed, never store the password.
+      // An existing/revoked key is never silently replaced.
+      try{if(!manualCryptoSetup)await provisionLoginDevice(authenticated.id,form.password,()=>generation.current===gen);}
       catch{/* Login succeeded. Encryption setup remains available in settings. */}
       if(generation.current===gen)onAuth(authenticated);
     } catch (e) {
@@ -1823,7 +1825,7 @@ export default function Home() {
   async function performForward(){
     const source=forwardSource,target=forwardTarget,owner=activeUser.current?.id,gen=generation.current;
     if(!source||!target||!owner||actBusy||loadedLocal!==owner||pendingRef.current.length>=100)return;
-    if(source.message.secure&&!target.encrypted)return;
+    if(!target.encrypted){setError("encryption_required");return;}
     setActBusy(true);setError("");
     try{
       let file:File|undefined,kind:"file"|"voice"|undefined;
@@ -1840,7 +1842,7 @@ export default function Home() {
       }
       if(file&&pendingRef.current.filter(p=>p.file||p.encrypted).length>=6)throw new Error("outbox_full");
       let item:Pending={chat:target.id,clientId:newClientID(),body,file,kind,forwarded:true};
-      if(target.encrypted){
+      {
         if(!secureContext||!deviceCrypto.local)throw new Error("crypto_unavailable");
         const encrypted=await encryptMessage(deviceCrypto.local,owner,target.id,item.clientId,body,undefined,deviceCrypto.pins,file,kind,true);
         item={chat:target.id,clientId:item.clientId,body:"",encrypted};
@@ -1865,6 +1867,9 @@ export default function Home() {
     const gen = generation.current;
     const owner=activeUser.current?.id;
     if (!owner || !pendingRef.current.some(p=>p.clientId===item.clientId)) return;
+    // A legacy pending draft waits for local keys rather than transmitting or
+    // entering a permanent failure state before the crypto directory loads.
+    if(!item.encrypted&&(!secureContext||!deviceCrypto.local))return;
     sendBusy.current.add(item.clientId);
     setSending((v) => [...v, item.clientId]);
     setPendingErrors((v) => ({ ...v, [item.clientId]: "" }));
@@ -1872,39 +1877,25 @@ export default function Home() {
     const textTimeout=!item.file&&!item.encrypted ? setTimeout(()=>controller.abort(),30000):undefined;
     uploadControllers.current.set(item.clientId, controller);
     try {
-      const msg = item.encrypted
-        ? await uploadEncrypted<Msg>(
-            item.chat,
-            {
-              clientId: item.clientId,
-              replyTo: item.replyTo,
-              ...item.encrypted,
-            },
-            (n) => {
-              if (gen === generation.current)
-                setUploadProgress((v) => ({ ...v, [item.clientId]: n }));
-            },
-            controller.signal,
-          )
-        : item.file
-          ? await uploadFile<Msg>(
-              item.chat,
-              { ...item, file: item.file },
-              (n) => {
-                if (gen === generation.current)
-                  setUploadProgress((v) => ({ ...v, [item.clientId]: n }));
-              },
-              controller.signal,
-            )
-          : await api<Msg>(
-              "chats/" + encodeURIComponent(item.chat) + "/messages",
-              {
-                body: item.body,
-                clientId: item.clientId,
-                replyTo: item.replyTo,
-                forwarded: item.forwarded,
-              }, controller.signal,
-            );
+      if(!item.encrypted){
+        // Old clients could leave plaintext queued before an upgrade. Never
+        // POST it, even to a stale cached room. Seal locally, then atomically
+        // replace the persisted queue item before any network write.
+        if(!secureContext||!deviceCrypto.local)throw new Error("encryption_required");
+        const sealed=await encryptMessage(deviceCrypto.local,owner,item.chat,item.clientId,item.body,item.replyTo,deviceCrypto.pins,item.file,item.kind,item.forwarded);
+        if(gen!==generation.current||discardedClients.current.has(item.clientId))return;
+        const upgraded=await upgradePendingEncryption(owner,{chat:item.chat,clientId:item.clientId,replyTo:item.replyTo,body:"",encrypted:sealed});
+        if(!upgraded||gen!==generation.current||discardedClients.current.has(item.clientId))return;
+        item=upgraded;
+        pendingRef.current=pendingRef.current.map(p=>p.clientId===item.clientId?item:p);
+        setPending(v=>v.map(p=>p.clientId===item.clientId?item:p));
+      }
+      if(!item.encrypted)throw new Error("encryption_required");
+      const msg=await uploadEncrypted<Msg>(
+        item.chat,{clientId:item.clientId,replyTo:item.replyTo,...item.encrypted},
+        n=>{if(gen===generation.current)setUploadProgress(v=>({...v,[item.clientId]:n}));},
+        controller.signal,
+      );
       if (gen !== generation.current) return;
       retrySchedule.current.delete(item.clientId);
       await acknowledgeMessage(owner,item.clientId).catch(()=>setStorageFailed(true));
@@ -1980,7 +1971,7 @@ export default function Home() {
       file: pickedFile?.file,
       kind: pickedFile?.kind,
     };
-    if (activeSecure) {
+    {
       if (!secureContext) { setError("httpsNeeded"); return; }
       const local = deviceCrypto.local,
         account = user?.id,
@@ -2307,7 +2298,6 @@ export default function Home() {
   }, [modal]);
   function openNew() {
     setModal("new");
-    setNewEncrypted(true);
     setStrictNew(false);
     setKind("direct");
     setPersonSearch("");
@@ -2333,15 +2323,15 @@ export default function Home() {
     setActBusy(true);
     setError("");
     try {
-      if(newEncrypted&&!secureContext){setError("httpsNeeded");return;}
+      if(!secureContext){setError("httpsNeeded");return;}
       const result = await api<{ id: string }>("chats", {
         kind,
         title: groupName,
         members: chosen,
-        encrypted: newEncrypted,
-        firstContact:newEncrypted&&!strictNew,
+        encrypted: true,
+        firstContact:!strictNew,
       });
-      if (newEncrypted) knownSecure.current.add(result.id);
+      knownSecure.current.add(result.id);
       await refreshChats();
       choose(result.id);
       setModal(null);
@@ -2877,7 +2867,7 @@ export default function Home() {
                 >
                   {t(secureStatus==="securitySetup"?"securitySetup":secureStatus==="securityNeedsVerify"?"verifyDevices":"securityDetails")}
                 </button>
-                {secureStatus==="securityNeedsVerify"&&active.kind==="direct"&&!active.directRestricted&&secureDirectory&&!secureDirectory.firstContact&&<button type="button" className="text-button" disabled={actBusy} title={t("securityLegacyHint")} onClick={()=>void startEncryptedChat()}>{t("securityLegacy")}</button>}
+                {secureStatus==="securityNeedsVerify"&&!active.directRestricted&&secureDirectory&&!secureDirectory.firstContact&&<button type="button" className="text-button" disabled={actBusy} title={t("securityLegacyHint")} onClick={()=>void startEncryptedChat()}>{t("securityLegacy")}</button>}
               </div>
             )}
             {!activeSecure&&<div className="secure-banner"><ShieldAlert size={15}/><span>{t("plainChatHint")}</span>{secureContext&&!active.directRestricted&&<button type="button" className="text-button" disabled={actBusy} onClick={()=>void startEncryptedChat()}>{t("plainStartSecure")}</button>}</div>}
@@ -2961,6 +2951,7 @@ export default function Home() {
                               </span>
                             </button>
                           )}
+                          {!m.deletedAt && !m.secure && !m.gameInvite && <small className="muted">{t("legacyHistory")}</small>}
                           {!m.deletedAt && m.gameInvite ? (
                             <GameInviteCard invitation={m.gameInvite} sender={m.senderName} lang={lang} onOpen={(id)=>{
                               setInitialGameRoom(id); setGamesOpen(true);
@@ -3103,7 +3094,7 @@ export default function Home() {
                                 {active.canPin&&<button type="button" className="small-action" disabled={messageBusy!==null} onClick={()=>void actOnMessage(m,"pin",{active:!m.pinned})}><Pin size={15}/>{t(m.pinned?"unpin":"pin")}</button>}
                                 {mine && (
                                   <>
-                                    {!m.secure && !m.poll && (
+                                    {!activeSecure && !m.secure && !m.poll && (
                                       <button
                                         type="button"
                                         className="small-action"
@@ -3512,20 +3503,11 @@ export default function Home() {
                     {t("group")}
                   </button>
                 </div>
-                <label className="secure-toggle">
-                  <input
-                    type="checkbox"
-                    checked={newEncrypted}
-                    onChange={(e) => setNewEncrypted(e.target.checked)}
-                  />
-                  <span>
-                    <b>
-                      <LockKeyhole size={16} /> {t("encryptedChat")}
-                    </b>
-                    <small>{t(newEncrypted?(secureContext?"encryptedHint":"httpsNeeded"):"plainWarning")}</small>
-                  </span>
-                </label>
-                {newEncrypted&&secureContext&&<details><summary>{t("identityAdvanced")}</summary><label>{t("identityMode")}<select value={strictNew?"strict":"first"} onChange={e=>setStrictNew(e.target.value==="strict")}><option value="first">{t("identityFirst")}</option><option value="strict">{t("identityStrict")}</option></select></label></details>}
+                <div className="secure-toggle" role="status">
+                  <LockKeyhole size={18} />
+                  <span><b>{t("encryptedChat")}</b><small>{t(secureContext?"encryptedHint":"httpsNeeded")}</small></span>
+                </div>
+                {secureContext&&<details><summary>{t("identityAdvanced")}</summary><label>{t("identityMode")}<select value={strictNew?"strict":"first"} onChange={e=>setStrictNew(e.target.value==="strict")}><option value="first">{t("identityFirst")}</option><option value="strict">{t("identityStrict")}</option></select></label></details>}
                 {kind === "group" && (
                   <label>
                     {t("groupName")}
@@ -3593,7 +3575,7 @@ export default function Home() {
                 <Button
                   busy={actBusy}
                   disabled={
-                    !chosen.length || (kind === "group" && !groupName.trim()) || (newEncrypted&&!secureContext)
+                    !chosen.length || (kind === "group" && !groupName.trim()) || !secureContext
                   }
                 >
                   {t("createChat")} ({chosen.length})
@@ -3604,7 +3586,7 @@ export default function Home() {
                 <p className="muted">{t(forwardSource?.message.secure?"secureForwardHint":"forwardHint")}</p>
                 <div className="search"><Search size={18}/><input aria-label={t("search")} placeholder={t("search")} value={forwardQuery} onChange={e=>{setForwardQuery(e.target.value);setForwardPage(0);}}/></div>
                 {forwardLoading?<div className="loading center"><Spin/></div>:<div className="people-list">
-                  {forwardTargets.filter(c=>!forwardSource?.message.secure||c.encrypted).map(c=><button type="button" className={"person "+(forwardTarget?.id===c.id?"person-selected":"")} key={c.id} onClick={()=>setForwardTarget(c)} disabled={actBusy}><Avatar name={c.title} kind={c.kind}/><span><b dir="auto">{c.title}</b>{c.encrypted&&<small>{t("encryptedChat")}</small>}</span>{forwardTarget?.id===c.id&&<Check size={18}/>}</button>)}
+                  {forwardTargets.filter(c=>!forwardSource?.message.secure||c.encrypted).map(c=><button type="button" className={"person "+(forwardTarget?.id===c.id?"person-selected":"")} key={c.id} onClick={()=>setForwardTarget(c)} disabled={actBusy}><Avatar name={c.title} kind={c.kind}/><span><b dir="auto">{c.title}</b>{c.encrypted&&<small>{t("encryptedChat")} · {c.firstContact===false?t("securityStrictBadge"):t("identityFirst")}</small>}</span>{forwardTarget?.id===c.id&&<Check size={18}/>}</button>)}
                 </div>}
                 <div className="row wrap-actions">{forwardPage>0&&<Button className="secondary" disabled={actBusy} onClick={()=>setForwardPage(v=>v-1)}>{t("newer")}</Button>}{forwardTargets.length===100&&<Button className="secondary" disabled={actBusy} onClick={()=>setForwardPage(v=>v+1)}>{t("older")}</Button>}</div>
                 {visibleError}<Button busy={actBusy} disabled={!forwardTarget} onClick={()=>void performForward()}><Forward size={16}/>{t("forward")}</Button>

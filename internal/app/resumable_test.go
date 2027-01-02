@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,30 +28,24 @@ func TestResumableUploadAndDelivery(t *testing.T) {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
 	g := func(path string, c *http.Cookie) requestResult { return do(t, h, "GET", path, nil, c, "") }
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"member"}}, owner)
 	want(t, r, 201)
 	id := read[map[string]string](t, r)["id"]
 	route := "/api/v1/chats/" + id
 	cid := "resumable-test-00001"
 	base := route + "/uploads/" + cid
-	var buf bytes.Buffer
-	writer := multipart.NewWriter(&buf)
-	if e := writer.SetBoundary("gochat-" + cid); e != nil {
-		t.Fatal(e)
-	}
-	writer.WriteField("clientId", cid)
-	writer.WriteField("body", "resumable")
-	writer.WriteField("kind", "file")
-	f, e := writer.CreateFormFile("file", "resume.bin")
+	input := encryptedFixtureInput(t, a, h, route, owner, cid, 0)
+	env := input["envelope"].(envelope)
+	env.Ciphertext = testEncoded(t, 1200000)
+	input["envelope"] = env
+	data, e := json.Marshal(input)
 	if e != nil {
 		t.Fatal(e)
 	}
-	payload := bytes.Repeat([]byte{0, 1, 2, 3, 4, 5, 6}, 200000)
-	f.Write(payload)
-	writer.Close()
-	data := buf.Bytes()
 	sum := sha256.Sum256(data)
-	start := map[string]any{"kind": "files", "total": len(data), "digest": hex.EncodeToString(sum[:])}
+	start := map[string]any{"kind": "encrypted", "total": len(data), "digest": hex.EncodeToString(sum[:])}
+	plainStart := map[string]any{"kind": "files", "total": len(data), "digest": hex.EncodeToString(sum[:])}
+	want(t, p(base+"/start", plainStart, owner), 409)
 	want(t, p(base+"/start", start, nil), 401)
 	r = p(base+"/start", start, owner)
 	want(t, r, 200)
@@ -84,7 +77,7 @@ func TestResumableUploadAndDelivery(t *testing.T) {
 	r = p(base+"/finish", nil, owner)
 	want(t, r, 200)
 	msg := read[Message](t, r)
-	if msg.Attachment == nil || msg.Attachment.Size != int64(len(payload)) {
+	if !msg.Secure || msg.Body != "" {
 		t.Fatal(msg)
 	}
 	r = p(base+"/finish", nil, owner)
@@ -92,9 +85,10 @@ func TestResumableUploadAndDelivery(t *testing.T) {
 	if read[Message](t, r).ID != msg.ID {
 		t.Fatal("duplicate")
 	}
-	r = g(route+"/attachments/"+msg.Attachment.ID, member)
+	r = g(fmt.Sprintf("%s/encrypted/%d", route, msg.ID), member)
 	want(t, r, 200)
-	if !bytes.Equal(r.body, payload) {
+	var received envelope
+	if json.Unmarshal(r.body, &received) != nil || received.Ciphertext != env.Ciphertext {
 		t.Fatal("corrupt payload")
 	}
 	var count int

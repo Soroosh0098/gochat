@@ -271,11 +271,12 @@ func (a *App) deliverScheduled(ctx context.Context, now int64) (string, string, 
 	}
 	defer tx.Rollback()
 	var id, uid, client, body, status string
-	var allowed bool
+	var allowed, protected bool
 	err = tx.QueryRow(`SELECT s.conversation_id,s.user_id,s.client_id,s.body,
  NOT EXISTS(SELECT 1 FROM account_state WHERE user_id=s.user_id) AND NOT EXISTS(SELECT 1 FROM conversation_security WHERE conversation_id=s.conversation_id) AND EXISTS(SELECT 1 FROM members WHERE conversation_id=s.conversation_id AND user_id=s.user_id),
- COALESCE((SELECT status FROM scheduled_message_receipts r WHERE r.conversation_id=s.conversation_id AND r.user_id=s.user_id AND r.client_id=s.client_id),'blocked')
- FROM scheduled_messages s WHERE s.due_at<=? AND COALESCE((SELECT status FROM scheduled_message_receipts r WHERE r.conversation_id=s.conversation_id AND r.user_id=s.user_id AND r.client_id=s.client_id),'blocked')='queued' ORDER BY s.due_at,s.client_id LIMIT 1`, now).Scan(&id, &uid, &client, &body, &allowed, &status)
+ COALESCE((SELECT status FROM scheduled_message_receipts r WHERE r.conversation_id=s.conversation_id AND r.user_id=s.user_id AND r.client_id=s.client_id),'blocked'),
+ EXISTS(SELECT 1 FROM conversation_security c WHERE c.conversation_id=s.conversation_id)
+ FROM scheduled_messages s WHERE s.due_at<=? AND COALESCE((SELECT status FROM scheduled_message_receipts r WHERE r.conversation_id=s.conversation_id AND r.user_id=s.user_id AND r.client_id=s.client_id),'blocked')='queued' ORDER BY s.due_at,s.client_id LIMIT 1`, now).Scan(&id, &uid, &client, &body, &allowed, &status, &protected)
 	if err == sql.ErrNoRows {
 		return "", "", false, nil
 	}
@@ -286,8 +287,8 @@ func (a *App) deliverScheduled(ctx context.Context, now int64) (string, string, 
 	if err != nil {
 		return "", "", false, err
 	}
-	if blocked {
-		// Preserve the private draft and block the receipt; even a later
+	if blocked || protected {
+		// Preserve the private legacy draft (never transmit its plaintext) or blocked draft and block the receipt; even a later
 		// unblock does not trigger an old scheduled message automatically.
 		if _, err = tx.Exec("UPDATE scheduled_message_receipts SET status='blocked' WHERE conversation_id=? AND user_id=? AND client_id=? AND status='queued'", id, uid, client); err != nil {
 			return "", "", false, err

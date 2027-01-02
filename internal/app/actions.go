@@ -46,6 +46,19 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 	if v.Action != "delete" && !a.allowDirectContact(w, r, tx, id, u.ID) {
 		return
 	}
+	// Editing legacy clear text would write new plaintext into an upgraded room.
+	if v.Action == "edit" {
+		var roomSecure bool
+		e := tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM conversation_security WHERE conversation_id=?)", id).Scan(&roomSecure)
+		if e != nil {
+			a.internal(w, e)
+			return
+		}
+		if roomSecure {
+			fail(w, 409, "encrypted_action_unavailable")
+			return
+		}
+	}
 	if gameEvent {
 		fail(w, 409, "game_event_read_only")
 		return

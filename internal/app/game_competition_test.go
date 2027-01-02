@@ -37,7 +37,7 @@ func newCompTest(t *testing.T) compTest {
 	}
 	_, f.viewer = register("viewer")
 	_, f.outsider = register("outsider")
-	r := f.post("/api/v1/chats", chatInput{Kind: "group", Title: "Friend group", Members: []string{"member", "third", "fourth", "viewer"}}, owner, 201)
+	r := f.post("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Friend group", Members: []string{"member", "third", "fourth", "viewer"}}, owner, 201)
 	f.chat = read[map[string]string](t, r)["id"]
 	f.base = "/api/v1/chats/" + f.chat
 	return f
@@ -221,7 +221,7 @@ func TestCompetitionTournamentBracketAndConsent(t *testing.T) {
 		t.Fatal(score)
 	}
 	// Other chats are not a scoreboard aggregate.
-	other := read[map[string]string](t, f.post("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"member"}}, owner, 201))["id"]
+	other := read[map[string]string](t, f.post("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"member"}}, owner, 201))["id"]
 	if scores := read[[]competitionScore](t, f.get("/api/v1/chats/"+other+"/game-leaderboard", owner, 200)); len(scores) != 0 {
 		t.Fatal(scores)
 	}

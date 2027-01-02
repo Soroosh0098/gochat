@@ -55,7 +55,7 @@ func TestAttachmentsAndProfile(t *testing.T) {
 		return r.cookie
 	}
 	bob, eve := createUser("bob"), createUser("eve")
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{"bob"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{"bob"}}, owner)
 	want(t, r, 201)
 	id := read[map[string]string](t, r)["id"]
 	route := "/api/v1/chats/" + id
@@ -65,13 +65,12 @@ func TestAttachmentsAndProfile(t *testing.T) {
 	}
 	want(t, upload("test.html", "file", "file-client-000001", "", payload, eve), 404)
 	want(t, uploadTest(t, h, route+"/files", "test.html", "file", "file-client-000001", "", payload, bob, "https://external.invalid"), 403)
-	r = upload("test.html", "file", "file-client-000001", "", payload, owner)
-	want(t, r, 200)
-	msg := read[Message](t, r)
+	want(t, upload("test.html", "file", "file-client-000001", "", payload, owner), 409)
+	msg := legacyFixtureFile(t, a, h, route, owner, "file-client-000001", "", "test.html", "application/octet-stream", "file", payload)
 	if msg.Attachment == nil || msg.Attachment.Mime != "application/octet-stream" || msg.Attachment.Kind != "file" || msg.Body != "" {
 		t.Fatalf("file: %+v", msg)
 	}
-	want(t, upload("test.html", "file", "file-client-000001", "", payload, owner), 200)
+	want(t, upload("test.html", "file", "file-client-000001", "", payload, owner), 409)
 	want(t, upload("test.html", "file", "file-client-000001", "different", payload, owner), 409)
 	want(t, p(route+"/messages", sendInput{Body: "text", ClientID: "file-client-000001"}, owner), 409)
 	want(t, upload("test.html", "voice", "file-client-000002", "", payload, owner), 415)
@@ -94,17 +93,13 @@ func TestAttachmentsAndProfile(t *testing.T) {
 	if rec.Code != http.StatusPartialContent || rec.Body.String() != "<script" {
 		t.Fatalf("range %d %s", rec.Code, rec.Body.String())
 	}
-	if n := len(read[[]Message](t, g(route+"/messages?q=test.html", bob))); n != 1 {
-		t.Fatal("filename search", n)
-	}
+	want(t, g(route+"/messages?q=test.html", bob), 409)
 	list := read[[]Chat](t, g("/api/v1/chats", bob))
 	if list[0].Preview != "test.html" || list[0].PreviewKind != "file" {
 		t.Fatal(list)
 	}
 	png := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0}
-	r = upload("image.png", "file", "file-client-000004", "caption", png, bob)
-	want(t, r, 200)
-	image := read[Message](t, r)
+	image := legacyFixtureFile(t, a, h, route, bob, "file-client-000004", "caption", "image.png", "image/png", "image", png)
 	if image.Attachment.Kind != "image" {
 		t.Fatal(image)
 	}
@@ -116,9 +111,7 @@ func TestAttachmentsAndProfile(t *testing.T) {
 		t.Fatal(rec.Header())
 	}
 	wave := []byte{'R', 'I', 'F', 'F', 36, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' '}
-	r = upload("voice.wav", "voice", "file-client-000005", "", wave, owner)
-	want(t, r, 200)
-	voice := read[Message](t, r)
+	voice := legacyFixtureFile(t, a, h, route, owner, "file-client-000005", "", "voice.wav", "audio/wav", "voice", wave)
 	if voice.Attachment.Kind != "voice" || !strings.HasPrefix(voice.Attachment.Mime, "audio/") {
 		t.Fatal(voice)
 	}
@@ -148,9 +141,7 @@ func TestAttachmentsAndProfile(t *testing.T) {
 	want(t, g(voiceURL, eve), 404)
 	want(t, g(voiceURL, nil), 401)
 	// A WAV uploaded as an ordinary file is playable without expanding schema kinds.
-	r = upload("audio.wav", "file", "file-client-000006", "", wave, bob)
-	want(t, r, 200)
-	ordinaryAudio := read[Message](t, r)
+	ordinaryAudio := legacyFixtureFile(t, a, h, route, bob, "file-client-000006", "", "audio.wav", "audio/wav", "file", wave)
 	if ordinaryAudio.Attachment.Kind != "file" || ordinaryAudio.Attachment.Mime != "audio/wav" {
 		t.Fatal(ordinaryAudio)
 	}
@@ -162,11 +153,7 @@ func TestAttachmentsAndProfile(t *testing.T) {
 	if err := a.db.QueryRow("SELECT count(*) FROM message_attachments WHERE message_id=? AND content IS NOT NULL", msg.ID).Scan(&remaining); err != nil || remaining != 0 {
 		t.Fatal("deleted attachment bytes retained in live row", remaining, err)
 	}
-	r = upload("test.html", "file", "file-client-000001", "", payload, owner)
-	want(t, r, 200)
-	if read[Message](t, r).Attachment != nil {
-		t.Fatal("deleted attachment exposed after retry")
-	}
+	want(t, upload("test.html", "file", "file-client-000001", "", payload, owner), 409)
 	// All profile changes stay with the authenticated user and update shared history.
 	r = p("/api/v1/me/profile", map[string]string{"name": "New Owner", "bio": "Hello"}, owner)
 	want(t, r, 200)
@@ -193,7 +180,7 @@ func TestAttachmentsAndProfile(t *testing.T) {
 	}
 	want(t, p("/api/v1/me/profile", map[string]string{"name": "", "bio": ""}, owner), 400)
 	// Prevent accidental data leakage through a different conversation path.
-	r = p("/api/v1/chats", chatInput{Kind: "group", Title: "Other", Members: []string{"eve"}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Other", Members: []string{"eve"}}, owner)
 	want(t, r, 201)
 	other := read[map[string]string](t, r)["id"]
 	want(t, g("/api/v1/chats/"+other+"/attachments/"+voice.Attachment.ID, owner), 404)

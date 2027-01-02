@@ -34,9 +34,7 @@ func TestExplicitHTTPMode(t *testing.T) {
 	u := read[User](t, r)
 	want(t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{u.ID}, Encrypted: true}, owner), 400)
 	want(t, p("/api/v1/chats", map[string]any{"kind": "direct", "members": []string{u.ID}}, owner), 400)
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{u.ID}}, owner)
-	want(t, r, 201)
-	id := read[map[string]string](t, r)["id"]
-	want(t, p("/api/v1/chats/"+id+"/messages", sendInput{Body: "HTTP message", ClientID: "http-client-test-id"}, owner), 200)
-	want(t, do(t, h, "POST", "/api/v1/chats/"+id+"/messages", sendInput{Body: "bad origin", ClientID: "bad-client-test-id"}, owner, "http://evil.lan"), 403)
+	want(t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{u.ID}}, owner), 409)
+	want(t, p("/api/v1/chats", chatInput{Kind: "group", Title: "Team", Members: []string{u.ID}, Encrypted: true}, owner), 400)
+	want(t, do(t, h, "POST", "/api/v1/chats", map[string]any{"kind": "direct", "members": []string{u.ID}}, owner, "http://evil.lan"), 403)
 }

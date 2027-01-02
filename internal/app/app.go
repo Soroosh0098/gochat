@@ -130,6 +130,10 @@ func Open(cfg Config) (*App, error) {
 			return nil, err
 		}
 	}
+	if err = requireEncryptedConversations(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	var count int
 	if err = db.QueryRow("SELECT count(*) FROM users").Scan(&count); err != nil {
 		db.Close()

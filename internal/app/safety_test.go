@@ -17,11 +17,11 @@ func TestSafetyModerationAndBlocking(t *testing.T) {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
 	g := func(path string, c *http.Cookie) requestResult { return do(t, h, "GET", path, nil, c, "") }
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{mu.ID}}, owner)
 	want(t, r, 201)
 	chat := read[map[string]string](t, r)["id"]
 	route := "/api/v1/chats/" + chat
-	r = p(route+"/messages", sendInput{Body: "private report source", ClientID: "moderate-msg-000001"}, owner)
+	r = encryptedFixtureSend(t, a, h, route, owner, "moderate-msg-000001", 0)
 	want(t, r, 200)
 	m := read[Message](t, r)
 	// Mute affects only this viewer; unread and live history are not deleted.
@@ -72,28 +72,28 @@ func TestSafetyModerationAndBlocking(t *testing.T) {
 		t.Fatal(s)
 	}
 	for _, c := range []*http.Cookie{owner, member} {
-		want(t, p(route+"/messages", sendInput{Body: "must not arrive", ClientID: "blocked-msg-000001"}, c), 403)
+		want(t, encryptedFixtureSend(t, a, h, route, c, "blocked-msg-000001", 0), 403)
 		want(t, p(route+"/typing", map[string]bool{"active": true}, c), 403)
 	}
-	want(t, uploadTest(t, h, route+"/files", "blocked.txt", "file", "blocked-file-00001", "", []byte("x"), owner, testOrigin), 403)
+	want(t, uploadTest(t, h, route+"/files", "blocked.txt", "file", "blocked-file-00001", "", []byte("x"), owner, testOrigin), 409)
 	want(t, p(route+"/games", map[string]any{"kind": "tic-tac-toe", "players": []string{mu.ID}}, owner), 403)
-	want(t, p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}, Encrypted: true}, owner), 403)
+	want(t, p("/api/v1/chats", map[string]any{"kind": "direct", "members": []string{mu.ID}}, owner), 403)
 	msgs := read[[]Message](t, g(route+"/messages", member))
-	if len(msgs) != 1 || msgs[0].Body != "private report source" {
+	if len(msgs) != 1 || !msgs[0].Secure || msgs[0].Body != "" {
 		t.Fatal(msgs)
 	}
 	// Group participation remains visible, intentionally separate from direct blocks.
-	r = p("/api/v1/chats", chatInput{Kind: "group", Title: "Shared group", Members: []string{mu.ID}}, owner)
+	r = p("/api/v1/chats", chatInput{Encrypted: true, Kind: "group", Title: "Shared group", Members: []string{mu.ID}}, owner)
 	want(t, r, 201)
 	group := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
-	want(t, p(group+"/messages", sendInput{Body: "group message", ClientID: "group-msg-00000001"}, owner), 200)
+	want(t, encryptedFixtureSend(t, a, h, group, owner, "group-msg-00000001", 0), 200)
 	want(t, p(group+"/safety", map[string]any{"action": "block", "confirm": true}, member), 400)
 	blocks := read[[]BlockedUser](t, g("/api/v1/safety/blocked", member))
 	if len(blocks) != 1 || blocks[0].ID != ou.ID {
 		t.Fatal(blocks)
 	}
 	want(t, p("/api/v1/safety/blocked/"+ou.ID+"/remove", map[string]bool{"confirm": true}, member), 200)
-	want(t, p(route+"/messages", sendInput{Body: "contact restored", ClientID: "unblock-msg-000001"}, owner), 200)
+	want(t, encryptedFixtureSend(t, a, h, route, owner, "unblock-msg-000001", 0), 200)
 	var reports int
 	if e := a.db.QueryRow("SELECT count(*) FROM moderation_reports").Scan(&reports); e != nil || reports != 1 {
 		t.Fatal(reports, e)
@@ -105,7 +105,7 @@ func TestPerUserQuotaAndEncryptedReport(t *testing.T) {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
 	g := func(path string, c *http.Cookie) requestResult { return do(t, h, "GET", path, nil, c, "") }
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{mu.ID}}, owner)
 	want(t, r, 201)
 	route := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
 	quota := "/api/v1/admin/users/" + mu.ID + "/quota"
@@ -115,31 +115,25 @@ func TestPerUserQuotaAndEncryptedReport(t *testing.T) {
 	if len(rows) != 1 || rows[0].EffectiveQuotaMiB != 12 || rows[0].QuotaOverrideMiB != 12 {
 		t.Fatal(rows)
 	}
-	r = uploadTest(t, h, route+"/files", "member.txt", "file", "quota-member-00001", "", []byte("small"), member, testOrigin)
-	want(t, r, 200)
-	id := read[Message](t, r).ID
+	id := legacyFixtureFile(t, a, h, route, member, "quota-member-00001", "", "member.txt", "application/octet-stream", "file", []byte("small")).ID
 	if _, e := a.db.Exec("UPDATE message_attachments SET size=? WHERE message_id=?", maxFileSize, id); e != nil {
 		t.Fatal(e)
 	}
-	want(t, uploadTest(t, h, route+"/files", "blocked.txt", "file", "quota-member-00002", "", []byte("x"), member, testOrigin), 413)
-	want(t, uploadTest(t, h, route+"/files", "owner.txt", "file", "quota-owner-000001", "", []byte("x"), owner, testOrigin), 200)
+	want(t, encryptedFixtureSend(t, a, h, route, member, "quota-member-00002", 0), 413)
+	want(t, encryptedFixtureSend(t, a, h, route, owner, "quota-owner-000001", 0), 200)
 	// Overrides do not remove existing payloads and still respect global policy.
 	want(t, p(quota, map[string]any{"quotaMiB": 0, "confirm": true}, owner), 200)
-	want(t, uploadTest(t, h, route+"/files", "allowed.txt", "file", "quota-member-00003", "", []byte("x"), member, testOrigin), 200)
+	want(t, encryptedFixtureSend(t, a, h, route, member, "quota-member-00003", 0), 200)
 	if _, e := a.db.Exec("UPDATE message_attachments SET size=5 WHERE message_id=?", id); e != nil {
 		t.Fatal(e)
 	}
-	for _, x := range []struct {
-		id, password string
-		c            *http.Cookie
-	}{{"owner-device-00001", "a good example password", owner}, {"member-device-0001", "another example password", member}} {
-		want(t, p("/api/v1/crypto/devices", map[string]any{"id": x.id, "label": "test", "password": x.password, "encryption": testPublic(t), "signing": testPublic(t)}, x.c), 200)
-	}
-	r = p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}, Encrypted: true}, owner)
+	// Distinct automatic and strict direct rooms remain covered by the block.
+	r = p("/api/v1/chats", map[string]any{"kind": "direct", "members": []string{mu.ID}}, owner)
 	want(t, r, 201)
 	secure := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
-	env := testEnvelope(t, "owner-device-00001", "member-device-0001")
-	r = p(secure+"/encrypted", map[string]any{"clientId": "cipher-moderate-0001", "senderDeviceId": "owner-device-00001", "envelope": env}, owner)
+	input := encryptedFixtureInput(t, a, h, secure, owner, "cipher-moderate-0001", 0)
+	env := input["envelope"].(envelope)
+	r = p(secure+"/encrypted", input, owner)
 	want(t, r, 200)
 	sm := read[Message](t, r)
 	want(t, p(secure+"/reports", map[string]any{"messageId": sm.ID, "category": "spam", "confirm": true}, member), 201)
@@ -153,7 +147,7 @@ func TestPerUserQuotaAndEncryptedReport(t *testing.T) {
 		t.Fatal(report)
 	}
 	want(t, p(route+"/safety", map[string]any{"action": "block", "confirm": true}, member), 200)
-	want(t, p(secure+"/encrypted", map[string]any{"clientId": "cipher-moderate-0002", "senderDeviceId": "owner-device-00001", "envelope": testEnvelope(t, "owner-device-00001", "member-device-0001")}, owner), 403)
+	want(t, encryptedFixtureSend(t, a, h, secure, owner, "cipher-moderate-0002", 0), 403)
 }
 func TestRestoreDryRunAndHealthBounds(t *testing.T) {
 	a, h, owner, member, _, mu := adminFixture(t)
@@ -161,10 +155,10 @@ func TestRestoreDryRunAndHealthBounds(t *testing.T) {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
 	g := func(path string, c *http.Cookie) requestResult { return do(t, h, "GET", path, nil, c, "") }
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{mu.ID}}, owner)
 	want(t, r, 201)
 	route := "/api/v1/chats/" + read[map[string]string](t, r)["id"]
-	want(t, p(route+"/messages", sendInput{Body: "persisted content", ClientID: "restore-message-001"}, owner), 200)
+	want(t, encryptedFixtureSend(t, a, h, route, owner, "restore-message-001", 0), 200)
 	want(t, p("/api/v1/invites", map[string]string{}, owner), 201)
 	out := filepath.Join(t.TempDir(), "verified.sqlite")
 	ctx := context.Background()
@@ -218,7 +212,7 @@ func TestSafetyPreservesPreferencesAndHoldsScheduledPollCall(t *testing.T) {
 		return do(t, h, "POST", path, data, c, testOrigin)
 	}
 	g := func(path string, c *http.Cookie) requestResult { return do(t, h, "GET", path, nil, c, "") }
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}}, owner)
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{mu.ID}}, owner)
 	want(t, r, 201)
 	id := read[map[string]string](t, r)["id"]
 	route := "/api/v1/chats/" + id
@@ -240,12 +234,9 @@ func TestSafetyPreservesPreferencesAndHoldsScheduledPollCall(t *testing.T) {
 	}
 	due := time.Now().Add(time.Hour)
 	ds := []ScheduledMessage{{ClientID: "blocked-schedule-a01", Body: "private draft one", DueAt: due.UnixMilli()}, {ClientID: "blocked-schedule-b01", Body: "private draft two", DueAt: due.UnixMilli()}}
-	want(t, p(route+"/scheduled", ds[0], owner), 201)
-	want(t, p(route+"/scheduled", ds[1], member), 201)
-	poll := map[string]any{"clientId": "blocked-poll-001001", "question": "Before block", "options": []string{"A", "B"}}
-	r = p(route+"/polls", poll, owner)
-	want(t, r, 201)
-	mid := read[map[string]int64](t, r)["messageId"]
+	legacyFixtureSchedule(t, a, h, route, owner, ds[0], "blocked")
+	legacyFixtureSchedule(t, a, h, route, member, ds[1], "blocked")
+	mid := legacyFixturePoll(t, a, h, route, owner, "blocked-poll-001001", "Before block", []string{"A", "B"})
 	call := p(route+"/call", map[string]string{"client": callTestClientA, "mode": "audio"}, owner)
 	want(t, call, 201)
 	room := read[callRoomView](t, call)
@@ -258,10 +249,10 @@ func TestSafetyPreservesPreferencesAndHoldsScheduledPollCall(t *testing.T) {
 		if len(rows) != 1 || rows[0].Status != "blocked" || rows[0].Body != ds[i].Body {
 			t.Fatal("held draft or privacy", rows)
 		}
-		want(t, p(route+"/scheduled", ScheduledMessage{ClientID: fmt.Sprintf("blocked-new-schedule-%d", i), Body: "never send", DueAt: due.UnixMilli()}, c), 403)
+		want(t, p(route+"/scheduled", ScheduledMessage{ClientID: fmt.Sprintf("blocked-new-schedule-%d", i), Body: "never send", DueAt: due.UnixMilli()}, c), 409)
 		want(t, p(route+"/call", map[string]string{"client": callTestClientA, "mode": "audio"}, c), 403)
 		want(t, p(fmt.Sprintf("%s/polls/%d/action", route, mid), map[string]any{"action": "vote", "choice": 1}, c), 403)
-		want(t, p(route+"/polls", map[string]any{"clientId": fmt.Sprintf("blocked-new-poll-%03d", i), "question": "Never", "options": []string{"A", "B"}}, c), 403)
+		want(t, p(route+"/polls", map[string]any{"clientId": fmt.Sprintf("blocked-new-poll-%03d", i), "question": "Never", "options": []string{"A", "B"}}, c), 409)
 	}
 	r = p("/api/v1/calls/poll", map[string]any{"client": callTestClientB, "after": 0}, member)
 	want(t, r, 200)
@@ -290,11 +281,11 @@ func TestSafetyPreservesPreferencesAndHoldsScheduledPollCall(t *testing.T) {
 func TestRestoreDryRunHoldsScheduledDrafts(t *testing.T) {
 	a, h, owner, _, _, mu := adminFixture(t)
 	p := func(path string, data any) requestResult { return do(t, h, "POST", path, data, owner, testOrigin) }
-	r := p("/api/v1/chats", chatInput{Kind: "direct", Members: []string{mu.ID}})
+	r := p("/api/v1/chats", chatInput{Encrypted: true, Kind: "direct", Members: []string{mu.ID}})
 	want(t, r, 201)
 	id := read[map[string]string](t, r)["id"]
 	due := time.Now().Add(time.Hour)
-	want(t, p("/api/v1/chats/"+id+"/scheduled", ScheduledMessage{ClientID: "restore-schedule-0001", Body: "private planned draft", DueAt: due.UnixMilli()}), 201)
+	legacyFixtureSchedule(t, a, h, "/api/v1/chats/"+id, owner, ScheduledMessage{ClientID: "restore-schedule-0001", Body: "private planned draft", DueAt: due.UnixMilli()}, "queued")
 	snapshot := filepath.Join(t.TempDir(), "restore-hold.sqlite")
 	ctx := context.Background()
 	if e := Snapshot(ctx, dbPath(a.cfg.DataDir), snapshot); e != nil {
