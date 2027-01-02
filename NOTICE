@@ -4,3 +4,5 @@ Go and JavaScript dependency license texts are available with their pinned
 upstream source packages; see go.mod, go.sum and web/package-lock.json.
 The @noble/hashes SHA-256 implementation is distributed under the MIT license;
 its copyright and license text are preserved in licenses/Noble-hashes-MIT.txt.
+QR generation uses qrcode.react / QR Code Generator (ISC / MIT); local decoding
+uses jsQR (Apache-2.0). Their original license notices are preserved under licenses/.

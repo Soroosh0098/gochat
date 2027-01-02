@@ -3172,3 +3172,12 @@ svg {
 .session-row>div{display:grid;gap:.25rem;min-width:0;}
 .session-row small{color:var(--muted);font-size:.77rem;}
 .session-row .session-current{color:var(--accent);font-weight:600;}
+
+/* Public verification QR is generated and decoded locally. */
+.device-qr-code { width: fit-content; max-width: 100%; padding: 6px; background: white; border-radius: 12px; margin-inline: auto; }
+.device-qr-code svg { display: block; max-width: 100%; height: auto; }
+.qr-video { width: 100%; max-height: 240px; object-fit: contain; border-radius: 10px; background: #101010; }
+.qr-video[hidden] { display: none; }
+.qr-photo-label { cursor: pointer; display: inline-flex; position: relative; align-items: center; }
+.qr-photo-label input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.qr-photo-label:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }

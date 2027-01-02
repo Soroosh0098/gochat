@@ -324,11 +324,10 @@ export function isTrusted(d: Device, local: LocalDevice | null, pins: Pins, allo
 export function independentlyVerified(d:Device,local:LocalDevice|null,pins:Pins){
   return isTrusted(d,local,pins,false);
 }
-// First-contact trust is provisional, not verified. Only an account's first
-// and sole historically known active device is auto-pinned, with no prior
-// peer pins (including deleted/blocked/legacy rows). Later key IDs and changed
-// fingerprints always need an independent comparison. Transactional add
-// prevents concurrent tabs or roster refreshes from overwriting prior trust.
+// First-contact trust is provisional, not verified. Pin an unseen peer's
+// entire initial active roster in a single transaction. Once any pin exists
+// (including legacy or blocked pins), new device IDs and changed fingerprints
+// require independent confirmation. Never auto-trust our own other devices.
 export async function trustFirstContacts(account:string,local:LocalDevice|null,d:Directory):Promise<Pins>{
   if(!d.firstContact||!local||local.ownerId!==account)return readPins(account);
   const members=new Set(d.members.map(m=>m.id));
@@ -338,10 +337,9 @@ export async function trustFirstContacts(account:string,local:LocalDevice|null,d
     !members.has(account)||d.members.length<2||d.members.some(m=>!validAccountId(m.id))||
     d.devices.some(k=>!validDeviceId(k.id)||!validAccountId(k.userId)||!(/^[a-f0-9]{64}$/.test(normalizeFingerprint(k.fingerprint)))||
       (k.active&&(!members.has(k.userId)||k.revokedAt!==0))))return readPins(account);
-  const candidates=d.members.filter(m=>m.id!==account).flatMap(m=>{
-    const historical=d.devices.filter(k=>k.userId===m.id);
-    return historical.length===1&&historical[0].active?[historical[0]]:[];
-  });
+  const candidates=d.members.filter(m=>m.id!==account).map(m=>({
+    userId:m.id, devices:d.devices.filter(k=>k.userId===m.id&&k.active),
+  }));
   const db=await dbOpen();
   try{
     await new Promise<void>((resolve,reject)=>{
@@ -350,8 +348,10 @@ export async function trustFirstContacts(account:string,local:LocalDevice|null,d
       get.onsuccess=()=>{
         const rows=get.result as {deviceId:string;peerUserId?:string}[];
         for(const candidate of candidates){
-          if(rows.some(r=>!r.peerUserId||r.deviceId===candidate.id||r.peerUserId===candidate.userId))continue;
-          s.add({userId:account,deviceId:candidate.id,peerUserId:candidate.userId,fingerprint:candidate.fingerprint,mode:"first-contact"});
+          if(rows.some(r=>!r.peerUserId||r.peerUserId===candidate.userId||candidate.devices.some(k=>k.id===r.deviceId)))continue;
+          for(const device of candidate.devices){
+            s.add({userId:account,deviceId:device.id,peerUserId:device.userId,fingerprint:device.fingerprint,mode:"first-contact"});
+          }
         }
       };
       tx.oncomplete=()=>resolve();

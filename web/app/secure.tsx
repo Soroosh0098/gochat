@@ -1,4 +1,5 @@
 "use client";
+import { MyDeviceQR, DeviceQRScanner } from "./device-qr";
 import { ResumableDownload } from "./download";
 import { downloadRecovery, strongRecoveryPassphrase } from "./key-recovery";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -71,11 +72,17 @@ const labels = {
     verifyConfirmed: "I compared the fingerprint with the person's actual device through an independent trusted channel.",
 
     chatTitle: "Verify chat devices",
-    desc: "Start messaging with the first device seen for each recipient in new default encrypted chats. For stronger identity assurance, compare fingerprints independently. A new or changed key must be verified before sending.",
+    desc: "New default encrypted chats work automatically with a contact’s first-seen devices. Verification is optional unless a device changes, is added later, or you use strict verification. Scan a trusted QR code or compare fingerprints.",
     firstContact: "First contact · identity not verified",
     own: "My devices",
     roster: "Chat recipient devices",
     setup: "Create keys on this device",
+    quickSetup: "Enable encrypted messaging",
+    quickSetupHint: "Confirm your account password once to enable encrypted messaging on this browser. Your password and private keys are never shared with contacts.",
+    setupAdvanced: "Advanced device and recovery options",
+    otherOwnHint: "Your account has another active browser or device. Verify it from that device, or remove it if you no longer use it. This prevents a new device from silently receiving your messages.",
+    manageOwn: "Manage my devices",
+    missingHint: "Ask these contacts to open GoChat and sign in or enable encrypted messaging. No message is sent unencrypted while waiting.",
     register: "Register this device",
     label: "Device name",
     password: "Confirm account password",
@@ -158,11 +165,17 @@ const labels = {
     verifyConfirmed: "اثرانگشت را با دستگاه واقعی طرف مقابل از راهی مستقل و مورد اعتماد مقایسه کردم.",
 
     chatTitle: "تأیید دستگاه‌های گفتگو",
-    desc: "در گفت‌وگوهای رمزنگاری‌شدهٔ جدید، اولین دستگاه هر مخاطب به‌صورت موقت پذیرفته می‌شود. برای اطمینان از هویت، اثرانگشت را از راهی مستقل تطبیق دهید. کلید تازه یا تغییرکرده باید تأیید شود.",
+    desc: "در گفتگوهای رمزنگاری‌شدهٔ جدید، دستگاه‌های اولیهٔ مخاطب موقتاً پذیرفته می‌شوند. تأیید هویت اختیاری است مگر دستگاه جدید یا تغییریافته باشد یا حالت تأیید سخت‌گیرانه فعال باشد. کد QR مورد اعتماد را اسکن کنید یا اثرانگشت را تطبیق دهید.",
     firstContact: "اولین ارتباط · هویت تأیید نشده",
     own: "دستگاه‌های من",
     roster: "دستگاه‌های گیرنده",
     setup: "ساخت کلید در این دستگاه",
+    quickSetup: "فعال‌سازی پیام‌رسانی رمز‌شده",
+    quickSetupHint: "برای فعال‌کردن پیام‌رسانی رمز‌شده در این مرورگر، رمز حساب را یک بار تأیید کنید. رمز و کلیدهای خصوصی با مخاطبان به اشتراک گذاشته نمی‌شوند.",
+    setupAdvanced: "تنظیمات پیشرفته دستگاه و بازیابی",
+    otherOwnHint: "حساب شما یک مرورگر یا دستگاه فعال دیگر دارد. آن را از همان دستگاه تأیید کنید یا اگر دیگر استفاده نمی‌کنید، حذف کنید تا هیچ دستگاه جدیدی بی‌اجازه پیام‌ها را دریافت نکند.",
+    manageOwn: "مدیریت دستگاه‌های من",
+    missingHint: "از این مخاطبان بخواهید وارد گوچت شوند یا پیام‌رسانی رمز‌شده را فعال کنند. در زمان انتظار پیام بدون رمزنگاری ارسال نمی‌شود.",
     register: "ثبت این دستگاه",
     label: "نام دستگاه",
     password: "تأیید رمز عبور حساب",
@@ -418,11 +431,13 @@ export function CryptoPanel({
   crypto,
   chat,
   onClose,
+  onManageOwn,
 }: {
   lang: Lang;
   crypto: CryptoState;
   chat: boolean;
   onClose: () => void;
+  onManageOwn?: () => void;
 }) {
   const t = (k: Key) => labels[lang][k],
     [label, setLabel] = useState("Browser"),
@@ -445,6 +460,7 @@ export function CryptoPanel({
     return () => window.removeEventListener("keydown", esc);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const devices = chat ? crypto.directory?.devices || [] : crypto.own;
+  const needsOwn = chat && crypto.local && devices.some(d=>d.active&&d.userId===crypto.local?.ownerId&&d.id!==crypto.local?.id&&!isTrusted(d,crypto.local,crypto.pins,!!crypto.directory?.firstContact));
   const missing = chat
     ? crypto.directory?.members.filter(
         (m) => !devices.some((d) => d.active && d.userId === m.id),
@@ -487,6 +503,8 @@ export function CryptoPanel({
           )}
           {(!crypto.local || !ownCurrent || !ownCurrent.active) && (
             <div className="admin-card">
+              {chat&&<p className="muted">{t("quickSetupHint")}</p>}
+              <details open={!chat?true:undefined}><summary>{t("setupAdvanced")}</summary>
               {!crypto.local ? (
                 <label>
                   {t("label")}
@@ -505,6 +523,7 @@ export function CryptoPanel({
                   {backupPassword&&password===backupPassword&&<small role="alert">{t("recoverySeparate")}</small>}
                 </>}
               </>}
+              </details>
               <label>{t("password")}<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={256}/></label>
               <button
                 className="primary"
@@ -513,7 +532,7 @@ export function CryptoPanel({
                   const recovery=generatesNew&&backupOptIn?backupPassword:undefined;
                   if (crypto.local && ownCurrent && !ownCurrent.active) {
                     if (window.confirm(t("confirmReset"))) await crypto.replace(label,password,recovery);
-                  } else await crypto.setup(label,password,recovery);
+                  } else if(await crypto.setup(label,password,recovery)&&chat)onClose();
                   setPassword("");setBackupPassword("");setBackupRepeat("");setBackupOptIn(false);
                 }}
               >
@@ -524,7 +543,7 @@ export function CryptoPanel({
                 )}{" "}
                 {t(
                   !crypto.local
-                    ? "setup"
+                    ? (chat?"quickSetup":"setup")
                     : ownCurrent && !ownCurrent.active
                       ? "reset"
                       : "register",
@@ -568,6 +587,7 @@ export function CryptoPanel({
                 )}{" "}
                 {t(copied === crypto.local.id ? "copied" : "copy")}
               </button>
+              {ownCurrent?.active&&<MyDeviceQR local={crypto.local} lang={lang}/>}
               {!chat&&(crypto.local.recovery&&ownCurrent?.active?<><p className="muted">{t("recoveryExportHint")}</p><button type="button" className="secondary" onClick={()=>downloadRecovery(crypto.local!.recovery!,crypto.local!.id)}><Download size={18}/>{t("recoveryExport")}</button></>:<p className="muted">{t(crypto.local.recovery?"recoveryPending":"recoveryUnavailable")}</p>)}
             </div>
           )}
@@ -582,8 +602,10 @@ export function CryptoPanel({
             <div className="error">
               <AlertTriangleFallback />
               {t("missing")}: {missing.map((x) => x.name).join("، ")}
+              <p>{t("missingHint")}</p>
             </div>
           )}
+          {needsOwn&&<div className="admin-card"><p className="muted">{t("otherOwnHint")}</p>{onManageOwn&&<button type="button" className="secondary" onClick={onManageOwn}>{t("manageOwn")}</button>}</div>}
           {!devices.length && <p className="muted">{t("empty")}</p>}
           {devices.map((d) => {
             const verified = independentlyVerified(d, crypto.local, crypto.pins),
@@ -668,12 +690,13 @@ export function CryptoPanel({
                     }}
                   >
                     <p className="muted">{t("verifyHint")}</p>
+                    <DeviceQRScanner key={d.id+":"+d.fingerprint} device={d} lang={lang} onMatch={fp=>{setPhrase(fp);setIndependent(false);}}/>
                     <label>
                       {t("verifyInput")}
                       <input
                         dir="ltr"
                         value={phrase}
-                        onChange={(e) => setPhrase(e.target.value)}
+                        onChange={(e) => {setPhrase(e.target.value);setIndependent(false);}}
                         required
                       />
                     </label>

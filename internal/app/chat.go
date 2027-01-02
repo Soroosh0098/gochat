@@ -286,7 +286,35 @@ func (a *App) createChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 		key = k
 		title = ""
 		var existing string
-		err = tx.QueryRow("SELECT id FROM conversations WHERE direct_key=?", k).Scan(&existing)
+		if v.Encrypted {
+			// Use a legacy direct room only when its policy matches. A request
+			// for first-contact mode must not reopen an old strict room, and a
+			// request for strict verification must never silently downgrade.
+			// Preserve each old room and its messages; the alternate gets its
+			// own unique direct key.
+			var existingFirst bool
+			err = tx.QueryRow("SELECT id, EXISTS(SELECT 1 FROM conversation_first_contact WHERE conversation_id=conversations.id) FROM conversations WHERE direct_key=?", k).Scan(&existing, &existingFirst)
+			if err == nil && existingFirst != firstContact {
+				prefix := "e2ee-strict:"
+				if firstContact {
+					prefix = "e2ee-first:"
+				}
+				k = prefix + strings.Join(ids, ":")
+				key = k
+				err = tx.QueryRow("SELECT id FROM conversations WHERE direct_key=?", k).Scan(&existing)
+			}
+			// If the original room was deleted, prefer an existing alternate
+			// rather than accidentally creating a duplicate of that policy.
+			if checkRow(err) && k == "e2ee:"+strings.Join(ids, ":") {
+				prefix := "e2ee-strict:"
+				if firstContact {
+					prefix = "e2ee-first:"
+				}
+				err = tx.QueryRow("SELECT id FROM conversations WHERE direct_key=?", prefix+strings.Join(ids, ":")).Scan(&existing)
+			}
+		} else {
+			err = tx.QueryRow("SELECT id FROM conversations WHERE direct_key=?", k).Scan(&existing)
+		}
 		if err == nil {
 			if _, err = tx.Exec("UPDATE conversation_clears SET hidden=0 WHERE conversation_id=? AND user_id=?", existing, u.ID); err != nil {
 				a.internal(w, err)

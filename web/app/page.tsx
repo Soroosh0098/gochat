@@ -163,7 +163,7 @@ const words = {
     unreadDivider: "Unread messages",
     encryptedChat: "End-to-end encrypted (preview)",
     encryptedHint:
-      "Encrypted by default. First-contact devices are accepted provisionally; compare fingerprints for verified identity. Existing messages are not migrated.",
+      "Encrypted by default. First contact is automatic; verify identity optionally in Security. Existing messages are not migrated.",
     plainWarning:"Unencrypted messages are readable by the server.",
     plainChatHint:"Unencrypted conversation · the server can read messages",
     plainStartSecure:"Start encrypted chat",
@@ -172,6 +172,9 @@ const words = {
     securityMissing:"Waiting for recipients to set up encryption",
     securityNeedsVerify:"New or changed device · verify identity before sending",
     securityProvisional:"Encrypted · identity not independently verified",
+    securityDetails:"Security",
+    securityLegacy:"Use automatic first-contact chat",
+    securityLegacyHint:"Starts a separate encrypted conversation with automatic first-contact trust. The old chat and its verification policy remain unchanged.",
     securityReady:"Encrypted · verified devices",
     identityAdvanced:"Advanced identity verification",
     identityMode:"Identity verification",
@@ -418,6 +421,9 @@ const words = {
     securityMissing:"در انتظار راه‌اندازی رمزنگاری گیرندگان",
     securityNeedsVerify:"دستگاه جدید یا تغییرکرده · پیش از ارسال هویت را تأیید کنید",
     securityProvisional:"رمزنگاری‌شده · هویت به‌طور مستقل تأیید نشده",
+    securityDetails:"امنیت",
+    securityLegacy:"گفتگوی رمز‌شده با ارتباط اولیهٔ خودکار",
+    securityLegacyHint:"گفتگوی جداگانه با اعتماد اولیهٔ خودکار ایجاد می‌شود؛ گفتگوی قبلی و سیاست تأیید آن تغییر نمی‌کند.",
     securityReady:"رمزنگاری‌شده · دستگاه‌های تأییدشده",
     identityAdvanced:"تأیید هویت پیشرفته",
     identityMode:"تأیید هویت",
@@ -983,7 +989,8 @@ export default function Home() {
     secureDevices.some(d=>!isTrusted(d,deviceCrypto.local,deviceCrypto.pins,secureDirectory.firstContact))?"securityNeedsVerify":
     secureDevices.some(d=>!independentlyVerified(d,deviceCrypto.local,deviceCrypto.pins))?"securityProvisional":"securityReady";
   async function startEncryptedChat(){
-    if(!user||!active||activeSecure||!secureContext)return;
+    if(!user||!active||!secureContext||(activeSecure&&(active.kind!=="direct"||!secureDirectory||secureDirectory.firstContact)))return;
+    if(activeSecure&&!window.confirm(t("securityLegacyHint")))return;
     const source=active.id,gen=generation.current;
     setError("");setActBusy(true);
     try{
@@ -2860,8 +2867,9 @@ export default function Home() {
                   className="text-button"
                   onClick={() => setCryptoPanel("chat")}
                 >
-                  {t(secureStatus==="securitySetup"?"securitySetup":"verifyDevices")}
+                  {t(secureStatus==="securitySetup"?"securitySetup":secureStatus==="securityNeedsVerify"?"verifyDevices":"securityDetails")}
                 </button>
+                {secureStatus==="securityNeedsVerify"&&active.kind==="direct"&&!active.directRestricted&&secureDirectory&&!secureDirectory.firstContact&&<button type="button" className="text-button" disabled={actBusy} title={t("securityLegacyHint")} onClick={()=>void startEncryptedChat()}>{t("securityLegacy")}</button>}
               </div>
             )}
             {!activeSecure&&<div className="secure-banner"><ShieldAlert size={15}/><span>{t("plainChatHint")}</span>{secureContext&&!active.directRestricted&&<button type="button" className="text-button" disabled={actBusy} onClick={()=>void startEncryptedChat()}>{t("plainStartSecure")}</button>}</div>}
@@ -3405,10 +3413,12 @@ export default function Home() {
       )}
       {cryptoPanel && user && (
         <CryptoPanel
+          key={cryptoPanel}
           lang={lang}
           crypto={deviceCrypto}
           chat={cryptoPanel === "chat"}
           onClose={() => setCryptoPanel(null)}
+          onManageOwn={() => setCryptoPanel("own")}
         />
       )}
       {adminOpen && user?.role === "owner" && (

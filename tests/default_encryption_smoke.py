@@ -118,6 +118,8 @@ with sync_playwright() as pw:
     d.get_by_role("button",name="Create keys on this device").click()
     expect(d.locator("[data-current-fingerprint]")).to_be_visible(timeout=15000)
     fp=d.locator("[data-current-fingerprint]").inner_text()
+    d.get_by_role("button",name="Show my QR code").click()
+    qr = d.locator(".device-qr-code").screenshot()
     d.get_by_role("button",name="Close",exact=True).click()
     extra=next(x for x in identity(r) if x["id"]!=q_device)
     row(p,"First Peer",True).click()
@@ -131,14 +133,49 @@ with sync_playwright() as pw:
     expect(old.locator(".admin-badge")).to_have_text("First contact · identity not verified")
     extra_card=verify.locator(".crypto-device").filter(has_text="Second Browser")
     expect(extra_card.locator(".admin-badge")).to_have_text("Not verified")
+    old.get_by_role("button",name="Verify fingerprint").click()
+    old.get_by_label("Read QR from a photo").set_input_files({"name":"wrong-device.png","mimeType":"image/png","buffer":qr})
+    expect(old.get_by_role("status")).to_have_text("This QR does not match the selected device and server.",timeout=10000)
+    expect(old.get_by_label("Fingerprint confirmed independently")).to_have_value("")
+    expect(old.get_by_role("button",name="Verify fingerprint").last).to_be_disabled()
     extra_card.get_by_role("button",name="Verify fingerprint").click()
-    extra_card.get_by_label("Fingerprint confirmed independently").fill(fp)
+    # A photo of the actual other device's public QR is processed locally;
+    # even matching QR cannot verify until independently confirmed.
+    extra_card.get_by_label("Read QR from a photo").set_input_files({"name":"peer.png","mimeType":"image/png","buffer":qr})
+    expect(extra_card.get_by_label("Fingerprint confirmed independently")).to_have_value(re.sub(r"\s", "", fp),timeout=10000)
+    expect(extra_card.get_by_role("button",name="Verify fingerprint").last).to_be_disabled()
     extra_card.get_by_label("I compared the fingerprint with the person's actual device through an independent trusted channel.").check()
     extra_card.get_by_role("button",name="Verify fingerprint").last.click()
     expect(extra_card.locator(".admin-badge")).to_have_text("Verified",timeout=10000)
     verify.get_by_role("button",name="Close",exact=True).click()
     send(p,"Authorized additional device")
     expect(secure_body(q,"Authorized additional device")).to_be_visible(timeout=20000)
+    # A truly unseen contact with multiple already active devices must not
+    # force manual verification to start messaging. Both recipients decrypt.
+    fresh_context=browser.new_context();fresh=fresh_context.new_page()
+    setup(fresh,"freshpeer","Fresh Peer",post(p,"invites",{},201)["token"])
+    new_id=post(fresh,"chats",{"kind":"direct","members":[account(q)]},201)["id"]
+    row(fresh,"First Peer",True).click()
+    expect(fresh.get_by_text("Encrypted · identity not independently verified")).to_be_visible(timeout=15000)
+    fresh_marker="First contact two active devices"
+    send(fresh,fresh_marker)
+    q.get_by_role("button",name="Back",exact=True).click()
+    row(q,"Fresh Peer",True).click();row(r,"Fresh Peer",True).click()
+    expect(secure_body(q,fresh_marker)).to_be_visible(timeout=20000)
+    expect(secure_body(r,fresh_marker)).to_be_visible(timeout=20000)
+    assert len(api(fresh,f"chats/{new_id}/messages"))==1
+    # Existing direct created under strict policy still opens its own room.
+    # The explicit action creates a separate automatic one, retaining old policy.
+    strict_direct=post(fresh,"chats",{"kind":"direct","members":[account(p)],"encrypted":True},201)["id"]
+    row(fresh,"First Owner",True).click()
+    expect(fresh.get_by_text("New or changed device · verify identity before sending")).to_be_visible(timeout=15000)
+    fresh.once("dialog",lambda d:d.accept())
+    fresh.get_by_role("button",name="Use automatic first-contact chat").click()
+    expect(fresh.get_by_text("Encrypted · identity not independently verified")).to_be_visible(timeout=15000)
+    assert not api(fresh,f"chats/{strict_direct}/devices")["firstContact"]
+    new_auto=post(fresh,"chats",{"kind":"direct","members":[account(p)]})["id"]
+    assert new_auto!=strict_direct and api(fresh,f"chats/{new_auto}/devices")["firstContact"]
+    row(p,"First Peer",True).click()
     # Changed key material under a previously pinned ID must not be re-pinned.
     devices=api(p,f"chats/{chat}/devices")["devices"]
     alternate=next(x for x in devices if x["id"]==extra["id"])["signing"]
@@ -196,6 +233,23 @@ with sync_playwright() as pw:
     expect(p.get_by_text("Encrypted · identity not independently verified",exact=True)).to_be_visible(timeout=15000)
     send(p,"Late peer joined successfully")
     expect(secure_body(f,"Late peer joined successfully")).to_be_visible(timeout=20000)
+    # Existing signed-in, never-enrolled browser can enable encryption with
+    # one password confirmation directly from the chat instead of settings.
+    c6=browser.new_context()
+    registered=c6.request.post(URL+"/api/v1/register",data={"username":"quickpeer","name":"Quick Peer","password":PW,"token":post(p,"invites",{},201)["token"]},headers=headers)
+    assert registered.ok
+    post(p,"chats",{"kind":"direct","members":[registered.json()["id"]]},201)
+    quick=c6.new_page();quick.goto(URL);row(quick,"First Owner",True).click()
+    quick.get_by_role("button",name="Set up encryption on this device").click()
+    quick_dialog=quick.get_by_role("dialog",name="Verify chat devices")
+    expect(quick_dialog.get_by_label("Device name")).not_to_be_visible()
+    quick_dialog.get_by_label("Confirm account password").fill(PW)
+    quick_dialog.get_by_role("button",name="Enable encrypted messaging").click()
+    expect(quick_dialog).not_to_be_visible(timeout=15000)
+    expect(quick.get_by_text("Encrypted · identity not independently verified")).to_be_visible(timeout=15000)
+    send(quick,"Quick setup encrypted message")
+    row(p,"Quick Peer",True).click()
+    expect(secure_body(p,"Quick setup encrypted message")).to_be_visible(timeout=20000)
     assert not errors,errors
     browser.close()
-    print("PASS: automatic first device + default encrypted direct/group; provisional vs strict trust; real encrypted cross-profile messages; legacy history; new/changed key refusal.")
+    print("PASS: automatic first device and quick setup; fresh multi-device roster; separate strict/default direct; local matching and wrong-device QR; cross-profile ciphertext; later/changed/forgotten key refusal.")

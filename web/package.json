@@ -1,6 +1,6 @@
 {
   "name": "gochat-web",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -13,8 +13,10 @@
     "@fontsource-variable/vazirmatn": "^6.0.2",
     "@noble/hashes": "2.0.1",
     "jose": "6.3.1",
+    "jsqr": "1.4.0",
     "lucide-react": "^0.468.0",
     "next": "16.5.3",
+    "qrcode.react": "4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

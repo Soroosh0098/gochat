@@ -2,11 +2,11 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v1.8.0).** Core messaging, default encrypted new conversations and seventeen multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v1.8.1).** Core messaging, default encrypted new conversations and seventeen multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Download and install
 
-**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.8.0)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
+**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.8.1)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
 
 GoChat installs from a single Linux executable, with SQLite and the complete frontend embedded. No Docker, external database, package manager or Internet connection is required on the destination server. HTTPS is supported but optional on trusted private networks.
 
@@ -184,17 +184,25 @@ explicit password confirmation. Advanced sign-in options permit deferring
 automatic key creation to use the optional local encrypted recovery mechanism.
 
 New direct/group conversations default to encryption. In the default new-room
-mode, a peer's first and only historically known active device may be pinned
+mode, a previously unseen peer's initial active device roster may be pinned together
 provisionally for convenient first contact. The app always labels this identity
 as **not independently verified**: a compromised directory/server at first
 contact could substitute a key. Each pin binds the account, device ID and exact
 fingerprint; it is stored locally, not inferred from the server at each send.
-An additional, changed, revoked/replacement device or previously forgotten
+After initial contact, an additional, changed, revoked/replacement device or previously forgotten
 verification requires independent fingerprint confirmation; missing active
 devices block sending. There is no plaintext fallback. Compare fingerprints
 through a trusted independent channel for strong identity assurance. The
 advanced new-chat option requires independent verification of every recipient
 from the start; existing strict encrypted conversations retain their policy.
+If an earlier strict direct chat blocks a first message, **Use automatic
+first-contact chat** opens a separately keyed chat only after confirmation;
+old messages and strict policy are unchanged. Existing browser sessions
+without keys can use one password-confirmed **Enable encrypted messaging** action.
+Use Security to optionally show your own public QR code, scan the recipient's
+trusted QR using the camera or a local photo, and explicitly confirm independent
+comparison. QR parsing and generation happen on-device; the QR binds server
+origin, account, device and fingerprint (no password or private keys).
 
 Ordinary conversations and prior server-readable messages are not migrated,
 rewritten, or advertised as encrypted. The ordinary-chat banner offers
@@ -281,16 +289,16 @@ card/board controls. Mobile chat height follows the visual viewport.
 ## Completely offline Linux installation (v0.6.2)
 
 Download or transfer the **single executable** for your server's architecture
-(`gochat-v1.8.0-linux-amd64.run` for standard 64-bit x86 servers, or
-`gochat-v1.8.0-linux-arm64.run` for ARM64). Verify it against the release's
+(`gochat-v1.8.1-linux-amd64.run` for standard 64-bit x86 servers, or
+`gochat-v1.8.1-linux-arm64.run` for ARM64). Verify it against the release's
 `SHA256SUMS`. There is no Docker, Node.js, Go compiler, external database, package
 manager, mirror, CDN, or Internet requirement on the destination server. SQLite,
 the static frontend, icons, fonts, and installer are built into this executable.
 Linux with systemd is required only for system service installation.
 
 ```sh
-chmod +x gochat-v1.8.0-linux-amd64.run
-sudo ./gochat-v1.8.0-linux-amd64.run install
+chmod +x gochat-v1.8.1-linux-amd64.run
+sudo ./gochat-v1.8.1-linux-amd64.run install
 ```
 
 The installer proposes the detected server IP and port 8080, asks you to
@@ -302,7 +310,7 @@ DNS, Caddy, existing service, or external database is modified.
 For a non-interactive private HTTP installation:
 
 ```sh
-sudo ./gochat-v1.8.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+sudo ./gochat-v1.8.1-linux-amd64.run install --yes --origin http://192.168.1.10:8080
 ```
 
 **HTTPS is optional.** HTTP exposes credentials and messages on the network; use
@@ -318,7 +326,7 @@ No external CA is contacted. Supply a certificate trusted by users' devices;
 valid public certificates and renewal require advance provisioning.
 
 No root or systemd? Run in the foreground with
-`./gochat-v1.8.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
+`./gochat-v1.8.1-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
 You can specify a private LAN address instead. The process prints its setup
 token; the same data directory persists accounts and chats.
 
@@ -496,3 +504,8 @@ See [Extended games and competition](docs/GAMES-EXTENDED.md) for rules and scope
 - Default encrypted new conversations with automatic first-device provisioning and provisional first-contact trust. Existing server-readable history stays intact; explicit trust verification remains necessary for stronger identity assurance and changed devices.
 - Explicit microphone permission, camera-denied voice fallback, bounded ICE reconnection, and an operator-controlled TURN option with time-limited credentials. [See the calls guide](docs/CALLS.md).
 - Dismissible browser notification opt-in after sign-in; generic alerts while GoChat is open.
+
+## GoChat v1.8.1: simple encrypted first contact
+
+- Automatically start encrypted messaging with a previously unseen contact’s initial active devices. Old strict direct chats stay separate, and changes still require verification.
+- A one-password setup for existing sessions and optional local QR-code identity verification (camera or photo), without uploading secrets or downgrading encrypted messages.

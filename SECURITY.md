@@ -22,6 +22,8 @@ protections from limitations; it is not a representation of independent audit.
   cannot retract copies already received. The server sees metadata (members,
   device identifiers, timing, lengths, and delivery status).
 
+- Default first contact provisionally pins a previously unseen peer's initial active roster. Additional or changed devices after first contact, blocked pins, and strict rooms still require independent confirmation. An initial compromised directory can substitute the entire roster; provisional is not verified. Optional locally decoded verification QR binds origin/account/device/fingerprint and requires independent confirmation. No QR image or private key is uploaded for verification.
+
 ## Limitations
 - **No independent external security audit has been performed.** Internal code
   reviews, unit tests, real-browser encryption tests, and dependency checks

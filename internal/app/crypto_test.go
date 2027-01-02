@@ -233,3 +233,31 @@ func TestEncryptedDefaultsAndFirstOnlyEnrollment(t *testing.T) {
 	want(t, p("/api/v1/crypto/devices/"+d3+"/revoke", map[string]any{"confirm": true, "password": "another example password"}, member), 200)
 	enroll("new-after-revocation-01", "another example password", true, member, 409)
 }
+
+func TestDirectIdentityPoliciesRemainSeparate(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		name := "strict-first"
+		if first {
+			name = "automatic-first"
+		}
+		t.Run(name, func(t *testing.T) {
+			_, h, owner, member, ou, mu := adminFixture(t)
+			create := func(c *http.Cookie, peer string, automatic bool, status int) string {
+				r := do(t, h, "POST", "/api/v1/chats", map[string]any{"kind": "direct", "members": []string{peer}, "encrypted": true, "firstContact": automatic}, c, testOrigin)
+				want(t, r, status)
+				return read[map[string]string](t, r)["id"]
+			}
+			policy := func(id string) bool {
+				return read[CryptoDirectory](t, do(t, h, "GET", "/api/v1/chats/"+id+"/devices", nil, owner, "")).FirstContact
+			}
+			a := create(owner, mu.ID, first, 201)
+			b := create(owner, mu.ID, !first, 201)
+			if a == b || policy(a) != first || policy(b) == first {
+				t.Fatal("requested direct silently reused or weakened a different policy")
+			}
+			if create(member, ou.ID, first, 200) != a || create(member, ou.ID, !first, 200) != b {
+				t.Fatal("repeat direct creation duplicated or mixed policy")
+			}
+		})
+	}
+}
