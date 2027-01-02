@@ -133,3 +133,28 @@ CREATE TABLE IF NOT EXISTS game_invitation_messages (
  message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  game_id TEXT NOT NULL UNIQUE REFERENCES game_rooms(id) ON DELETE CASCADE
 );
+
+-- v0.7 durable bounded upload checkpoints, scoped to a current member.
+CREATE TABLE IF NOT EXISTS resumable_uploads (
+ conversation_id TEXT NOT NULL, user_id TEXT NOT NULL, client_id TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('files','encrypted')),
+ digest TEXT NOT NULL CHECK(length(digest)=64),
+ total INTEGER NOT NULL CHECK(total>0 AND total<=16785408),
+ received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=total),
+ expires_at INTEGER NOT NULL,
+ complete INTEGER NOT NULL DEFAULT 0 CHECK(complete IN (0,1)),
+ PRIMARY KEY(conversation_id,user_id,client_id),
+ FOREIGN KEY(conversation_id,user_id) REFERENCES members(conversation_id,user_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS resumable_parts (
+ conversation_id TEXT NOT NULL, user_id TEXT NOT NULL, client_id TEXT NOT NULL,
+ offset INTEGER NOT NULL CHECK(offset>=0), content BLOB NOT NULL CHECK(length(content)>0 AND length(content)<=524288),
+ PRIMARY KEY(conversation_id,user_id,client_id,offset),
+ FOREIGN KEY(conversation_id,user_id,client_id) REFERENCES resumable_uploads(conversation_id,user_id,client_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS resumable_expiry ON resumable_uploads(expires_at);
+CREATE TABLE IF NOT EXISTS member_deliveries (
+ conversation_id TEXT NOT NULL, user_id TEXT NOT NULL, through INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(conversation_id,user_id),
+ FOREIGN KEY(conversation_id,user_id) REFERENCES members(conversation_id,user_id) ON DELETE CASCADE
+);

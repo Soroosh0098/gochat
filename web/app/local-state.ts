@@ -92,3 +92,31 @@ export function clearAllLocal(): Promise<void> {
     }
   });
 }
+
+// Read-modify-write inside a single database transaction. Independent tabs can
+// add or acknowledge messages without overwriting each other's pending queue.
+function changeLocal(id: string, change: (previous: LocalState) => LocalState): Promise<void> {
+  return run(async () => {
+    const db=await open();
+    try {
+      await new Promise<void>((resolve,reject)=>{
+        const tx=db.transaction(STORE,"readwrite"), store=tx.objectStore(STORE), get=store.get(id);
+        get.onsuccess=()=>{store.put(change(get.result || {drafts:{},pending:[]}),id);};
+        get.onerror=()=>reject(get.error);
+        tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+      });
+    } finally {db.close();}
+  });
+}
+export function saveDrafts(id:string, drafts:Record<string,string>) {
+  return changeLocal(id,previous=>({...previous,drafts}));
+}
+export function queueMessage(id:string, item:Pending, drafts:Record<string,string>) {
+  return changeLocal(id,previous=>({drafts,pending:previous.pending.some(p=>p.clientId===item.clientId)?previous.pending:[...previous.pending,item]}));
+}
+export function acknowledgeMessage(id:string,clientId:string) {
+  return changeLocal(id,previous=>({...previous,pending:previous.pending.filter(p=>p.clientId!==clientId)}));
+}
+export function clearPendingChat(id:string,chat:string) {
+  return changeLocal(id,previous=>({...previous,pending:previous.pending.filter(p=>p.chat!==chat)}));
+}

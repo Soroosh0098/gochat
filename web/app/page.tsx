@@ -1,6 +1,7 @@
 "use client";
 import Admin from "./admin";
 import "./presence.css";
+import { cancelResumable } from "./resumable";
 import { useAppVersion, AppVersionPanel, AppVersionLabel } from "./app-version";
 import { GameCenter, GameButton, useGames } from "./games";
 import { GameInviteCard, type GameInvitation } from "./game-invite";
@@ -27,7 +28,10 @@ import {
 } from "./attachments";
 import {
   loadLocal,
-  saveLocal,
+  saveDrafts,
+  queueMessage,
+  acknowledgeMessage,
+  clearPendingChat,
   clearLocal,
   clearAllLocal,
   type Pending,
@@ -86,6 +90,7 @@ type Chat = {
   updatedAt: number;
   unread: number;
   readThrough: number;
+  deliveredThrough: number;
   revision: number;
   lastMessageId: number;
   onlineCount?: number;
@@ -174,7 +179,10 @@ const words = {
     deleted: "Message deleted",
     edited: "edited",
     read: "Read by all recipients",
-    stored: "Saved on server",
+    stored: "Sent · saved on server",
+    delivered: "Delivered to all recipients",
+    retrying: "Waiting to retry automatically",
+    upload_queue_full: "Upload queue is busy. Retrying shortly.",
     actions: "Message actions",
     reactions: "Reactions",
     confirmDelete: "Delete for everyone?",
@@ -357,7 +365,10 @@ const words = {
     deleted: "پیام حذف شده",
     edited: "ویرایش‌شده",
     read: "خوانده‌شده توسط همهٔ گیرندگان",
-    stored: "ثبت‌شده روی سرور",
+    stored: "ارسال‌شده و ثبت‌شده روی سرور",
+    delivered: "تحویل‌شده به همهٔ گیرندگان",
+    retrying: "در انتظار تلاش خودکار",
+    upload_queue_full: "صف بارگذاری مشغول است.",
     actions: "عملیات پیام",
     reactions: "واکنش‌ها",
     confirmDelete: "برای همه حذف شود؟",
@@ -741,16 +752,21 @@ export default function Home() {
     activeUser = useRef<User | null>(null),
     generation = useRef(0),
     lastRead = useRef<Record<string, number>>({}),
+    lastDelivered = useRef<Record<string, number>>({}),
+    retrySchedule = useRef(new Map<string,{attempt:number;at:number}>()),
+    pendingRef = useRef<Pending[]>([]),
+    sendFn = useRef<(p:Pending)=>Promise<void>>(async()=>{}),
     sendBusy = useRef(new Set<string>()),
     storingRef = useRef(new Set<string>()),
     refreshPending = useRef(false);
+  pendingRef.current = pending;
   const active = chats.find((c) => c.id === selected) ||
     (selectedMetadata?.id === selected ? selectedMetadata : undefined);
   const presenceLabel = (c: Chat) => c.onlineCount === undefined ? t("presenceUnknown") :
     c.kind === "group" ? `${c.onlineCount.toLocaleString(lang === "fa" ? "fa-IR" : "en-US")} ${t("presenceOnline")}` :
     t(c.onlineCount > 0 ? "presenceOnline" : "presenceOffline");
   const visiblePending = historyDepth ? [] : pending.filter((p) =>
-    p.chat === selected && !messages.some((m) => m.clientId === p.clientId),
+    p.chat === selected && !messages.some((m) => m.senderId===user?.id && m.clientId === p.clientId),
   ).slice(-100);
   const remainingSlots = 100 - visiblePending.length;
   const visibleMessages = remainingSlots ? messages.slice(-remainingSlots) : [];
@@ -778,7 +794,7 @@ export default function Home() {
     if (current.blocked) return false;
     if (current.userID) {
       if (current.loadedLocal !== current.userID) return false;
-      try { await saveLocal(current.userID, { drafts: current.drafts, pending: current.pending }); }
+      try { await saveDrafts(current.userID, current.drafts); }
       catch { return false; }
     }
     return true;
@@ -812,9 +828,9 @@ export default function Home() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("gochat-theme", theme);
   }, [theme]);
-  const reset = useCallback(() => {
+  const reset = useCallback((keepOutbox = false) => {
     const previous = activeUser.current?.id;
-    if (previous) void clearLocal(previous).catch(() => {});
+    if (previous && !keepOutbox) void clearLocal(previous).catch(() => {});
     for (const controller of uploadControllers.current.values())
       controller.abort();
     uploadControllers.current.clear();
@@ -872,6 +888,8 @@ export default function Home() {
     setConnected(false);
     setError("");
     lastRead.current = {};
+    lastDelivered.current = {};
+    retrySchedule.current.clear();
     sendBusy.current.clear();
     clearingChats.current.clear();
     discardedClients.current.clear();
@@ -916,10 +934,10 @@ export default function Home() {
   useEffect(() => {
     if (!user?.id || loadedLocal !== user.id || localOwner.current !== user.id)
       return;
-    void saveLocal(user.id, { drafts: persistDrafts(drafts), pending }).catch(
+    void saveDrafts(user.id, persistDrafts(drafts)).catch(
       () => setStorageFailed(true),
     );
-  }, [user?.id, loadedLocal, drafts, pending]);
+  }, [user?.id, loadedLocal, drafts]);
   async function toggleNotifications() {
     if (!user) return;
     if (notifyEnabled) {
@@ -978,7 +996,6 @@ export default function Home() {
         onAuth(await api<User>("me"));
       } catch (e) {
         if ((e as Error).message === "unauthorized") {
-          void clearAllLocal().catch(() => {});
           setScreen("login");
         } else throw e;
       }
@@ -989,6 +1006,7 @@ export default function Home() {
   useEffect(() => {
     void boot();
   }, [boot]);
+  useEffect(()=>{ if(screen!=="error")return;const retry=()=>void boot();window.addEventListener("online",retry);return()=>window.removeEventListener("online",retry);},[screen,boot]);
   async function submitAuth(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -1085,7 +1103,7 @@ export default function Home() {
       }
     } catch (e) {
       if (gen === generation.current && (e as Error).message === "unauthorized")
-        reset();
+        reset(true);
       else if (gen === generation.current && requestId === chatRefreshSeq.current) clearPresence();
     }
   }, [reset, clearPresence]);
@@ -1123,7 +1141,7 @@ export default function Home() {
       const revision = serverRevisions.current[id] || 0;
       const latest = serverLatest.current[id] || 0;
       if (!navigate && syncedRevision.current[id] === revision &&
-          (before !== undefined || (syncedLatest.current[id] === latest &&
+          (before !== undefined || (syncedLatest.current[id] === latest && (lastDelivered.current[id] || 0) >= latest &&
             (document.visibilityState !== "visible" || (lastRead.current[id] || 0) >= latest)))) return;
       if (messageRequest.current && !navigate) return;
       messageRequest.current?.abort();
@@ -1148,6 +1166,10 @@ export default function Home() {
         setHasOlder(next.length === 100);
         setMessages(next);
         const max = next.at(-1)?.id || 0;
+        if (before === undefined && max > (lastDelivered.current[id] || 0)) {
+          lastDelivered.current[id] = max;
+          void api("chats/"+encodeURIComponent(id)+"/delivered", {through:max}).catch(()=>{ delete lastDelivered.current[id]; });
+        }
         if (
           before === undefined && max > (lastRead.current[id] || 0) &&
           document.visibilityState === "visible"
@@ -1165,7 +1187,7 @@ export default function Home() {
       } catch (e) {
         if (gen !== generation.current || epoch !== messageEpoch.current || controller.signal.aborted)
           return;
-        if ((e as Error).message === "unauthorized") reset();
+        if ((e as Error).message === "unauthorized") reset(true);
         else if (selectedRef.current === id) {
           if ((e as Error).message === "not_found") {
             selectedRef.current = "";
@@ -1244,6 +1266,12 @@ export default function Home() {
       };
     };
     connect();
+    const reconnect = () => {
+      if (closed) return;
+      if (!socket || socket.readyState === WebSocket.CLOSED) { clearTimeout(timer); connect(); }
+      void sync();
+    };
+    window.addEventListener("online",reconnect);
     const onVisible = () => {
       if (document.visibilityState === "visible") void sync();
     };
@@ -1255,6 +1283,7 @@ export default function Home() {
       clearTimeout(presenceTimer);
       clearInterval(poll);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online",reconnect);
       socket?.close();
     };
   }, [user, refreshChats, fetchMessages, refreshPresence]);
@@ -1317,6 +1346,7 @@ export default function Home() {
       await api("chats/"+encodeURIComponent(chat)+"/delete",{scope:chatDeleteScope});
       if(activeUser.current?.id!==owner) return;
       for(const p of pending) if(p.chat===chat) discardedClients.current.add(p.clientId);
+      void clearPendingChat(owner,chat).catch(()=>setStorageFailed(true));
       setPending(v=>v.filter(p=>p.chat!==chat));
       setDrafts(v=>{const next={...v};delete next[chat];return next});
       setPendingErrors(v=>{const next={...v};for(const p of pending) if(p.chat===chat) delete next[p.clientId];return next});
@@ -1363,12 +1393,14 @@ export default function Home() {
     )
       return;
     const gen = generation.current;
+    const owner=activeUser.current?.id;
+    if (!owner || !pendingRef.current.some(p=>p.clientId===item.clientId)) return;
     sendBusy.current.add(item.clientId);
     setSending((v) => [...v, item.clientId]);
     setPendingErrors((v) => ({ ...v, [item.clientId]: "" }));
     const controller = new AbortController();
-    if (item.file || item.encrypted)
-      uploadControllers.current.set(item.clientId, controller);
+    const textTimeout=!item.file&&!item.encrypted ? setTimeout(()=>controller.abort(),30000):undefined;
+    uploadControllers.current.set(item.clientId, controller);
     try {
       const msg = item.encrypted
         ? await uploadEncrypted<Msg>(
@@ -1400,9 +1432,12 @@ export default function Home() {
                 body: item.body,
                 clientId: item.clientId,
                 replyTo: item.replyTo,
-              },
+              }, controller.signal,
             );
       if (gen !== generation.current) return;
+      retrySchedule.current.delete(item.clientId);
+      await acknowledgeMessage(owner,item.clientId).catch(()=>setStorageFailed(true));
+      if(gen !== generation.current) return;
       setPending((v) => v.filter((x) => x.clientId !== item.clientId));
       if (selectedRef.current === item.chat && !historyStack.current.length)
         setMessages((v) =>
@@ -1413,16 +1448,20 @@ export default function Home() {
       void refreshChats();
     } catch (e) {
       if (gen !== generation.current) return;
-      if ((e as Error).message === "unauthorized") reset();
+      if ((e as Error).message === "unauthorized") reset(true);
       else if (["not_found","chat_cleared"].includes((e as Error).message)) {
         discardedClients.current.add(item.clientId);
+        void acknowledgeMessage(owner,item.clientId).catch(()=>setStorageFailed(true));
         setPending(v=>v.filter(x=>x.clientId!==item.clientId));
-      } else
-        setPendingErrors((v) => ({
-          ...v,
-          [item.clientId]: (e as Error).message,
-        }));
+      } else {
+        const code = e instanceof TypeError || (e as Error).name==="AbortError" ? "serverDown" : (e as Error).message;
+        const transient = ["serverDown","server_error","error","try_again","upload_expired","upload_queue_full","upload_offset"].includes(code);
+        const attempt=(retrySchedule.current.get(item.clientId)?.attempt||0)+1;
+        retrySchedule.current.set(item.clientId,{attempt,at:transient ? Date.now()+Math.min(60_000,1000*2**Math.min(attempt,6)) : Infinity});
+        setPendingErrors(v=>({...v,[item.clientId]:code}));
+      }
     } finally {
+      clearTimeout(textTimeout);
       uploadControllers.current.delete(item.clientId);
       sendBusy.current.delete(item.clientId);
       if (gen === generation.current) {
@@ -1519,21 +1558,19 @@ export default function Home() {
     setReplying(null);
     setPickedFile(null);
     const nextDrafts = { ...drafts, [selected]: "" },
-      nextPending = [...pending, item];
+      nextPending = [...pendingRef.current, item];
     setDrafts(nextDrafts);
-    setPending(nextPending);
+    pendingRef.current=nextPending;
+    setPending(v=>[...v,item]);
     const id = user?.id;
     if (id)
-      void saveLocal(id, {
-        drafts: persistDrafts(nextDrafts),
-        pending: nextPending,
-      })
+      void queueMessage(id,item,persistDrafts(nextDrafts))
         .catch(() => setStorageFailed(true))
         .finally(() => {
           storingRef.current.delete(item.clientId);
           if (activeUser.current?.id === id) {
             setStoring((v) => v.filter((x) => x !== item.clientId));
-            if (navigator.onLine) void sendPending(item);
+            // The serial outbox worker picks up this durably queued message.
           }
         });
   }
@@ -1703,21 +1740,31 @@ export default function Home() {
       setActBusy(false);
     }
   }
+  sendFn.current = sendPending;
   useEffect(() => {
-    if (!connected || !loadedLocal || loadedLocal !== user?.id) return;
-    const owner = loadedLocal,
-      queued = [...pending];
-    let cancelled = false;
-    void (async () => {
-      for (const p of queued) {
-        if (cancelled || activeUser.current?.id !== owner) break;
-        if (!sendBusy.current.has(p.clientId)) await sendPending(p);
-      }
-    })();
-    return () => {
-      cancelled = true;
+    if (!loadedLocal || loadedLocal !== user?.id) return;
+    const owner=loadedLocal;
+    let cancelled=false;
+    const pump=()=>{
+      if(cancelled || !navigator.onLine || activeUser.current?.id!==owner || sendBusy.current.size) return;
+      const item=pendingRef.current.find(p=>!storingRef.current.has(p.clientId)&&!clearingChats.current.has(p.chat)&&!discardedClients.current.has(p.clientId)&&(retrySchedule.current.get(p.clientId)?.at||0)<=Date.now());
+      if(item) void sendFn.current(item);
     };
-  }, [connected, loadedLocal]); // Retry after hydration and reconnect, not on every keystroke.
+    const immediate=()=>{for(const r of retrySchedule.current.values()) if(Number.isFinite(r.at)) r.at=0; pump();};
+    const timer=setInterval(pump,1000);
+    window.addEventListener("online",immediate);
+    document.addEventListener("visibilitychange",pump);
+    if(connected) immediate(); else pump();
+    return()=>{cancelled=true;clearInterval(timer);window.removeEventListener("online",immediate);document.removeEventListener("visibilitychange",pump);};
+  }, [connected,loadedLocal,user?.id]);
+  function discardItem(p:Pending) {
+    discardedClients.current.add(p.clientId);
+    retrySchedule.current.delete(p.clientId);
+    const owner=activeUser.current?.id;
+    if(owner) void acknowledgeMessage(owner,p.clientId).catch(()=>setStorageFailed(true));
+    if(p.file||p.encrypted) void cancelResumable(p.chat,p.clientId).catch(()=>{});
+    setPending(v=>v.filter(x=>x.clientId!==p.clientId));
+  }
 
   useEffect(() => {
     if (modal !== "new") return;
@@ -2444,9 +2491,11 @@ export default function Home() {
                             <ClockStamp n={m.createdAt} lang={lang} />
                             {mine &&
                               (active.readThrough >= m.id ? (
-                                <span title={t("read")} aria-label={t("read")}>
+                                <span title={t("read")} aria-label={t("read")} className="delivery-read">
                                   <CheckCheck size={15} />
                                 </span>
+                              ) : active.deliveredThrough >= m.id ? (
+                                <span title={t("delivered")} aria-label={t("delivered")} className="delivery-received"><CheckCheck size={15} /></span>
                               ) : (
                                 <span
                                   title={t("stored")}
@@ -2609,11 +2658,13 @@ export default function Home() {
                             <div className="row wrap-actions">
                               <button
                                 className="retry"
-                                onClick={() => void sendPending(p)}
+                                onClick={() => { retrySchedule.current.delete(p.clientId); if(!sendBusy.current.size) void sendPending(p); }}
                               >
                                 {!connected
                                   ? t("queued")
-                                  : pendingErrors[p.clientId]
+                                  : retrySchedule.current.get(p.clientId)?.at !== Infinity && pendingErrors[p.clientId]
+                                    ? t("retrying")
+                                    : pendingErrors[p.clientId]
                                     ? errorText(pendingErrors[p.clientId]) +
                                       " · " +
                                       t("retry")
@@ -2621,11 +2672,7 @@ export default function Home() {
                               </button>
                               <button
                                 className="small-action"
-                                onClick={() =>
-                                  setPending((v) =>
-                                    v.filter((x) => x.clientId !== p.clientId),
-                                  )
-                                }
+                                onClick={() => discardItem(p)}
                               >
                                 {t("discard")}
                               </button>

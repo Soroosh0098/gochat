@@ -428,6 +428,10 @@ func (a *App) sendFile(w http.ResponseWriter, r *http.Request, u User, _ string)
 		fail(w, 400, "invalid_input")
 		return
 	}
+	if expected, ok := r.Context().Value(stagedUploadKey{}).(string); ok && expected != v.ClientID {
+		fail(w, 400, "invalid_input")
+		return
+	}
 	kind, typ, ok := inspectUpload(content, mode == "voice")
 	if !ok {
 		fail(w, 415, "unsupported_audio")

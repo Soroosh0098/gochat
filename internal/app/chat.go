@@ -24,19 +24,20 @@ type Person struct {
 	Name     string `json:"name"`
 }
 type Chat struct {
-	ID             string `json:"id"`
-	Kind           string `json:"kind"`
-	Title          string `json:"title"`
-	Preview        string `json:"preview"`
-	PreviewDeleted bool   `json:"previewDeleted"`
-	PreviewKind    string `json:"previewKind,omitempty"`
-	Encrypted      bool   `json:"encrypted"`
-	UpdatedAt      int64  `json:"updatedAt"`
-	Unread         int    `json:"unread"`
-	ReadThrough    int64  `json:"readThrough"`
-	Revision       int64  `json:"revision"`
-	LastMessageID  int64  `json:"lastMessageId"`
-	OnlineCount    int    `json:"onlineCount"`
+	ID               string `json:"id"`
+	Kind             string `json:"kind"`
+	Title            string `json:"title"`
+	Preview          string `json:"preview"`
+	PreviewDeleted   bool   `json:"previewDeleted"`
+	PreviewKind      string `json:"previewKind,omitempty"`
+	Encrypted        bool   `json:"encrypted"`
+	UpdatedAt        int64  `json:"updatedAt"`
+	Unread           int    `json:"unread"`
+	ReadThrough      int64  `json:"readThrough"`
+	DeliveredThrough int64  `json:"deliveredThrough"`
+	Revision         int64  `json:"revision"`
+	LastMessageID    int64  `json:"lastMessageId"`
+	OnlineCount      int    `json:"onlineCount"`
 }
 type Message struct {
 	ID             int64           `json:"id"`
@@ -129,11 +130,12 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 		fail(w, 400, "invalid_input")
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,revision,preview_deleted,preview_kind,encrypted,last_message_id) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
+	rows, err := a.db.QueryContext(r.Context(), `WITH listed(id,kind,title,preview,updated_at,unread,read_through,delivered_through,revision,preview_deleted,preview_kind,encrypted,last_message_id) AS (SELECT c.id,c.kind,CASE WHEN c.kind='group' THEN c.title ELSE COALESCE((SELECT u.name FROM members x JOIN users u ON u.id=x.user_id WHERE x.conversation_id=c.id AND x.user_id<>? LIMIT 1),'Direct chat') END,
  COALESCE((SELECT CASE WHEN x.body<>'' THEN x.body WHEN f.content IS NOT NULL THEN f.filename ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
  COALESCE((SELECT created_at FROM messages WHERE conversation_id=c.id AND id>COALESCE(cc.through,0) ORDER BY id DESC LIMIT 1),c.created_at),
  (SELECT count(*) FROM messages z LEFT JOIN message_details d ON d.message_id=z.id WHERE z.conversation_id=c.id AND z.id>max(m.last_read,COALESCE(cc.through,0)) AND z.sender_id<>? AND COALESCE(d.deleted_at,0)=0),
  COALESCE((SELECT min(other.last_read) FROM members other WHERE other.conversation_id=c.id AND other.user_id<>m.user_id),0),
+ COALESCE((SELECT min(max(other.last_read,COALESCE(md.through,0))) FROM members other LEFT JOIN member_deliveries md ON md.conversation_id=other.conversation_id AND md.user_id=other.user_id WHERE other.conversation_id=c.id AND other.user_id<>m.user_id),0),
  COALESCE((SELECT revision FROM conversation_revisions WHERE conversation_id=c.id),0),
  COALESCE((SELECT COALESCE(d.deleted_at,0)>0 FROM messages x LEFT JOIN message_details d ON d.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),0),
  COALESCE((SELECT CASE WHEN gi.message_id IS NOT NULL THEN 'game_invite' WHEN e.envelope IS NOT NULL THEN 'encrypted' WHEN x.body='' AND f.content IS NOT NULL THEN f.kind ELSE '' END FROM messages x LEFT JOIN message_attachments f ON f.message_id=x.id LEFT JOIN message_ciphertexts e ON e.message_id=x.id LEFT JOIN game_invitation_messages gi ON gi.message_id=x.id WHERE x.conversation_id=c.id AND x.id>COALESCE(cc.through,0) ORDER BY x.id DESC LIMIT 1),''),
@@ -150,7 +152,7 @@ func (a *App) chats(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	out := []Chat{}
 	for rows.Next() {
 		var c Chat
-		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted, &c.LastMessageID); err != nil {
+		if err = rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Preview, &c.UpdatedAt, &c.Unread, &c.ReadThrough, &c.DeliveredThrough, &c.Revision, &c.PreviewDeleted, &c.PreviewKind, &c.Encrypted, &c.LastMessageID); err != nil {
 			a.internal(w, err)
 			return
 		}

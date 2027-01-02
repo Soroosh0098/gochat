@@ -1,4 +1,5 @@
 "use client";
+import { uploadResumable } from "./resumable";
 import {
   CompactSign,
   compactVerify,
@@ -404,6 +405,9 @@ export async function uploadEncrypted<T>(
   progress: (n: number) => void,
   signal: AbortSignal,
 ): Promise<T> {
+  const payload = JSON.stringify(fields);
+  const blob = new Blob([payload]);
+  if (blob.size > 512 * 1024) return uploadResumable<T>(chat, fields.clientId, "encrypted", blob, progress, signal);
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(
@@ -437,6 +441,6 @@ export async function uploadEncrypted<T>(
       cleanup();
       reject(new Error("cancelled"));
     };
-    xhr.send(JSON.stringify(fields));
+    xhr.send(payload);
   });
 }

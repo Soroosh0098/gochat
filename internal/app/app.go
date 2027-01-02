@@ -49,6 +49,7 @@ type App struct {
 	backupRunning bool
 	backupError   string
 	maintenanceMu sync.Mutex
+	uploadMu      sync.Mutex
 }
 
 type bucket struct {
@@ -123,6 +124,7 @@ func Open(cfg Config) (*App, error) {
 	success = true
 	return a, nil
 }
+
 // Browser WebCrypto is available on HTTPS and trustworthy loopback origins only.
 func (a *App) encryptedTransportAllowed() bool {
 	u, err := url.Parse(a.origin)
@@ -169,6 +171,11 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("GET /api/v1/chats/{id}/messages", a.auth(a.messages))
 	m.HandleFunc("POST /api/v1/chats/{id}/messages", a.auth(a.send))
 	m.HandleFunc("POST /api/v1/chats/{id}/files", a.auth(a.sendFile))
+	m.HandleFunc("POST /api/v1/chats/{id}/uploads/{client}/start", a.auth(a.startUpload))
+	m.HandleFunc("POST /api/v1/chats/{id}/uploads/{client}/part", a.auth(a.addUploadPart))
+	m.HandleFunc("POST /api/v1/chats/{id}/uploads/{client}/finish", a.auth(a.finishUpload))
+	m.HandleFunc("POST /api/v1/chats/{id}/uploads/{client}/cancel", a.auth(a.cancelUpload))
+	m.HandleFunc("POST /api/v1/chats/{id}/delivered", a.auth(a.markDelivered))
 	m.HandleFunc("GET /api/v1/chats/{id}/attachments/{file}", a.auth(a.getAttachment))
 	m.HandleFunc("POST /api/v1/me/profile", a.auth(a.updateProfile))
 	m.HandleFunc("POST /api/v1/chats/{id}/messages/{message}/action", a.auth(a.messageAction))

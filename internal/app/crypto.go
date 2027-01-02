@@ -345,6 +345,10 @@ func (a *App) sendEncrypted(w http.ResponseWriter, r *http.Request, u User, _ st
 		fail(w, 400, "invalid_envelope")
 		return
 	}
+	if expected, ok := r.Context().Value(stagedUploadKey{}).(string); ok && expected != v.ClientID {
+		fail(w, 400, "invalid_input")
+		return
+	}
 	env, canon, valid := parseEnvelope(v.Envelope)
 	if !valid {
 		fail(w, 400, "invalid_envelope")

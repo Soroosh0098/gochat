@@ -3154,3 +3154,6 @@ svg {
   font-size: .78rem;
   line-height: 1.5;
 }
+
+.delivery-read { color: #16a34a; }
+.delivery-received { opacity: .75; }

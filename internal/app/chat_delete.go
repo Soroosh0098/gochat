@@ -20,6 +20,8 @@ func (a *App) deleteChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 		fail(w, 400, "invalid_input")
 		return
 	}
+	a.uploadMu.Lock()
+	defer a.uploadMu.Unlock()
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		a.internal(w, err)
@@ -70,6 +72,9 @@ func (a *App) deleteChat(w http.ResponseWriter, r *http.Request, u User, _ strin
 		_, err = tx.Exec(`INSERT INTO conversation_clears(conversation_id,user_id,through,hidden)
     SELECT ?,?,COALESCE(max(id),0),1 FROM messages WHERE conversation_id=?
     ON CONFLICT(conversation_id,user_id) DO UPDATE SET through=max(through,excluded.through),hidden=1`, id, u.ID, id)
+		if err == nil {
+			_, err = tx.Exec("DELETE FROM resumable_uploads WHERE conversation_id=? AND user_id=?", id, u.ID)
+		}
 		if err == nil {
 			_, err = tx.Exec("INSERT INTO conversation_revisions(conversation_id,revision) VALUES(?,1) ON CONFLICT(conversation_id) DO UPDATE SET revision=revision+1", id)
 		}

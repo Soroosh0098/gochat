@@ -9,7 +9,7 @@ import (
 var files embed.FS
 
 func LicenseText() string {
-	paths := []string{"LICENSE", "NOTICE", "licenses/Inter-OFL.txt", "licenses/Vazirmatn-OFL.txt"}
+	paths := []string{"LICENSE", "NOTICE", "licenses/Inter-OFL.txt", "licenses/Vazirmatn-OFL.txt", "licenses/Noble-hashes-MIT.txt"}
 	var b strings.Builder
 	for _, p := range paths {
 		v, _ := files.ReadFile(p)

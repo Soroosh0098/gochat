@@ -1,5 +1,6 @@
 "use client";
 import "./media.css";
+import { multipartPayload, uploadResumable } from "./resumable";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   Download,
@@ -836,6 +837,7 @@ export async function uploadFile<T>(
   progress: (n: number) => void,
   signal: AbortSignal,
 ): Promise<T> {
+  if (fields.file.size > 512 * 1024) return uploadResumable<T>(chat, fields.clientId, "files", multipartPayload(fields), progress, signal);
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/v1/chats/" + encodeURIComponent(chat) + "/files");

@@ -409,6 +409,9 @@ func (a *App) maintenance(ctx context.Context) {
 				slog.Error("retention maintenance failed", "error", err)
 			}
 			_, _ = a.db.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=?", now.Unix())
+			a.uploadMu.Lock()
+			_, _ = a.db.ExecContext(ctx, "DELETE FROM resumable_uploads WHERE expires_at<=?", now.Unix())
+			a.uploadMu.Unlock()
 		}
 	}
 }
