@@ -282,3 +282,23 @@ proxy route, remove only the GoChat-specific configuration.
 For a service error, the latest `journalctl` messages are usually the fastest
 way to find the cause. Never post passwords, setup/invitation tokens, private
 keys, database backups, or unredacted logs in a public GitHub issue.
+
+### Automatic backups and rollback (v1.0 and later)
+
+In Server administration → Backups, choose an interval or disable automatic
+snapshots, and the number of automatic copies to retain. The default is daily,
+seven copies, starting after 24 hours. Manual backups are never pruned by
+this setting. Downloading private backups is not exposed in the web panel;
+copy them securely from the host and periodically test an offline restore.
+
+For an installer-managed upgrade completed with v1.0 or later, the installed
+binary records a verified upgrade manifest. To revert only the executable:
+
+```bash
+sudo /usr/local/lib/gochat/gochat rollback
+```
+
+This first makes a verified snapshot of the current data and preserves the
+live database. It may make newer features unavailable. It is not a database
+restore. Custom service installations require the operator's own release and
+rollback workflow.

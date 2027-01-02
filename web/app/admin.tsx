@@ -37,6 +37,8 @@ type Overview = {
   databaseBytes: number;
   eligible: number;
   settings: Settings;
+  uptimeSeconds:number;memoryBytes:number;freeDiskBytes:number|null;connections:number;goroutines:number;backupBytes:number;backupPolicy:BackupPolicy;
+
 };
 type User = {
   id: string;
@@ -54,12 +56,14 @@ type Invitation = {
   usedBy?: string;
   status: "active" | "used" | "expired";
 };
-type Backup = { name: string; size: number; createdAt: number };
+type BackupPolicy={intervalHours:number;keepCount:number;nextDue:number;lastAttempt:number;lastSuccess:number;lastError:string};
+type Backup = { name: string; size: number; createdAt: number; automatic:boolean };
 type BackupState = {
   items: Backup[];
   running: boolean;
   error?: string;
   limit: number;
+  manualCount:number;policy:BackupPolicy;
 };
 type Audit = {
   id: number;
@@ -131,7 +135,29 @@ const copy = {
     backupRunning: "Creating and checking the snapshot…",
     backupHint:
       "Backups are stored locally in the server data directory under backups/. They contain private data and are not downloadable from the web panel. Copy them through your server's secure operator access.",
-    backupLimit: "Backup limit",
+    backupLimit: "Manual backup limit",
+    automaticBackups:"Automatic backups",
+    backupInterval:"Backup interval (hours)",
+    backupKeep:"Automatic snapshots to keep",
+    automaticHint:"Only automatic snapshots are pruned, after a new verified snapshot succeeds. Manual and upgrade backups are never removed by this policy.",
+    nextBackup:"Next automatic backup",
+    lastBackup:"Last successful automatic backup",
+    lastAttempt:"Last attempt",
+    automatic:"Automatic",
+    manual:"Manual",
+    verifyBackup:"Verify backup",
+    backupVerified:"Backup integrity verified",
+    backup_prune_failed:"Backup succeeded; automatic retention could not finish.",
+    backup_policy_updated:"Backup schedule updated",
+    uptime:"Uptime (hours)",
+    diskFree:"Available disk",
+    memory:"Go heap memory",
+    sockets:"Live connections",
+    runtimeTasks:"Go runtime tasks",
+    backupBytes:"Local backup bytes",
+    rollback:"Rollback to the previous verified binary",
+    rollbackHint:"Installer-managed services only. A rollback preserves the live database and stores a new verified snapshot; it never restores older data automatically.",
+
     deleteBackup: "Delete backup",
     confirmBackup: "Permanently delete this backup file?",
     restore: "Restore (server operator)",
@@ -223,7 +249,29 @@ const copy = {
     backupRunning: "در حال ساخت و بررسی بکاپ…",
     backupHint:
       "بکاپ‌ها در پوشهٔ backups/ در مسیر دادهٔ سرور ذخیره می‌شوند. حاوی اطلاعات خصوصی هستند و از پنل وب دانلود نمی‌شوند. از دسترسی امن سرور آن‌ها را دریافت کنید.",
-    backupLimit: "حداکثر تعداد بکاپ",
+    backupLimit: "سقف بکاپ دستی",
+    automaticBackups:"بکاپ خودکار",
+    backupInterval:"فاصلهٔ بکاپ (ساعت)",
+    backupKeep:"تعداد بکاپ خودکار قابل نگهداری",
+    automaticHint:"فقط بکاپ‌های خودکار قدیمی بعد از ایجاد بکاپ تأییدشدهٔ جدید پاک می‌شوند؛ بکاپ دستی و ارتقا حذف نمی‌شوند.",
+    nextBackup:"بکاپ خودکار بعدی",
+    lastBackup:"آخرین بکاپ خودکار موفق",
+    lastAttempt:"آخرین تلاش",
+    automatic:"خودکار",
+    manual:"دستی",
+    verifyBackup:"بررسی سلامت بکاپ",
+    backupVerified:"سلامت بکاپ تأیید شد",
+    backup_prune_failed:"بکاپ موفق بود، اما پاک‌سازی خودکار کامل نشد.",
+    backup_policy_updated:"زمان‌بندی بکاپ تغییر کرد",
+    uptime:"مدت فعالیت (ساعت)",
+    diskFree:"فضای آزاد دیسک",
+    memory:"حافظهٔ هیپ گو",
+    sockets:"اتصال‌های زنده",
+    runtimeTasks:"وظایف داخلی گو",
+    backupBytes:"حجم بکاپ‌های محلی",
+    rollback:"بازگشت به باینری تأییدشدهٔ قبلی",
+    rollbackHint:"فقط سرویس نصب‌شده با نصاب. بازگشت، دیتابیس زنده را حفظ و از آن بکاپ جدید می‌گیرد؛ دادهٔ قدیمی خودکار بازیابی نمی‌شود.",
+
     deleteBackup: "حذف بکاپ",
     confirmBackup: "این فایل بکاپ برای همیشه حذف شود؟",
     restore: "بازیابی (اپراتور سرور)",
@@ -305,6 +353,7 @@ export default function Admin({
     [copied, setCopied] = useState(false),
     [policy, setPolicy] = useState<Settings | null>(null),
     [backups, setBackups] = useState<BackupState | null>(null),
+ [backupDraft,setBackupDraft]=useState<{intervalHours:number;keepCount:number}|null>(null),
     [audit, setAudit] = useState<Audit[]>([]),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
@@ -312,6 +361,7 @@ export default function Admin({
     [notice, setNotice] = useState("");
   const mounted = useRef(true),
     seq = useRef(0);
+  const backupDirty=useRef(false);
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     mounted.current = true;
@@ -349,7 +399,7 @@ export default function Admin({
   }, []);
   const readBackups = useCallback(async () => {
     const v = await api<BackupState>("admin/backups");
-    if (mounted.current) setBackups(v);
+    if (mounted.current){setBackups(v);if(!backupDirty.current)setBackupDraft({intervalHours:v.policy.intervalHours,keepCount:v.policy.keepCount});}
     return v;
   }, []);
   const load = useCallback(
@@ -389,10 +439,11 @@ export default function Admin({
     return () => clearTimeout(timer);
   }, [tab, load]);
   useEffect(() => {
-    if (tab !== "backups" || !backups?.running) return;
-    const timer = setInterval(() => void readBackups().catch(showError), 1500);
+    if (tab !== "backups") return;
+    const timer = setInterval(() => void readBackups().catch(showError), backups?.running?1500:15000);
     return () => clearInterval(timer);
   }, [tab, backups?.running, readBackups, showError]);
+  useEffect(()=>{if(tab!=="overview")return;const timer=setInterval(()=>void readOverview().catch(showError),30000);return()=>clearInterval(timer);},[tab,readOverview,showError]);
   async function act(fn: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -562,6 +613,13 @@ export default function Admin({
                       ],
                       [t("database"), bytes(overview.databaseBytes), Database],
                       [t("version"), overview.version, ShieldCheck],
+                      [t("uptime"), (overview.uptimeSeconds/3600).toFixed(1), Activity],
+                      [t("diskFree"), overview.freeDiskBytes==null?"—":bytes(overview.freeDiskBytes),HardDrive],
+                      [t("memory"),bytes(overview.memoryBytes),Activity],
+                      [t("sockets"),fmt(overview.connections),Users],
+                      [t("runtimeTasks"),fmt(overview.goroutines),Activity],
+                      [t("backupBytes"),bytes(overview.backupBytes),Database],
+
                     ] as [string, string, typeof Activity][]
                   ).map(([label, value, I]) => (
                     <div className="admin-stat" key={label}>
@@ -840,6 +898,18 @@ export default function Admin({
               <>
                 <div className="admin-card">
                   <p>{t("backupHint")}</p>
+                  {backupDraft&&backups&&<form className="form" onSubmit={e=>{e.preventDefault();void act(async()=>{await api("admin/backup-policy",backupDraft);backupDirty.current=false;await readBackups();setNotice(t("saved"));});}}>
+                    <h4>{t("automaticBackups")}</h4>
+                    <label>{t("backupInterval")}<select value={backupDraft.intervalHours} onChange={e=>{backupDirty.current=true;setBackupDraft({...backupDraft,intervalHours:Number(e.target.value)});}}>{[0,6,12,24,48,168].map(h=><option key={h} value={h}>{h|| (lang==="fa"?"غیرفعال":"Disabled")}</option>)}</select></label>
+                    <label>{t("backupKeep")}<input type="number" min={1} max={10} value={backupDraft.keepCount} onChange={e=>{backupDirty.current=true;setBackupDraft({...backupDraft,keepCount:Number(e.target.value)});}} required/></label>
+                    <small>{t("automaticHint")}</small>
+                    <small>{t("nextBackup")}: {backups.policy.nextDue?date(backups.policy.nextDue*1000):"—"}</small>
+                    <small>{t("lastBackup")}: {backups.policy.lastSuccess?date(backups.policy.lastSuccess*1000):"—"}</small>
+                    <small>{t("lastAttempt")}: {backups.policy.lastAttempt?date(backups.policy.lastAttempt*1000):"—"}</small>
+                    {!!backups.policy.lastError&&<p className="error">{t(backups.policy.lastError==="backup_prune_failed"?"backup_prune_failed":"backup_failed")}</p>}
+                    <button className="primary" type="submit" disabled={busy||backups.running}>{t("save")}</button>
+                  </form>}
+
                   {button(
                     "createBackup",
                     () =>
@@ -850,7 +920,7 @@ export default function Admin({
                     Database,
                     "primary",
                     !!backups?.running ||
-                      !!(backups && backups.items.length >= backups.limit),
+                      !!(backups && backups.manualCount >= backups.limit),
                   )}
                   {backups?.running && (
                     <p className="loading">
@@ -864,7 +934,7 @@ export default function Admin({
                     </p>
                   )}
                   <small>
-                    {t("backupLimit")}: {backups?.items.length ?? 0}/
+                    {t("backupLimit")}: {backups?.manualCount ?? 0}/
                     {backups?.limit ?? 10}
                   </small>
                 </div>
@@ -874,9 +944,10 @@ export default function Admin({
                       <div className="admin-meta">
                         <b dir="ltr">{b.name}</b>
                         <small>
-                          {date(b.createdAt)} · {bytes(b.size)}
+                          {date(b.createdAt)} · {bytes(b.size)} · {t(b.automatic?"automatic":"manual")}
                         </small>
                       </div>
+                      {button("verifyBackup",()=>void act(async()=>{await api("admin/backups/"+encodeURIComponent(b.name)+"/verify",{});setNotice(t("backupVerified"));}),ShieldCheck,"secondary",!!backups?.running)}
                       {button(
                         "deleteBackup",
                         () => {
@@ -909,6 +980,8 @@ export default function Admin({
                   <code dir="ltr">
                     gochat restore --from snapshot.sqlite --confirm
                   </code>
+                  <h4>{t("rollback")}</h4><p>{t("rollbackHint")}</p>
+                  <code dir="ltr">sudo /usr/local/lib/gochat/gochat rollback</code>
                 </div>
               </>
             )}

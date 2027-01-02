@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,13 @@ func readSettings(ctx context.Context, db *sql.DB) (ServerSettings, error) {
 }
 
 type adminOverview struct {
+	UptimeSeconds   int64          `json:"uptimeSeconds"`
+	MemoryBytes     uint64         `json:"memoryBytes"`
+	FreeDiskBytes   *uint64        `json:"freeDiskBytes"`
+	Connections     int            `json:"connections"`
+	Goroutines      int            `json:"goroutines"`
+	BackupBytes     int64          `json:"backupBytes"`
+	BackupPolicy    BackupPolicy   `json:"backupPolicy"`
 	Version         string         `json:"version"`
 	Users           int64          `json:"users"`
 	Disabled        int64          `json:"disabled"`
@@ -54,11 +62,31 @@ type adminOverview struct {
 func (a *App) adminOverview(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	var v adminOverview
 	v.Version = Version
+	v.UptimeSeconds = int64(time.Since(a.startedAt).Seconds())
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	v.MemoryBytes = mem.Alloc
+	v.Goroutines = runtime.NumGoroutine()
+	v.Connections = a.hub.connectionCount()
+	if bytes, e := freeBytes(a.cfg.DataDir); e == nil {
+		v.FreeDiskBytes = &bytes
+	}
+	if list, e := a.listBackups(); e == nil {
+		for _, b := range list {
+			v.BackupBytes += b.Size
+		}
+	}
+
 	err := a.db.QueryRowContext(r.Context(), `SELECT
  (SELECT count(*) FROM users),(SELECT count(*) FROM account_state),(SELECT count(*) FROM sessions WHERE expires_at>?),
  (SELECT count(*) FROM conversations),
  (SELECT count(*) FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE COALESCE(d.deleted_at,0)=0),
  (SELECT COALESCE(sum(size),0) FROM message_attachments WHERE content IS NOT NULL)+(SELECT COALESCE(sum(size),0) FROM message_ciphertexts WHERE envelope IS NOT NULL)`, time.Now().Unix()).Scan(&v.Users, &v.Disabled, &v.Sessions, &v.Chats, &v.Messages, &v.AttachmentBytes)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	v.BackupPolicy, err = a.readBackupPolicy(r.Context())
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -403,10 +431,14 @@ func (a *App) maintenance(ctx context.Context) {
 	defer a.bg.Done()
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
+	backupTick := time.NewTicker(time.Minute)
+	defer backupTick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case now := <-backupTick.C:
+			a.automaticBackupTick(ctx, now)
 		case now := <-tick.C:
 			if _, err := a.purgeRetention(ctx, "system", now); err != nil && ctx.Err() == nil {
 				slog.Error("retention maintenance failed", "error", err)

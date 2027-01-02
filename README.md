@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.9.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v1.0.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Download and install
 
@@ -384,3 +384,21 @@ require the account password; renaming a device never changes its keys or
 fingerprint. Scoped rate limits protect authenticated actions and login and
 reauthentication attempts. See [SECURITY.md](SECURITY.md) for the threat model
 and preview limitations. Project-owned tests are **not an independent audit**.
+
+## GoChat v1.0.0: self-hosting experience
+
+- Verified automatic SQLite snapshots are enabled daily by default (first run
+  due after 24 hours), configurable or disabled in Server administration →
+  Backups. Retention keeps seven automatic snapshots by default and never
+  deletes manual or upgrade snapshots. A failed snapshot does not purge the
+  previous backups; insufficient free disk is reported and retried.
+- The admin panel reports uptime, local disk availability, Go heap memory,
+  active WebSocket connections, backup storage and schedule. Verify an existing
+  local backup from the panel without downloading its private contents.
+- Offline installer upgrades retain the old binary and a verified snapshot.
+  From v1.0, a successful installer-managed upgrade records integrity hashes
+  and supports `sudo /usr/local/lib/gochat/gochat rollback`. This restores the
+  previous verified binary (after snapshotting the current database), **not**
+  old chat data. Explicit database restore remains a separate operation.
+- Offline packages remain single binaries with embedded Next.js and SQLite,
+  with no Docker, Node, package mirrors or external database required.

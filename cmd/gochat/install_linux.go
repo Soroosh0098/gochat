@@ -175,6 +175,23 @@ func installationCommand(command string, args []string) error {
 			}
 		}
 		return inst.upgrade()
+	case "rollback":
+		fs := flag.NewFlagSet("rollback", flag.ContinueOnError)
+		yes := fs.Bool("yes", false, "confirm restoring previous verified binary")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return errors.New("unexpected arguments")
+		}
+		if !*yes {
+			fmt.Print("Rollback to the previous verified GoChat binary? Current database is preserved; newer security features may be unavailable. [y/N]: ")
+			var value string
+			if _, e := fmt.Fscanln(os.Stdin, &value); e != nil || !strings.EqualFold(value, "y") && !strings.EqualFold(value, "yes") {
+				return errors.New("rollback cancelled")
+			}
+		}
+		return inst.rollback()
 	}
 	return errors.New("unknown installation command")
 }
@@ -386,6 +403,11 @@ func parseConfig(path string) (map[string]string, error) {
 	return v, nil
 }
 func (i installer) upgrade() (err error) {
+	unlock, e := i.lockUpgrade()
+	if e != nil {
+		return e
+	}
+	defer unlock()
 	v, e := parseConfig(i.conf())
 	if e != nil {
 		return e
@@ -473,6 +495,9 @@ func (i installer) upgrade() (err error) {
 		return e
 	}
 	if e = i.health(v["GOCHAT_ORIGIN"], v["GOCHAT_ADDR"], cert, app.Version); e != nil {
+		return e
+	}
+	if e = writeUpgradeManifest(backup, old, app.Version); e != nil {
 		return e
 	}
 	fmt.Println("GoChat", app.Version, "installed and healthy; backup:", backup)

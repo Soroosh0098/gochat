@@ -33,14 +33,14 @@ func main() {
 	if len(os.Args) > 1 {
 		var err error
 		switch os.Args[1] {
-		case "install", "upgrade", "status":
+		case "install", "upgrade", "rollback", "status":
 			err = installationCommand(os.Args[1], os.Args[2:])
 		case "run":
 			err = runCommand(os.Args[2:])
 		case "licenses":
 			fmt.Print(root.LicenseText())
 		case "--help", "-h", "help":
-			fmt.Println("GoChat " + app.Version + "\n  sudo ./gochat install       Interactive offline systemd installation\n  sudo ./gochat upgrade       Offline upgrade of an installer-managed service\n  ./gochat run                 Portable foreground server\n  ./gochat status              Installed service status\n  ./gochat version | licenses | backup | verify-backup | restore")
+			fmt.Println("GoChat " + app.Version + "\n  sudo ./gochat install       Interactive offline systemd installation\n  sudo ./gochat upgrade       Offline upgrade of an installer-managed service\n  sudo ./gochat rollback      Restore previous verified binary (preserve live data)\n  ./gochat run                 Portable foreground server\n  ./gochat status              Installed service status\n  ./gochat version | licenses | backup | verify-backup | restore")
 		default:
 			err = maintenanceCommand(os.Args[1], os.Args[2:])
 		}

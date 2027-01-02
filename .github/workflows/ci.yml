@@ -84,6 +84,19 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
           /tmp/gochat-venv/bin/python tests/security_smoke.py
+      - name: Smoke test self-hosting health and backups
+        run: |
+          export GOCHAT_ORIGIN=http://localhost:8788
+          export GOCHAT_ADDR=127.0.0.1:8788
+          export GOCHAT_INSECURE_DEV=true
+          export GOCHAT_DATA_DIR="$(mktemp -d)"
+          export GOCHAT_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export GOCHAT_TEST_SETUP_TOKEN="$GOCHAT_SETUP_TOKEN"
+          /tmp/gochat &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do curl -fsS "$GOCHAT_ORIGIN/healthz" && break; sleep 1; done
+          /tmp/gochat-venv/bin/python tests/hosting_smoke.py
       - name: Test PWA update and version awareness
         run: /tmp/gochat-venv/bin/python tests/pwa_update_smoke.py
       - name: Smoke test multiplayer games

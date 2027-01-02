@@ -35,6 +35,7 @@ type Config struct {
 }
 
 type App struct {
+	startedAt     time.Time
 	db            *sql.DB
 	cfg           Config
 	origin        string
@@ -117,7 +118,7 @@ func Open(cfg Config) (*App, error) {
 		db.Close()
 		return nil, errors.New("first run requires GOCHAT_SETUP_TOKEN (at least 32 characters)")
 	}
-	a := &App{db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket), dataLock: lock}
+	a := &App{startedAt: time.Now(), db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket), dataLock: lock}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.bgCancel = cancel
 	a.bgCtx = ctx
@@ -198,6 +199,8 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("GET /api/v1/admin/backups", a.admin(a.adminBackups))
 	m.HandleFunc("POST /api/v1/admin/backups", a.admin(a.adminStartBackup))
 	m.HandleFunc("POST /api/v1/admin/backups/{name}/delete", a.admin(a.adminDeleteBackup))
+	m.HandleFunc("POST /api/v1/admin/backups/{name}/verify", a.admin(a.adminVerifyBackup))
+	m.HandleFunc("POST /api/v1/admin/backup-policy", a.admin(a.adminBackupPolicy))
 	m.HandleFunc("GET /api/v1/admin/audit", a.admin(a.adminAudit))
 	m.HandleFunc("GET /api/v1/crypto/devices", a.auth(a.myCryptoDevices))
 	m.HandleFunc("POST /api/v1/crypto/devices", a.auth(a.registerCryptoDevice))

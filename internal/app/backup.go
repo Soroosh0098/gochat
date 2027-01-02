@@ -20,9 +20,10 @@ import (
 
 const backupLimit = 10
 
-var backupNameRE = regexp.MustCompile(`^gochat-[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9_-]{8}\.sqlite$`)
+var backupNameRE = regexp.MustCompile(`^gochat-(?:auto-)?[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9_-]{8}\.sqlite$`)
 
 type BackupInfo struct {
+	Automatic bool   `json:"automatic"`
 	Name      string `json:"name"`
 	Size      int64  `json:"size"`
 	CreatedAt int64  `json:"createdAt"`
@@ -341,9 +342,14 @@ func (a *App) listBackups() ([]BackupInfo, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, BackupInfo{Name: e.Name(), Size: st.Size(), CreatedAt: st.ModTime().UnixMilli()})
+		out = append(out, BackupInfo{Name: e.Name(), Size: st.Size(), CreatedAt: st.ModTime().UnixMilli(), Automatic: strings.HasPrefix(e.Name(), "gochat-auto-")})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt == out[j].CreatedAt {
+			return out[i].Name > out[j].Name
+		}
+		return out[i].CreatedAt > out[j].CreatedAt
+	})
 	return out, nil
 }
 func (a *App) adminBackups(w http.ResponseWriter, r *http.Request, u User, _ string) {
@@ -355,7 +361,18 @@ func (a *App) adminBackups(w http.ResponseWriter, r *http.Request, u User, _ str
 		a.internal(w, err)
 		return
 	}
-	reply(w, 200, map[string]any{"items": out, "running": running, "error": lastError, "limit": backupLimit})
+	policy, err := a.readBackupPolicy(r.Context())
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	manual := 0
+	for _, b := range out {
+		if !b.Automatic {
+			manual++
+		}
+	}
+	reply(w, 200, map[string]any{"items": out, "running": running, "error": lastError, "limit": backupLimit, "manualCount": manual, "policy": policy})
 }
 func (a *App) adminStartBackup(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	var v struct{}
@@ -374,7 +391,13 @@ func (a *App) adminStartBackup(w http.ResponseWriter, r *http.Request, u User, _
 		a.internal(w, err)
 		return
 	}
-	if len(list) >= backupLimit {
+	manual := 0
+	for _, b := range list {
+		if !b.Automatic {
+			manual++
+		}
+	}
+	if manual >= backupLimit {
 		a.backupMu.Unlock()
 		fail(w, 409, "backup_limit")
 		return

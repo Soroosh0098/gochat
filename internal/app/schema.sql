@@ -175,3 +175,16 @@ CREATE TABLE IF NOT EXISTS session_labels (
  token_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
  label TEXT NOT NULL
 );
+
+-- v1.0 automatic, verified local backups. Manual snapshots are never pruned.
+CREATE TABLE IF NOT EXISTS backup_schedule (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ interval_hours INTEGER NOT NULL CHECK(interval_hours IN (0,6,12,24,48,168)),
+ keep_count INTEGER NOT NULL CHECK(keep_count BETWEEN 1 AND 10),
+ next_due INTEGER NOT NULL,
+ last_attempt INTEGER NOT NULL DEFAULT 0,
+ last_success INTEGER NOT NULL DEFAULT 0,
+ last_error TEXT NOT NULL DEFAULT ''
+);
+INSERT OR IGNORE INTO backup_schedule(id,interval_hours,keep_count,next_due)
+ VALUES(1,24,7,unixepoch()+86400);

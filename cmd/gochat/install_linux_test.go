@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -197,5 +198,53 @@ func TestUpgradeBackupAndRollback(t *testing.T) {
 				t.Fatal("configuration changed")
 			}
 		})
+	}
+}
+
+func TestManualRollbackPreservesCurrentDatabase(t *testing.T) {
+	i, ctl := fixture(t)
+	listen := localAddr(t)
+	if e := os.WriteFile(i.executable, []byte("#!/bin/sh\necho "+app.Version+"\n"), 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e := i.install("http://192.168.1.2:8080", listen, "", "", "test-token"); e != nil {
+		t.Fatal(e)
+	}
+	old := []byte("#!/bin/sh\necho 0.9.0\n")
+	if e := os.WriteFile(i.binary(), old, 0755); e != nil {
+		t.Fatal(e)
+	}
+	a, e := app.Open(app.Config{DataDir: i.data(), Origin: "http://localhost:8080", SetupToken: "test-setup-token-012345678901234567890"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a.Close()
+	i.health = func(_, _, _, v string) error { return nil }
+	if e = i.upgrade(); e != nil {
+		t.Fatal(e)
+	}
+	if e = i.rollback(); e != nil {
+		t.Fatal(e)
+	}
+	if !ctl.running {
+		t.Fatal("not running")
+	}
+	got, e := os.ReadFile(i.binary())
+	if e != nil || string(got) != string(old) {
+		t.Fatal("did not restore previous executable", e)
+	}
+	liveSnapshot := filepath.Join(t.TempDir(), "live.sqlite")
+	if e = app.Snapshot(context.Background(), filepath.Join(i.data(), "gochat.sqlite"), liveSnapshot); e != nil {
+		t.Fatal(e)
+	}
+	if e = app.VerifyBackup(context.Background(), liveSnapshot); e != nil {
+		t.Fatal(e)
+	}
+	paths, e := filepath.Glob(filepath.Join(i.path("/var/backups/gochat"), "rollback-*", "gochat.sqlite"))
+	if e != nil || len(paths) != 1 {
+		t.Fatal(paths, e)
+	}
+	if e = app.VerifyBackup(context.Background(), paths[0]); e != nil {
+		t.Fatal(e)
 	}
 }
