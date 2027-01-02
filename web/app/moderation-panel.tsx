@@ -489,7 +489,7 @@ export function HealthTrends({ lang }: { lang: Lang }) {
       color: "#df6457",
     },
     {
-      label: t("Live connections", "اتصالات زنده"),
+      label: t("Connections over time", "روند اتصالات"),
       values: rows.map((r) => r.connections),
       format: String,
       color: "#7a66d6",
