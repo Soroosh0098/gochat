@@ -111,6 +111,7 @@ with sync_playwright() as pw:
     expect(r.get_by_role("heading",name="Messages")).to_be_visible(timeout=15000)
     assert len(identity(r))==1 and identity(r)[0]["id"]==q_device
     r.get_by_role("button",name="Settings",exact=True).first.click()
+    r.get_by_role("tab",name="Privacy & security",exact=True).click()
     r.get_by_role("button",name="Encrypted devices",exact=True).click()
     d=r.get_by_role("dialog",name="Encrypted devices")
     d.get_by_label("Device name").fill("Second Browser")

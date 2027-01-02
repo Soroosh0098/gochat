@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,7 @@ type App struct {
 	typingMu      sync.Mutex
 	typing        map[string]map[string]time.Time
 	calls         *callService
+	relay         *embeddedRelay
 }
 
 type bucket struct {
@@ -63,10 +65,22 @@ type bucket struct {
 }
 
 func Open(cfg Config) (*App, error) {
+	relayCfg, err := parseEmbeddedRelay(cfg.Origin)
+	if err != nil {
+		return nil, err
+	}
 	turnSecret := os.Getenv("GOCHAT_TURN_SECRET")
 	callICE, callErr := parseCallICE(os.Getenv("GOCHAT_ICE_SERVERS"), turnSecret)
 	if callErr != nil {
 		return nil, callErr
+	}
+	if relayCfg != nil {
+		turnSecret, err = relaySecret()
+		if err != nil {
+			return nil, err
+		}
+		host := net.JoinHostPort(relayCfg.ip.String(), strconv.Itoa(relayCfg.port))
+		callICE = []callICEServer{{URLs: []string{"stun:" + host}}, {URLs: []string{"turn:" + host + "?transport=udp", "turn:" + host + "?transport=tcp"}}}
 	}
 	u, err := url.Parse(cfg.Origin)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
@@ -126,6 +140,14 @@ func Open(cfg Config) (*App, error) {
 		return nil, errors.New("first run requires GOCHAT_SETUP_TOKEN (at least 32 characters)")
 	}
 	a := &App{startedAt: time.Now(), db: db, cfg: cfg, origin: u.Scheme + "://" + u.Host, hub: newHub(), limits: make(map[string]bucket), dataLock: lock, calls: newCallService(callICE, turnSecret)}
+	if relayCfg != nil {
+		a.relay, err = startEmbeddedRelay(relayCfg, a.calls)
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		slog.Info("Embedded call relay enabled", "address", net.JoinHostPort(relayCfg.bind.String(), strconv.Itoa(relayCfg.port)))
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.bgCancel = cancel
 	a.bgCtx = ctx
@@ -144,6 +166,9 @@ func (a *App) encryptedTransportAllowed() bool {
 }
 
 func (a *App) Close() error {
+	if a.relay != nil {
+		a.relay.Close()
+	}
 	if a.bgCancel != nil {
 		a.bgCancel()
 	}

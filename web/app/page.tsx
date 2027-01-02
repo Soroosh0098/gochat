@@ -9,6 +9,8 @@ import "./presence.css";
 import { cancelResumable } from "./resumable";
 import { useAppVersion, AppVersionPanel, AppVersionLabel } from "./app-version";
 import { NotificationOptIn, NotificationStatus, browserNotificationState, rememberNotificationChoice } from "./notification-opt-in";
+import { SettingsWorkspace, ContactShare, type SettingsSection } from "./settings-workspace";
+import ContactQRInput from "./contact-qr";
 import { GameCenter, GameButton, useGames } from "./games";
 import { useCalls, CallButton, CallPanel } from "./calls";
 import { GameInviteCard, type GameInvitation } from "./game-invite";
@@ -859,6 +861,7 @@ export default function Home() {
   const [modal, setModal] = useState<
       "new" | "settings" | "search" | "members" | "deleteChat" | "forward" | "pins" | "chatPreferences" | "scheduleMessage" | "createPoll" | null
     >(null),
+    [settingsTab, setSettingsTab] = useState<SettingsSection>("profile"),
     [people, setPeople] = useState<Person[]>([]),
     [selectedPeople, setSelectedPeople] = useState<Person[]>([]),
     [idCopied, setIDCopied] = useState(false),
@@ -2315,6 +2318,7 @@ export default function Home() {
     setError("");
   }
   function openSettings() {
+    setSettingsTab("profile");
     setProfileSaved(false);
     setIDCopied(false);
     setProfileName(user?.name || "");
@@ -2377,7 +2381,7 @@ export default function Home() {
     const gen=generation.current;setSessionsLoading(true);
     try{const values=await api<typeof sessionList>("sessions");if(gen===generation.current)setSessionList(values);}catch(e){if(gen===generation.current)setError((e as Error).message)}finally{if(gen===generation.current)setSessionsLoading(false);}
   }
-  useEffect(()=>{if(modal==="settings"&&user?.id)void loadSessions();},[modal,user?.id]);
+  useEffect(()=>{if(modal==="settings"&&settingsTab==="privacy"&&user?.id)void loadSessions();},[modal,settingsTab,user?.id]);
   async function revokeSession(id:string){
     if(actBusy||!window.confirm(t("sessionRevokeConfirm")))return;
     setActBusy(true);setError("");
@@ -3442,7 +3446,7 @@ export default function Home() {
             role="dialog"
             aria-modal="true"
             aria-label={t(modalTitle)}
-            className="dialog"
+            className={"dialog" + (modal==="settings" ? " settings-dialog" : "")}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="dialog-head">
@@ -3543,6 +3547,7 @@ export default function Home() {
                     placeholder={t(user?.role === "owner" ? "searchPeople" : "exactUserID")}
                   />
                 </div>
+                <ContactQRInput lang={lang} own={user?.id||""} onContact={id=>setPersonSearch(id)}/>
                 <div className="people-list">
                   {loadingPeople ? (
                     <div className="loading center">
@@ -3738,220 +3743,372 @@ export default function Home() {
                 {visibleError}
               </div>
             ) : (
-              <div className="settings">
-                <div className="settings-profile">
-                  <Avatar name={user?.name || "GoChat"} />
-                  <div>
-                    <b dir="auto">{user?.name}</b>
-                    <p dir="ltr">
-                      @{user?.username} ·{" "}
-                      {t(user?.role === "owner" ? "admin" : "member")}
-                    </p>
-                  </div>
-                </div>
-                <div className="form profile-form">
-                  <label>
-                    {t("myUserID")}
-                    <div className="token">
-                      <input aria-label={t("myUserID")} value={user?.id || ""} readOnly dir="ltr" />
-                      <button className="icon" title={t("copyID")} aria-label={t("copyID")} onClick={async () => {
-                        try {
-                          await copyText(user?.id || "");
-                          setIDCopied(true);
-                        } catch { setError("error"); }
-                      }}>{idCopied ? <Check size={18} /> : <Copy size={18} />}</button>
-                    </div>
-                  </label>
-                  <small className="muted">{t(idCopied ? "copied" : "idHint")}</small>
-                </div>
-                <Button
-                  className="secondary"
-                  disabled={!secureContext}
-                  onClick={() => {
-                    setModal(null);
-                    setCryptoPanel("own");
-                  }}
-                >
-                  <KeyRound size={18} />
-                  {t("cryptoDevices")}
-                </Button>
-                {user?.role === "owner" && (
-                  <Button
-                    className="secondary"
-                    onClick={() => {
-                      setModal(null);
-                      setAdminOpen(true);
-                    }}
-                  >
-                    <ShieldCheck size={18} />
-                    {t("adminConsole")}
-                  </Button>
-                )}
-                <form className="form profile-form" onSubmit={saveProfile}>
-                  <b>{t("profile")}</b>
-                  <label>
-                    {t("name")}
-                    <input
-                      value={profileName}
-                      maxLength={80}
-                      required
-                      onChange={(e) => {
-                        setProfileName(e.target.value);
-                        setProfileSaved(false);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    {t("bio")}
-                    <textarea
-                      value={profileBio}
-                      rows={2}
-                      maxLength={240}
-                      onChange={(e) => {
-                        setProfileBio(e.target.value);
-                        setProfileSaved(false);
-                      }}
-                    />
-                  </label>
-                  <Button
-                    className="secondary"
-                    busy={actBusy}
-                    disabled={
-                      !profileName.trim() ||
-                      (profileName.trim() === user?.name &&
-                        profileBio.trim() === (user?.bio || ""))
-                    }
-                  >
-                    <Pencil size={16} />
-                    {t("save")}
-                  </Button>
-                  {profileSaved && (
-                    <small role="status" className="profile-saved">
-                      <Check size={15} />
-                      {t("profileSaved")}
-                    </small>
-                  )}
-                </form>
-                <div className="setting-section">
-                  <div>
-                    <b>{t("notifications")}</b>
-                    <small>{t("notifyHint")}</small>
-                    <NotificationStatus lang={lang} enabled={notifyEnabled} />
-                  </div>
-                  <Button className="secondary" onClick={toggleNotifications}>
-                    <Bell size={17} />
-                    {t(notifyEnabled ? "disable" : "enable")}
-                  </Button>
-                </div>
-                <div className="setting-item">
-                  <span>{t("theme")}</span>
-                  <select
-                    aria-label={t("theme")}
-                    value={theme}
-                    onChange={(e) => setTheme(e.target.value as Theme)}
-                  >
-                    {(["light", "dark", "system"] as const).map((v) => (
-                      <option key={v} value={v}>
-                        {t(v)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="setting-item">
-                  <span>{t("language")}</span>
-                  <select
-                    aria-label={t("language")}
-                    value={lang}
-                    onChange={(e) => setLang(e.target.value as Lang)}
-                  >
-                    <option value="en">English</option>
-                    <option value="fa">فارسی</option>
-                  </select>
-                </div>
-                <BlockedUsers lang={lang} onChanged={()=>{metadataCache.current.clear();void refreshChats();void games.refresh();}}/>
-                <div className="network-settings">
-                  <label className="setting-item"><span>{t("dataMode")}</span>
-                    <select aria-label={t("dataMode")} value={bandwidth.mode} onChange={e=>bandwidth.setMode(e.target.value as BandwidthMode)}>
-                      <option value="auto">{t("dataAuto")}</option><option value="on">{t("dataOn")}</option><option value="off">{t("dataOff")}</option>
-                    </select>
-                  </label>
-                  <small>{t("dataHint")}</small>
-                  {lowBandwidth&&<small role="status">{t("dataActive")}</small>}
-                </div>
-                <AppVersionPanel lang={lang} app={appVersion} blocked={updateBlocked} beforeReload={beforeUpdateReload} />
-                {installEvent && (
-                  <Button
-                    className="secondary"
-                    onClick={async () => {
-                      await installEvent.prompt();
-                      await installEvent.userChoice;
-                      setInstallEvent(null);
-                    }}
-                  >
-                    <ArrowDownToLine size={17} />
-                    {t("install")}
-                  </Button>
-                )}
-                {user?.role === "owner" && (
-                  <div className="setting-section">
+              <SettingsWorkspace
+                lang={lang}
+                owner={user?.role === "owner"}
+                active={settingsTab}
+                onSelect={(section) => {
+                  setSettingsTab(section);
+                  setError("");
+                }}
+                error={visibleError}
+                summary={
+                  <div className="settings-profile">
+                    <Avatar name={user?.name || "GoChat"} />
                     <div>
-                      <b>{t("invite")}</b>
-                      <small>{t("inviteInfo")}</small>
-                      <label>{t("inviteHours")}<select value={inviteHours} onChange={e=>setInviteHours(Number(e.target.value))}>{[1,6,24,48,168].map(h=><option key={h} value={h}>{h} {lang==="fa"?"ساعت":"hours"}</option>)}</select></label>
+                      <b dir="auto">{user?.name}</b>
+                      <p dir="ltr">@{user?.username}</p>
+                      <span className="settings-role">{t(user?.role === "owner" ? "admin" : "member")}</span>
                     </div>
-                    <Button
-                      className="secondary"
-                      busy={actBusy}
-                      onClick={newInvite}
-                    >
-                      <Plus size={17} />
-                      {t("invite")}
-                    </Button>
-                    {inviteExpiry>0&&<small>{t("sessionExpires")}: {new Date(inviteExpiry*1000).toLocaleString(lang==="fa"?"fa-IR":"en")}</small>}
-                    {invite && (
-                      <div className="token">
-                        <input
-                          aria-label={t("inviteToken")}
-                          readOnly
-                          value={invite}
-                          dir="ltr"
-                        />
-                        <button
-                          className="icon"
-                          onClick={async () => {
-                            try {
-                              await copyText(invite);
-                              setCopied(true);
-                            } catch {
-                              setError("error");
-                            }
-                          }}
-                          title={t("copy")}
-                        >
-                          {copied ? <Check size={18} /> : <Copy size={18} />}
-                        </button>
-                      </div>
-                    )}
                   </div>
-                )}
-                <div className="setting-section session-section">
-                  <b>{t("sessions")} ({sessionList.length})</b>
-                  {sessionsLoading?<div className="loading center"><Spin/></div>:sessionList.map(s=><div className="session-row" key={s.id}><div><b dir="auto">{s.label}</b>{s.current&&<small className="session-current">{t("currentSession")}</small>}<small>{t("sessionCreated")}: {new Date(s.createdAt*1000).toLocaleString(lang==="fa"?"fa-IR":"en")}</small><small>{t("sessionExpires")}: {new Date(s.expiresAt*1000).toLocaleString(lang==="fa"?"fa-IR":"en")}</small></div>{!s.current&&<Button className="secondary" busy={actBusy} onClick={()=>void revokeSession(s.id)}>{t("revokeSession")}</Button>}</div>)}
-                </div>
-                <Button className="secondary" busy={actBusy} onClick={revoke}>
-                  <ShieldCheck size={17} />
-                  {t("revoke")}
-                </Button>
-                <Button className="danger" busy={actBusy} onClick={signout}>
-                  <LogOut size={17} />
-                  {t("logout")}
-                </Button>
-                {visibleError}
-                <p className="privacy">
-                  <LockKeyhole size={13} />
-                  {t("privacy")}
-                </p>
-              </div>
+                }
+                panes={{
+                  profile: (
+                    <>
+                      <div className="form profile-form">
+                        <label>
+                          {t("myUserID")}
+                          <div className="token">
+                            <input
+                              aria-label={t("myUserID")}
+                              value={user?.id || ""}
+                              readOnly
+                              dir="ltr"
+                            />
+                            <button
+                              className="icon"
+                              title={t("copyID")}
+                              aria-label={t("copyID")}
+                              onClick={async () => {
+                                try {
+                                  await copyText(user?.id || "");
+                                  setIDCopied(true);
+                                } catch {
+                                  setError("error");
+                                }
+                              }}
+                            >
+                              {idCopied ? <Check size={18} /> : <Copy size={18} />}
+                            </button>
+                          </div>
+                        </label>
+                        <small className="muted">{t(idCopied ? "copied" : "idHint")}</small>
+                        <ContactShare id={user?.id || ""} lang={lang} />
+                      </div>{" "}
+                      <form className="form profile-form" onSubmit={saveProfile}>
+                        <b>{t("profile")}</b>
+                        <label>
+                          {t("name")}
+                          <input
+                            value={profileName}
+                            maxLength={80}
+                            required
+                            onChange={(e) => {
+                              setProfileName(e.target.value);
+                              setProfileSaved(false);
+                            }}
+                          />
+                        </label>
+                        <label>
+                          {t("bio")}
+                          <textarea
+                            value={profileBio}
+                            rows={2}
+                            maxLength={240}
+                            onChange={(e) => {
+                              setProfileBio(e.target.value);
+                              setProfileSaved(false);
+                            }}
+                          />
+                        </label>
+                        <Button
+                          className="secondary"
+                          busy={actBusy}
+                          disabled={
+                            !profileName.trim() ||
+                            (profileName.trim() === user?.name &&
+                              profileBio.trim() === (user?.bio || ""))
+                          }
+                        >
+                          <Pencil size={16} />
+                          {t("save")}
+                        </Button>
+                        {profileSaved && (
+                          <small role="status" className="profile-saved">
+                            <Check size={15} />
+                            {t("profileSaved")}
+                          </small>
+                        )}
+                      </form>
+                    </>
+                  ),
+                  preferences: (
+                    <>
+                      <div className="setting-section">
+                        <div>
+                          <b className="settings-card-title">
+                            {lang === "fa" ? "ظاهر و زبان" : "Appearance & language"}
+                          </b>
+                        </div>{" "}
+                        <div className="setting-item">
+                          <span>{t("theme")}</span>
+                          <select
+                            aria-label={t("theme")}
+                            value={theme}
+                            onChange={(e) => setTheme(e.target.value as Theme)}
+                          >
+                            {(["light", "dark", "system"] as const).map((v) => (
+                              <option key={v} value={v}>
+                                {t(v)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="setting-item">
+                          <span>{t("language")}</span>
+                          <select
+                            aria-label={t("language")}
+                            value={lang}
+                            onChange={(e) => setLang(e.target.value as Lang)}
+                          >
+                            <option value="en">English</option>
+                            <option value="fa">فارسی</option>
+                          </select>
+                        </div>
+                      </div>{" "}
+                      <div className="setting-section">
+                        <div>
+                          <b>{t("notifications")}</b>
+                          <small>{t("notifyHint")}</small>
+                          <NotificationStatus lang={lang} enabled={notifyEnabled} />
+                        </div>
+                        <Button className="secondary" onClick={toggleNotifications}>
+                          <Bell size={17} />
+                          {t(notifyEnabled ? "disable" : "enable")}
+                        </Button>
+                      </div>
+                      <div className="setting-section">
+                        <b className="settings-card-title">
+                          {lang === "fa" ? "شبکه و مصرف داده" : "Network & data"}
+                        </b>{" "}
+                        <div className="network-settings">
+                          <label className="setting-item">
+                            <span>{t("dataMode")}</span>
+                            <select
+                              aria-label={t("dataMode")}
+                              value={bandwidth.mode}
+                              onChange={(e) =>
+                                bandwidth.setMode(e.target.value as BandwidthMode)
+                              }
+                            >
+                              <option value="auto">{t("dataAuto")}</option>
+                              <option value="on">{t("dataOn")}</option>
+                              <option value="off">{t("dataOff")}</option>
+                            </select>
+                          </label>
+                          <small>{t("dataHint")}</small>
+                          {lowBandwidth && <small role="status">{t("dataActive")}</small>}
+                        </div>
+                      </div>
+                    </>
+                  ),
+                  privacy: (
+                    <>
+                      <div className="setting-section">
+                        <div>
+                          <b className="settings-card-title">
+                            {lang === "fa" ? "رمزنگاری" : "Encryption"}
+                          </b>
+                          <p className="settings-card-caption">
+                            {lang === "fa"
+                              ? "دستگاه‌های خود را مدیریت و هویت آن‌ها را بررسی کنید."
+                              : "Manage and verify the devices that can access your encrypted chats."}
+                          </p>
+                        </div>{" "}
+                        <Button
+                          className="secondary"
+                          disabled={!secureContext}
+                          onClick={() => {
+                            setModal(null);
+                            setCryptoPanel("own");
+                          }}
+                        >
+                          <KeyRound size={18} />
+                          {t("cryptoDevices")}
+                        </Button>
+                      </div>{" "}
+                      <BlockedUsers
+                        lang={lang}
+                        onChanged={() => {
+                          metadataCache.current.clear();
+                          void refreshChats();
+                          void games.refresh();
+                        }}
+                      />
+                      <div className="setting-section session-section">
+                        <b>
+                          {t("sessions")} ({sessionList.length})
+                        </b>
+                        {sessionsLoading ? (
+                          <div className="loading center">
+                            <Spin />
+                          </div>
+                        ) : (
+                          sessionList.map((s) => (
+                            <div className="session-row" key={s.id}>
+                              <div>
+                                <b dir="auto">{s.label}</b>
+                                {s.current && (
+                                  <small className="session-current">
+                                    {t("currentSession")}
+                                  </small>
+                                )}
+                                <small>
+                                  {t("sessionCreated")}:{" "}
+                                  {new Date(s.createdAt * 1000).toLocaleString(
+                                    lang === "fa" ? "fa-IR" : "en",
+                                  )}
+                                </small>
+                                <small>
+                                  {t("sessionExpires")}:{" "}
+                                  {new Date(s.expiresAt * 1000).toLocaleString(
+                                    lang === "fa" ? "fa-IR" : "en",
+                                  )}
+                                </small>
+                              </div>
+                              {!s.current && (
+                                <Button
+                                  className="secondary"
+                                  busy={actBusy}
+                                  onClick={() => void revokeSession(s.id)}
+                                >
+                                  {t("revokeSession")}
+                                </Button>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                      <Button className="secondary" busy={actBusy} onClick={revoke}>
+                        <ShieldCheck size={17} />
+                        {t("revoke")}
+                      </Button>
+                      <div className="setting-section">
+                        <b>{lang === "fa" ? "دسترسی حساب" : "Account access"}</b>
+                        <div className="settings-account-actions">
+                          {" "}
+                          <Button className="danger" busy={actBusy} onClick={signout}>
+                            <LogOut size={17} />
+                            {t("logout")}
+                          </Button>
+                        </div>
+                      </div>{" "}
+                      <p className="privacy">
+                        <LockKeyhole size={13} />
+                        {t("privacy")}
+                      </p>
+                    </>
+                  ),
+                  app: (
+                    <>
+                      {" "}
+                      <AppVersionPanel
+                        lang={lang}
+                        app={appVersion}
+                        blocked={updateBlocked}
+                        beforeReload={beforeUpdateReload}
+                      />
+                      {installEvent && (
+                        <Button
+                          className="secondary"
+                          onClick={async () => {
+                            await installEvent.prompt();
+                            await installEvent.userChoice;
+                            setInstallEvent(null);
+                          }}
+                        >
+                          <ArrowDownToLine size={17} />
+                          {t("install")}
+                        </Button>
+                      )}
+                    </>
+                  ),
+                  server: (
+                    <>
+                      {" "}
+                      {user?.role === "owner" && (
+                        <Button
+                          className="secondary"
+                          onClick={() => {
+                            setModal(null);
+                            setAdminOpen(true);
+                          }}
+                        >
+                          <ShieldCheck size={18} />
+                          {t("adminConsole")}
+                        </Button>
+                      )}
+                      {user?.role === "owner" && (
+                        <div className="setting-section">
+                          <div>
+                            <b>{t("invite")}</b>
+                            <small>{t("inviteInfo")}</small>
+                            <label>
+                              {t("inviteHours")}
+                              <select
+                                value={inviteHours}
+                                onChange={(e) => setInviteHours(Number(e.target.value))}
+                              >
+                                {[1, 6, 24, 48, 168].map((h) => (
+                                  <option key={h} value={h}>
+                                    {h} {lang === "fa" ? "ساعت" : "hours"}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                          <Button className="secondary" busy={actBusy} onClick={newInvite}>
+                            <Plus size={17} />
+                            {t("invite")}
+                          </Button>
+                          {inviteExpiry > 0 && (
+                            <small>
+                              {t("sessionExpires")}:{" "}
+                              {new Date(inviteExpiry * 1000).toLocaleString(
+                                lang === "fa" ? "fa-IR" : "en",
+                              )}
+                            </small>
+                          )}
+                          {invite && (
+                            <div className="token">
+                              <input
+                                aria-label={t("inviteToken")}
+                                readOnly
+                                value={invite}
+                                dir="ltr"
+                              />
+                              <button
+                                className="icon"
+                                onClick={async () => {
+                                  try {
+                                    await copyText(invite);
+                                    setCopied(true);
+                                  } catch {
+                                    setError("error");
+                                  }
+                                }}
+                                title={t("copy")}
+                              >
+                                {copied ? <Check size={18} /> : <Copy size={18} />}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  ),
+                }}
+              />
             )}
           </section>
         </div>

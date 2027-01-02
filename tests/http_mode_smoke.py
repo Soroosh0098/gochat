@@ -29,6 +29,7 @@ with sync_playwright() as pw:
     p.get_by_role("button",name="Create account").click()
     expect(p.get_by_role("heading",name="Messages")).to_be_visible()
     p.get_by_role("button",name="Settings",exact=True).first.click()
+    p.get_by_role("tab",name="Server & invites",exact=True).click()
     p.get_by_role("button",name="Create invitation").click()
     expect(p.get_by_role("textbox",name="Invitation token")).to_have_value(__import__("re").compile(r"^.{40,}$"))
     token=p.get_by_role("textbox",name="Invitation token").input_value(timeout=10000)

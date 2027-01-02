@@ -37,7 +37,8 @@ with sync_playwright() as pw:
     expect(p.get_by_role("heading", name="Messages")).to_be_visible()
     p.get_by_role("button", name="Settings", exact=True).first.click()
     expect(p.get_by_role("dialog")).to_be_visible()
-    p.get_by_role("button", name="Create invitation").click()
+    p.get_by_role("tab",name="Server & invites",exact=True).click()
+    p.get_by_role("button",name="Create invitation").click()
     expect(p.get_by_role("textbox",name="Invitation token")).to_have_value(__import__("re").compile(r"^.{40,}$"))
     token = p.get_by_role("textbox", name="Invitation token").input_value()
     p.get_by_role("button", name="Cancel", exact=True).click()
@@ -215,7 +216,8 @@ with sync_playwright() as pw:
     # Real WebCrypto end-to-end encryption across independent browser profiles.
     def prepare_device(page, label):
         page.get_by_role("button", name="Settings", exact=True).first.click()
-        page.get_by_role("button", name="Encrypted devices", exact=True).click()
+        page.get_by_role("tab",name="Privacy & security",exact=True).click()
+        page.get_by_role("button",name="Encrypted devices",exact=True).click()
         dialog = page.get_by_role("dialog", name="Encrypted devices")
         expect(dialog.locator("[data-current-fingerprint]")).to_be_visible(timeout=15000)
         fp = dialog.locator("[data-current-fingerprint]").inner_text()
@@ -337,6 +339,7 @@ with sync_playwright() as pw:
     expect(p.get_by_role("dialog").get_by_text("A private test profile",exact=True)).to_be_visible()
     p.get_by_role("button",name="Cancel",exact=True).click()
     member.grant_permissions(["notifications"],origin=URL)
+    q.get_by_role("tab",name="Preferences",exact=True).click()
     q.get_by_role("button",name="Enable",exact=True).click()
     expect(q.get_by_role("button",name="Disable",exact=True)).to_be_visible()
     q.get_by_role("button",name="Disable",exact=True).click()
@@ -348,6 +351,7 @@ with sync_playwright() as pw:
     assert q.evaluate("document.documentElement.scrollWidth <= innerWidth")
     # Group membership UI with a third independent account.
     p.get_by_role("button",name="Settings",exact=True).first.click()
+    p.get_by_role("tab",name="Server & invites",exact=True).click()
     p.get_by_role("button",name="Create invitation").click()
     expect(p.get_by_role("textbox",name="Invitation token")).to_have_value(__import__("re").compile(r"^.{40,}$"))
     token = p.get_by_role("textbox",name="Invitation token").input_value()
@@ -445,6 +449,7 @@ with sync_playwright() as pw:
     # Sign out cleans all pending/draft state for this authenticated user.
     q.get_by_role("button",name="تنظیمات",exact=True).click()
     uid=q.request.get(URL+"/api/v1/me").json()["id"]
+    q.get_by_role("tab",name="حریم خصوصی",exact=True).click()
     q.get_by_role("button",name="خروج",exact=True).click()
     expect(q.get_by_role("heading",name="خوش برگشتی")).to_be_visible()
     assert q.evaluate("""uid => new Promise(resolve=>{const r=indexedDB.open('gochat-private-v1',1);r.onsuccess=()=>{const d=r.result;const x=d.transaction('account').objectStore('account').get(uid);x.onsuccess=()=>{resolve(x.result===undefined);d.close()};};})""",uid), "local state remained after signout"

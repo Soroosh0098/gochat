@@ -19,6 +19,7 @@ INDEPENDENT="I compared the fingerprint with the person's actual device through 
 
 def settings(page):
     page.get_by_role("button",name="Settings",exact=True).first.click()
+    page.get_by_role("tab",name="Privacy & security",exact=True).click()
     page.get_by_role("button",name="Encrypted devices",exact=True).click()
     d=page.get_by_role("dialog",name="Encrypted devices")
     expect(d).to_be_visible(timeout=15000)
@@ -153,6 +154,7 @@ with sync_playwright() as pw:
     ownerdevice=state["id"]
     close(d)
     p.get_by_role("button",name="Settings",exact=True).first.click()
+    p.get_by_role("tab",name="Server & invites",exact=True).click()
     p.get_by_role("button",name="Create invitation").click()
     token=p.get_by_role("textbox",name="Invitation token").input_value(timeout=10000)
     p.get_by_role("button",name="Cancel",exact=True).click()

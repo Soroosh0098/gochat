@@ -6,6 +6,8 @@ from playwright.sync_api import sync_playwright, expect
 URL=os.environ.get("GOCHAT_TEST_URL","http://localhost:8791")
 TOKEN=os.environ["GOCHAT_TEST_SETUP_TOKEN"]
 SIGNAL_ONLY=os.environ.get("GOCHAT_CALLS_SIGNALING_ONLY")=="1"
+FORCE_RELAY=os.environ.get("GOCHAT_CALLS_FORCE_RELAY")=="1"
+SCREENSHOT=os.environ.get("GOCHAT_CALLS_SCREENSHOT")
 if not URL.startswith(("http://localhost:","http://127.0.0.1:")):
     raise SystemExit("Local test instances only")
 
@@ -19,7 +21,7 @@ INIT = """
   window.__displayRequests = 0;
   const NativePC = window.RTCPeerConnection;
   window.RTCPeerConnection = class extends NativePC {
-    constructor(...args){ super(...args); window.__callPeers.push(this); }
+    constructor(config){ super(window.__forceRelay ? {...config,iceTransportPolicy:"relay"} : config); window.__callPeers.push(this); }
   };
   const getMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = (...args) => {
@@ -49,6 +51,8 @@ with sync_playwright() as pw:
           };
         })();
         """
+    if FORCE_RELAY:
+        INIT = "window.__forceRelay = true;\n" + INIT
     pages=[]
     errors=[]
     for i in range(3):
@@ -130,7 +134,21 @@ with sync_playwright() as pw:
           }
           return false;
         }""",timeout=45000)
+        if FORCE_RELAY and not SIGNAL_ONLY:
+            page.wait_for_function("""async () => {
+                for (const pc of window.__callPeers) {
+                    const stats=await pc.getStats();
+                    const t=[...stats.values()].find(s=>s.type==='transport'&&s.selectedCandidatePairId);
+                    const pair=t&&stats.get(t.selectedCandidatePairId);
+                    if (pair&&stats.get(pair.localCandidateId)?.candidateType==='relay'&&stats.get(pair.remoteCandidateId)?.candidateType==='relay') return true;
+                }
+                return false;
+            }""",timeout=45000)
+            expect(page.get_by_text("Connected · relay",exact=True)).to_be_visible(timeout=10000)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),"call UI overflow"
+    if SCREENSHOT:
+        p.screenshot(path=SCREENSHOT+"-desktop.png")
+        q.screenshot(path=SCREENSHOT+"-mobile.png")
     assert dropped and any(kind=="offer" and generation>0 for _,kind,generation in signals),signals
     assert any(kind=="answer" and generation>0 for _,kind,generation in signals),signals
     # SDP must precede candidate requests for each browser/generation.

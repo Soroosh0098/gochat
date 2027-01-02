@@ -50,3 +50,5 @@ before making stronger security claims.
 ### v1.5 device verification and local recovery
 
 See [security-v15.md](docs/security-v15.md) for updated peer-identity binding, signed recipient audiences, optional passphrase-encrypted local identity backups, backwards compatibility and remaining risks. Forward secrecy, post-compromise security and independent external security review remain unimplemented/unverified; the MLS qualification plan is intentionally not an enabled protocol.
+
+The optional embedded TURN relay is off by default. It checks active joined call credentials, confines forwarding to same-call loopback allocations, bounds allocation count and packet bandwidth, and rejects arbitrary peer endpoints. It is not a general-purpose TURN service. Network-level denial-of-service protection and independent security review remain operator/external tasks. See [call relay configuration](docs/CALLS.md).

@@ -21,7 +21,64 @@ local candidates with no third-party STUN/TURN request. LAN or otherwise
 directly reachable peers can connect without Internet access. Different NATs,
 firewalls, or client isolation may prevent direct connectivity. In that case
 operate your own STUN/TURN service, or use one explicitly approved by your
-organization. No relay server is bundled with GoChat.
+organization. An optional GoChat-only relay is bundled with the binary; no external runtime is required.
+
+### Simplest option: GoChat-only embedded relay (v1.10)
+
+For a normal self-hosted IPv4 server, this is the easiest offline setup. It
+runs inside the Go process; there is no separate package, database, Docker
+container, public STUN service, or new Caddy HTTP route. It is off by default.
+Existing external coturn configurations continue to work unchanged.
+
+In the protected GoChat environment (normally `/etc/gochat/gochat.env`), set:
+
+```ini
+GOCHAT_RELAY_IP=YOUR_REACHABLE_SERVER_IPV4
+# Optional, if public IP is translated by NAT:
+# GOCHAT_RELAY_BIND_IP=YOUR_SERVER_LOCAL_IPV4
+# In a container, an explicit 0.0.0.0 bind is also supported.
+# Optional: GOCHAT_RELAY_PORT=3478
+```
+
+Replace the placeholder with the actual address. The bind IP defaults to the
+advertised address; it must exist on the server, or be explicitly set to
+0.0.0.0 (all local IPv4 interfaces). An IPv4 address reachable by
+both clients is required. Allow inbound **3478/UDP and 3478/TCP** (or the
+configured port), and forward both to the local bind IP if behind NAT. The
+embedded relay is designed for GoChat alone: the relay-to-relay media path
+stays inside the server and its allocations bind only to loopback. Do not
+open the local allocation-port range 49160–49259 on the public firewall.
+There is no TURN/TLS listener in this mode. If the required port is blocked,
+use an appropriately configured external TURN/TLS service below.
+
+Remove external `GOCHAT_ICE_SERVERS` and `GOCHAT_TURN_SECRET` from the process
+environment before enabling this mode; mixing two modes fails explicitly
+rather than leaking credentials or accidentally routing through an
+unconfigured relay. Restart GoChat through your established service
+procedure. The server confirms that the listeners were opened; this does not
+test Internet routing. A literal address is used so the installer does not
+need DNS or Internet access. The relay is usable on a reachable private LAN
+as well. HTTPS (or trustworthy browser localhost) remains mandatory for
+browser media capture, not for installing GoChat.
+
+The relay uses Pion TURN. It issues temporary credentials scoped to a joined
+participant and active call, rejects unknown, expired and revoked participants,
+and only transfers packets between active allocations of different
+participants in the **same call**. Even an authenticated participant cannot
+use it to contact an arbitrary Internet or local service. Media allocations
+are IPv4/UDP only (client transport can be UDP or TCP); the server limits
+concurrent allocations, per-participant allocations, TCP connections, idle
+connections and packet bandwidth. These are resource safeguards, not
+protection against every possible denial-of-service attack. The relay forwards
+DTLS/SRTP media unchanged; it does not decrypt the audio/video. Direct ICE
+paths are still available and preferable where they work. The exact selected
+path is shown in the remote participant tile when browser stats support it.
+No candidate IP addresses are included in that UI.
+
+The relay has been tested with genuine TURN client allocations over UDP and
+TCP, including same-call bidirectional forwarding, cross-call isolation and
+revocation. Test from two real networks before relying on your deployment;
+firewalls, routing and captive proxies remain outside GoChat's control.
 
 ### Recommended: authenticated, self-hosted coturn
 

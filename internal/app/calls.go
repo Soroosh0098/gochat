@@ -183,15 +183,37 @@ func (s *callService) iceFor(room *callRoom, user string) []callICEServer {
 		for _, url := range config.URLs {
 			if strings.HasPrefix(url, "turn:") || strings.HasPrefix(url, "turns:") {
 				config.Username = strconv.FormatInt(room.created.Add(callLifetime+10*time.Minute).Unix(), 10) + ":" + room.id + ":" + user
-				mac := hmac.New(sha1.New, []byte(s.turnSecret))
-				mac.Write([]byte(config.Username))
-				config.Credential = base64.StdEncoding.EncodeToString(mac.Sum(nil))
+				config.Credential = turnPassword(s.turnSecret, config.Username)
 				break
 			}
 		}
 		out = append(out, config)
 	}
 	return out
+}
+
+func turnPassword(secret, username string) string {
+	mac := hmac.New(sha1.New, []byte(secret))
+	mac.Write([]byte(username))
+	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// Embedded TURN authenticates only the exact credential of an active
+// joined call participant, never a merely invited or expired user.
+func (s *callService) relayAuthorized(username string) bool {
+	parts := strings.Split(username, ":")
+	if len(parts) != 3 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room := s.rooms[parts[1]]
+	now := time.Now()
+	if room == nil || now.Sub(room.created) > callLifetime || parts[0] != strconv.FormatInt(room.created.Add(callLifetime+10*time.Minute).Unix(), 10) {
+		return false
+	}
+	p := room.peers[parts[2]]
+	return p != nil && p.status == "joined" && p.session != "" && now.Sub(p.seen) <= callHeartbeatLimit
 }
 
 func (s *callService) sweep(now time.Time) {

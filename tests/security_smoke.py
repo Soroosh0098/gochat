@@ -16,16 +16,19 @@ with sync_playwright() as pw:
     assert second.request.post(URL+"/api/v1/login",headers=headers,data={"username":"owner","password":password}).ok
     p=ctx.new_page();p.goto(URL);p.get_by_role("button",name="Settings",exact=True).first.click()
     dialog=p.get_by_role("dialog",name="Settings")
+    dialog.get_by_role("tab",name="Privacy & security",exact=True).click()
     expect(dialog.get_by_text("Active sessions (2)")).to_be_visible(timeout=10000)
     p.once("dialog",lambda d:d.accept())
     dialog.get_by_role("button",name="Sign out this session").click()
     expect(dialog.get_by_text("Active sessions (1)")).to_be_visible(timeout=10000)
     assert second.request.get(URL+"/api/v1/me").status==401 and ctx.request.get(URL+"/api/v1/me").ok
+    dialog.get_by_role("tab",name="Server & invites",exact=True).click()
     dialog.get_by_label("Expires after").select_option("1")
     dialog.get_by_role("button",name="Create invitation").click()
     expect(dialog.get_by_role("textbox",name="Invitation token")).to_have_value(re.compile(r"^.{40,}$"))
     invites=ctx.request.get(URL+"/api/v1/admin/invites").json()
     assert len(invites)==1 and 3500<invites[0]["expiresAt"]-time.time()<3700
+    dialog.get_by_role("tab",name="Privacy & security",exact=True).click()
     dialog.get_by_role("button",name="Encrypted devices",exact=True).click()
     crypto=p.get_by_role("dialog",name="Encrypted devices")
     crypto.get_by_label("Device name").fill("Security test browser")

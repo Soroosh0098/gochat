@@ -77,6 +77,7 @@ with sync_playwright() as pw:
     # New secure chat, independent browser keys and fingerprint confirmation.
     def prepare(page,label,password):
         page.get_by_role("button",name="Settings",exact=True).first.click()
+        page.get_by_role("tab",name="Privacy & security",exact=True).click()
         page.get_by_role("button",name="Encrypted devices",exact=True).click()
         d=page.get_by_role("dialog",name="Encrypted devices")
         d.get_by_label("Device name").fill(label)

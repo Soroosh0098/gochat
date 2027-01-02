@@ -1,0 +1,419 @@
+/* Settings are a dedicated responsive workspace, not a long modal checklist. */
+.dialog.settings-dialog {
+  width: min(100%, 850px);
+  height: min(88dvh, 670px);
+  max-height: min(88dvh, 670px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.settings-dialog .dialog-head {
+  flex: 0 0 auto;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.settings-dialog .dialog-head .eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+}
+.settings-dialog .dialog-head h2 {
+  font-size: 24px;
+  margin-top: 3px;
+}
+.settings-workspace {
+  display: grid;
+  grid-template-columns: 235px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.settings-sidebar {
+  background: var(--surface);
+  border-inline-end: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding: 17px 12px;
+  gap: 18px;
+  min-width: 0;
+}
+.settings-sidebar .settings-profile {
+  background: transparent;
+  padding: 5px 5px 13px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  min-width: 0;
+  gap: 10px;
+}
+.settings-sidebar .settings-profile .avatar {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 14px;
+}
+.settings-sidebar .settings-profile > div {
+  min-width: 0;
+}
+.settings-sidebar .settings-profile b,
+.settings-sidebar .settings-profile p {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-tabs {
+  display: grid;
+  gap: 5px;
+}
+.settings-tabs button {
+  min-height: 46px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 15px;
+  align-items: center;
+  text-align: start;
+  gap: 10px;
+  padding: 10px 11px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+.settings-tabs button > svg:first-child {
+  color: var(--muted);
+}
+.settings-tabs button:hover {
+  background: var(--panel);
+}
+.settings-tabs button[aria-selected="true"] {
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: 0 2px 6px #0000000a;
+  color: var(--accent);
+}
+.settings-tabs button[aria-selected="true"] > svg:first-child {
+  color: var(--accent);
+}
+.settings-tab-chevron {
+  color: var(--muted);
+  opacity: 0.5;
+}
+html[dir="rtl"] .settings-tab-chevron {
+  transform: rotate(180deg);
+}
+.settings-side-note {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 8px 5px;
+  line-height: 1.55;
+}
+.settings-side-note svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.settings-content {
+  padding: 24px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.settings-heading {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin: 0 0 20px;
+  min-width: 0;
+}
+.settings-heading-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 48px;
+  height: 48px;
+  border-radius: 15px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.settings-heading h3 {
+  margin: 0 0 4px;
+  font-size: 21px;
+  letter-spacing: -0.02em;
+}
+.settings-heading p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.settings.settings-pane {
+  margin: 0;
+  gap: 12px;
+}
+.settings-dialog .settings-pane .form {
+  margin-top: 0;
+}
+.settings-pane .setting-section,
+.settings-pane .profile-form {
+  background: var(--panel);
+  border-radius: 14px;
+}
+.settings-pane .setting-section {
+  padding: 15px;
+}
+.settings-pane .setting-section > div:first-child {
+  min-width: 0;
+}
+.settings-pane .settings-card-title {
+  font-size: 14px;
+  margin: 0 0 5px;
+}
+.settings-pane .settings-card-caption {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 0;
+}
+.settings-pane .setting-item {
+  min-height: 42px;
+}
+.settings-pane .setting-item select {
+  min-width: 128px;
+  max-width: 68%;
+}
+.settings-pane .settings-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.settings-pane .settings-account-actions > * {
+  flex: 1 1 190px;
+}
+.contact-share-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.contact-share-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  border-radius: 9px;
+  padding: 7px 10px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+.contact-qr {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  position: relative;
+  margin-top: 10px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  flex-wrap: wrap;
+}
+.contact-qr-paper {
+  background: white;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.contact-qr-paper svg {
+  width: 140px;
+  height: 140px;
+}
+.contact-qr > div:nth-child(2) {
+  flex: 1;
+  min-width: 100px;
+  padding-inline-end: 14px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.contact-qr p {
+  color: var(--muted);
+  margin: 5px 0 0;
+}
+.contact-qr > .icon {
+  position: absolute;
+  inset-inline-end: 3px;
+  top: 3px;
+}
+.settings-tabs button:focus-visible,
+.settings-content:focus-visible,
+.contact-share-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@media (max-width: 650px) {
+  .overlay:has(.settings-dialog) {
+    padding: 8px;
+    padding-block: max(8px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-bottom));
+  }
+  .dialog.settings-dialog {
+    width: 100%;
+    height: min(95dvh, 760px);
+    max-height: min(95dvh, 760px);
+    border-radius: 18px;
+  }
+  .settings-dialog .dialog-head {
+    padding: 12px 15px;
+  }
+  .settings-dialog .dialog-head h2 {
+    font-size: 21px;
+  }
+  .settings-workspace {
+    display: flex;
+    flex-direction: column;
+  }
+  .settings-sidebar {
+    flex: 0 0 auto;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+    gap: 8px;
+    padding: 8px 9px;
+  }
+  .settings-sidebar .settings-profile {
+    padding: 3px 4px 5px;
+    border: 0;
+  }
+  .settings-sidebar .settings-profile .avatar {
+    width: 33px;
+    height: 33px;
+    border-radius: 10px;
+  }
+  .settings-sidebar .settings-profile p {
+    font-size: 10px;
+    margin-top: 2px;
+  }
+  .settings-sidebar .settings-profile b {
+    font-size: 13px;
+  }
+  .settings-tabs {
+    grid-template-columns: repeat(var(--settings-tabs), minmax(0, 1fr));
+    gap: 4px;
+  }
+  .settings-tabs button {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    gap: 3px;
+    min-width: 0;
+    min-height: 59px;
+    font-size: 10px;
+    line-height: 1.15;
+    padding: 6px 3px;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .settings-tabs button > span {
+    display: block;
+    max-width: 100%;
+  }
+  .settings-tab-chevron,
+  .settings-side-note {
+    display: none;
+  }
+  .settings-content {
+    flex: 1;
+    padding: 15px;
+    scrollbar-gutter: auto;
+  }
+  .settings-heading {
+    gap: 9px;
+    margin-bottom: 12px;
+  }
+  .settings-heading-icon {
+    flex-basis: 37px;
+    height: 37px;
+    border-radius: 10px;
+  }
+  .settings-heading-icon svg {
+    width: 21px;
+    height: 21px;
+  }
+  .settings-heading h3 {
+    font-size: 18px;
+  }
+  .settings-heading p {
+    font-size: 11px;
+  }
+  .settings-pane .setting-section {
+    padding: 11px;
+  }
+  .settings-pane .setting-item select {
+    min-width: 104px;
+    max-width: 63%;
+  }
+}
+@media (orientation: landscape) and (max-height: 520px) and (min-width: 651px) {
+  .dialog.settings-dialog {
+    height: 94dvh;
+    max-height: 94dvh;
+  }
+  .settings-dialog .dialog-head {
+    padding: 9px 16px;
+  }
+  .settings-workspace {
+    grid-template-columns: 205px minmax(0, 1fr);
+  }
+  .settings-sidebar {
+    gap: 6px;
+    padding: 7px 9px;
+    overflow: auto;
+  }
+  .settings-tabs {
+    gap: 2px;
+  }
+  .settings-tabs button {
+    min-height: 35px;
+    padding: 6px 8px;
+  }
+  .settings-sidebar .settings-profile {
+    padding: 2px 3px 5px;
+  }
+  .settings-side-note {
+    display: none;
+  }
+  .settings-content {
+    padding: 13px 15px;
+  }
+  .settings-heading {
+    margin-bottom: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-dialog {
+    animation: none;
+  }
+}
+.contact-import {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  flex-direction: column;
+}
+.contact-import small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.contact-import .contact-share-button {
+  max-width: 100%;
+  text-align: start;
+}
+.settings-sidebar .settings-role{display:inline-block;font-size:10px;font-weight:650;color:var(--accent);line-height:1.3;margin-top:3px;}
+@media (max-width:650px){.settings-sidebar .settings-profile p,.settings-sidebar .settings-role{display:inline-block;vertical-align:baseline;margin-inline-end:7px;max-width:100%;}}

@@ -126,6 +126,7 @@ with sync_playwright() as pw:
     q.set_viewport_size({"width":390,"height":844})
     q.get_by_role("button",name="Back",exact=True).click()
     q.get_by_role("button",name="Settings",exact=True).click()
+    q.get_by_role("tab",name="Preferences",exact=True).click()
     q.get_by_role("dialog").get_by_label("Appearance").select_option("dark")
     q.get_by_role("dialog").get_by_label("Language").select_option("fa")
     expect(q.locator("html")).to_have_attribute("dir","rtl")
