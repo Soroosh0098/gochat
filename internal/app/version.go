@@ -1,4 +1,4 @@
 package app
 
 // Version identifies the server and its embedded frontend release.
-const Version = "1.8.1"
+const Version = "1.9.0"

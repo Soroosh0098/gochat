@@ -15,3 +15,5 @@
 .game-invite-players li small{color:var(--muted);font-size:.69rem}
 .game-invite-open{white-space:normal;width:100%;font-size:.84rem;min-height:40px;padding:8px}
 .game-invite-disclosure{line-height:1.5}
+
+.game-invite-icon .game-mini-art{width:85%;height:85%;filter:drop-shadow(0 2px 2px #312d2340);}

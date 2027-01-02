@@ -1,6 +1,6 @@
 "use client";
 import "./games-family.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 
 type FamilyAction = {
@@ -17,6 +17,8 @@ type FamilyProps = {
   busy: boolean;
   move: (a: FamilyAction) => void;
   spectator?: boolean;
+  names?:string[];
+  revision?:number;
 };
 type Dot = [number, number];
 const tr = (lang: string, en: string, fa: string) => (lang === "fa" ? fa : en);
@@ -133,11 +135,29 @@ export function LudoBoard({
   move,
   spectator,
   lang,
+  names,
+  revision,
 }: FamilyProps) {
   const pieces: number[][] = view.pieces || [];
   const legal: FamilyAction[] = spectator || busy ? [] : view.legal || [];
   const roll = legal.find((a) => a.kind === "roll");
   const board = useRef<HTMLDivElement>(null);
+  const previousRevision=useRef(revision), travel=useRef<Animation|null>(null);
+  const labelPlayer=(n:number)=>!spectator&&n===seat?tr(lang,"You","شما"):names?.[n]||playerName(lang,n);
+  useLayoutEffect(()=>{
+    const last=previousRevision.current;previousRevision.current=revision;
+    if(last===revision)return;
+    travel.current?.cancel();travel.current=null;
+    if(revision===undefined||last===undefined||revision!==last+1||!board.current||window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+    const s=view.lastSeat,p=view.lastPiece,from=view.lastFrom,to=view.lastTo;
+    if(s<0||p<0||from< -1||to<0||to-from>6||to<=from||!Number.isInteger(view.offsets?.[s]))return;
+    const button=board.current.querySelector<HTMLElement>(`[data-ludo-token="${s}-${p}"]`);if(!button?.animate)return;
+    const final=pieceDot(view.offsets[s],to,p),rect=board.current.getBoundingClientRect();
+    const path=Array.from({length:to-from+1},(_,i)=>pieceDot(view.offsets[s],from+i,p));
+    const frames:Keyframe[]=path.flatMap(([row,col],i)=>{const x=(col-final[1])*rect.width/15,y=(row-final[0])*rect.height/15;return i===path.length-1?[{translate:"0px 0px"}]:[{translate:`${x}px ${y}px`},{translate:`${(x+(path[i+1][1]-final[1])*rect.width/15)/2}px ${(y+(path[i+1][0]-final[0])*rect.height/15)/2-4}px`}];});
+    travel.current=button.animate(frames,{duration:Math.min(850,Math.max(180,(path.length-1)*110)),easing:"linear"});
+    return()=>{travel.current?.cancel();travel.current=null;};
+  },[revision]); // server-confirmed consecutive move only
   const dragRef = useRef<{
     key: string;
     x: number;
@@ -239,7 +259,7 @@ export function LudoBoard({
               "یکی از مهره‌های روشن را حرکت دهید",
             )
           : tr(lang, "Your turn · Roll the dice", "نوبت شماست · تاس بیندازید")
-        : `${playerName(lang, view.turn)} · ${tr(lang, "to play", "نوبت بازی")}`;
+        : `${labelPlayer(view.turn)} · ${tr(lang, "to play", "نوبت بازی")}`;
   return (
     <div className="family-game ludo-shell">
       <div className="family-status">
@@ -348,6 +368,7 @@ export function LudoBoard({
             <button
               key={key}
               type="button"
+              data-ludo-token={key}
               className={`ludo-pawn ${action ? "movable" : ""} ${cap ? "captured" : ""} ${recent ? "recent" : ""} ${delta ? "dragging" : ""}`}
               style={asStyle({
                 ...pointStyle(d),
@@ -359,7 +380,7 @@ export function LudoBoard({
                 "--drag-y": `${delta?.dy || 0}px`,
                 "--scale": stack ? 0.48 : 0.76,
               })}
-              aria-label={`${playerName(lang, s)}, ${tr(lang, "pawn", "مهره")} ${p + 1}, ${pos < 0 ? tr(lang, "yard", "خانه") : pos === 56 ? tr(lang, "finished", "رسیده") : pos}${action ? `, ${tr(lang, "move", "حرکت")}` : ""}`}
+              aria-label={`${labelPlayer(s)}, ${tr(lang, "pawn", "مهره")} ${p + 1}, ${pos < 0 ? tr(lang, "yard", "خانه") : pos === 56 ? tr(lang, "finished", "رسیده") : pos}${action ? `, ${tr(lang, "move", "حرکت")}` : ""}`}
               aria-disabled={!action}
               tabIndex={action ? 0 : -1}
               onClick={() => {
@@ -383,8 +404,7 @@ export function LudoBoard({
             key={i}
           >
             <span>
-              {playerName(lang, i)}
-              {i === seat && !spectator ? ` · ${tr(lang, "You", "شما")}` : ""}
+              {labelPlayer(i)}
             </span>
             <b>{n}/4</b>
           </div>
@@ -468,7 +488,9 @@ export function DominoesBoard({
   busy,
   move,
   spectator,
+  names,
 }: FamilyProps) {
+  const labelPlayer=(n:number)=>!spectator&&n===seat?tr(lang,"You","شما"):names?.[n]||playerName(lang,n);
   const legal: FamilyAction[] = spectator || busy ? [] : view.legal || [];
   const chain: { a: number; b: number }[] = view.chain || [];
   const hand: string[] = spectator ? [] : view.hand || [];
@@ -555,7 +577,7 @@ export function DominoesBoard({
         ? tr(lang, "Round completed", "دور تمام شد")
         : view.turn === seat && !spectator
           ? tr(lang, "Your turn", "نوبت شماست")
-          : `${playerName(lang, view.turn)} · ${tr(lang, "to play", "نوبت بازی")}`;
+          : `${labelPlayer(view.turn)} · ${tr(lang, "to play", "نوبت بازی")}`;
   const last =
     view.lastSeat >= 0
       ? view.lastAction === "draw"
@@ -591,8 +613,7 @@ export function DominoesBoard({
             style={asStyle({ "--piece": players[i] })}
           >
             <span>
-              {playerName(lang, i)}{" "}
-              {i === seat && !spectator ? `· ${tr(lang, "You", "شما")}` : ""}
+              {labelPlayer(i)}
             </span>
             <b>
               {score} <small>{tr(lang, "pts", "امتیاز")}</small>
@@ -657,7 +678,7 @@ export function DominoesBoard({
         </div>
         <div className="domino-table-note" dir={lang === "fa" ? "rtl" : "ltr"}>
           {last
-            ? `${playerName(lang, view.lastSeat)} · ${last}`
+            ? `${labelPlayer(view.lastSeat)} · ${last}`
             : tr(
                 lang,
                 "Connect matching numbers",
@@ -669,7 +690,7 @@ export function DominoesBoard({
         <div className="domino-round-summary">
           <b>
             {(view.roundWinners || [])
-              .map((i: number) => playerName(lang, i))
+              .map((i: number) => labelPlayer(i))
               .join(lang === "fa" ? " و " : " & ")}{" "}
             · {tr(lang, "Round winner", "برندهٔ دور")}
           </b>

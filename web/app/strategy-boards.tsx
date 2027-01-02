@@ -2,6 +2,7 @@
 import "./strategy-board.css";
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type CSSProperties,
@@ -155,7 +156,7 @@ const copy = {
 const promotionValue: Record<string, number> = { Q: 5, R: 4, B: 3, N: 2 };
 
 function ChessPiece({ piece }: { piece: number }) {
-  const type = Math.abs(piece);
+  const type = Math.abs(piece), gradient=useId();
   // Original vector chess silhouettes, with distinct profiles at phone sizes.
   return (
     <svg
@@ -165,12 +166,13 @@ function ChessPiece({ piece }: { piece: number }) {
       }
       aria-hidden="true"
     >
+      <defs><linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={piece>0?"#fffff4":"#656d78"}/><stop offset=".43" stopColor={piece>0?"#f0e2c1":"#313842"}/><stop offset="1" stopColor={piece>0?"#c5a77e":"#131b25"}/></linearGradient></defs>
       <g
         stroke="var(--piece-edge)"
         strokeWidth="2.1"
         strokeLinejoin="round"
         strokeLinecap="round"
-        fill="var(--piece-fill)"
+        fill={`url(#${gradient})`}
       >
         {type === 1 && (
           <>

@@ -1,6 +1,7 @@
 "use client";
-import { ArrowUpRight, Check, Clock3, Gamepad2, Users } from "lucide-react";
+import { ArrowUpRight, Check, Clock3, Users } from "lucide-react";
 import "./game-invite.css";
+import {GameArtIcon} from "./game-art";
 
 export type GameInvitation = {
   roomId?: string;
@@ -55,7 +56,7 @@ export function GameInviteCard({
     : (fa?"باز کردن بازی":"Open game");
   return <article className="game-invite-card" aria-label={fa?"دعوت بازی":"Game invitation"}>
     <header>
-      <span className="game-invite-icon"><Gamepad2 size={22}/></span>
+      <span className="game-invite-icon"><GameArtIcon kind={v.kind==="texas-holdem"?"poker":v.kind}/></span>
       <div>
         <small>{fa?"دعوت به بازی":"Game invitation"} · <span dir="auto">{sender}</span></small>
         <strong dir="auto">{title}</strong>

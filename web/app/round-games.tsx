@@ -77,12 +77,14 @@ function RoundFrame({v,p,left,duration,title,subtitle,children}:{v:Common;p:Prop
   <div className="rg-round-track" role="progressbar" aria-label={tx(lang,"round")} aria-valuenow={v.round} aria-valuemax={v.maxRounds} aria-valuemin={0}>
    {Array.from({length:v.maxRounds},(_,i)=><i key={i} className={i+1<v.round?"past":i+1===v.round?"current":""}/>)}
   </div>
+  {children}
+  <details className="rg-scores-panel" open={v.phase==="finished"?true:undefined}>
+  <summary>{tx(lang,"score")}{p.seat>=0&&<b>{tx(lang,"you")}: {digits(v.scores[p.seat]||0,lang)}</b>}</summary>
   <div className="rg-scoreboard" aria-label={tx(lang,"score")}>{v.scores.map((score,i)=>{
    const lead=v.phase==="finished"&&score===highest;
    const pending=v.phase==="write"||v.phase==="answer"?v.submitted?.[i]:v.phase==="score"||v.phase==="reveal"?v.ready?.[i]:false;
    return <div key={i} className={"rg-player "+(lead?"rg-lead":"")+(i===p.seat?" rg-self":"")} style={{"--seat":colors[i%colors.length]} as React.CSSProperties}><span className="rg-avatar"><span>{digits(i+1,lang)}</span>{pending&&<Check size={12}/>}</span><span className="rg-player-name" dir="auto">{player(i,p)}{i===p.seat&&<small> · {tx(lang,"you")}</small>}</span><strong>{digits(score,lang)}{lead&&<Trophy size={13}/>}</strong></div>;
-  })}</div>
-  {children}
+  })}</div></details>
  </section>;
 }
 function StageActions({v,p,left,timeout,primary,children}:{v:Common;p:Props;left:number;timeout?:string;primary?:React.ReactNode;children?:React.ReactNode}){

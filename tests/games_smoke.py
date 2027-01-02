@@ -119,6 +119,14 @@ with sync_playwright() as pw:
     assert phase["phase"]=="trump" and len(phase["hand"])==5
     page.get_by_role("button",name="Spades",exact=True).click()
     after=wait_revision(owner,id,s["revision"]);assert after["view"]["trump"]=="S"
+    # All 13 cards, including first and last, must remain reachable on a
+    # desktop or phone. An overflowing centered hand can clip its leading cards.
+    for player in pages:
+        hand=player.locator(".card-hand .playing-card")
+        expect(hand).to_have_count(13,timeout=15000)
+        for elt in (hand.first,hand.last):
+            elt.scroll_into_view_if_needed()
+            assert elt.evaluate("e=>{const c=e.getBoundingClientRect(),h=e.closest('.card-hand').getBoundingClientRect();return c.left+c.width/2>=h.left&&c.left+c.width/2<=h.right&&c.top+c.height/2>=h.top&&c.top+c.height/2<=h.bottom}"),"card clipped inside hand"
     page,s=next_actor(id,4);own=state(page,id)["view"];legal=next(x for x in own["legal"] if x["kind"]=="play")
     card=page.get_by_role("button",name="Card "+legal["card"],exact=True);expect(card).to_be_enabled(timeout=15000);card.click()
     wait_revision(owner,id,s["revision"]);expect(pages[2].locator(".trick-cards .playing-card")).to_have_count(1,timeout=15000)

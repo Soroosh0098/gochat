@@ -8,12 +8,13 @@ import {PictionaryBoard} from "./pictionary-game";
 import {QuizBoard, ScattergoriesBoard} from "./round-games";
 import "./game-interactive.css";
 import "./game-fullscreen.css";
+import "./game-premium.css";
+import { GameArtIcon, CardFaceArt, TicToken } from "./game-art";
 import { GameCompetition } from "./game-competition";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   Gamepad2,
   LoaderCircle,
   Plus,
@@ -21,7 +22,6 @@ import {
   X,
   Trophy,
   Users,
-  Dices,
   Check,
   Spade,
   ChevronDown,
@@ -486,7 +486,7 @@ async function api<T>(path: string, body?: object): Promise<T> {
         }),
   });
   const data = await res.json().catch(() => ({ error: "error" }));
-  if (!res.ok) throw Error(data.error || "error");
+  if (!res.ok) throw Object.assign(new Error(data.error || "error"),{status:res.status});
   return data as T;
 }
 export function useGames(user: string, lowBandwidth=false) {
@@ -567,19 +567,7 @@ export function GameButton({
   );
 }
 function GameIcon({ kind }: { kind: Kind }) {
-  return (
-    <span className={"game-icon game-icon-" + kind} aria-hidden>
-      {kind === "snakes" ? (
-        <ArrowUpRight size={25} />
-      ) : kind === "backgammon" ? (
-        <Dices size={24} />
-      ) : kind === "hokm" ? (
-        <Spade size={24} />
-      ) : (
-        gameInfo(kind).icon
-      )}
-    </span>
-  );
+  return <span className={"game-icon game-icon-" + kind} aria-hidden><GameArtIcon kind={kind}/></span>;
 }
 // Touch drag mirrors desktop drag without waiting for native HTML drag support.
 // Tap and keyboard clicks still use the ordinary button action.
@@ -678,7 +666,7 @@ function Card({
         {rank}
         <em>{suits[s]}</em>
       </b>
-      <span className="card-pip">{suits[s]}</span>
+      <CardFaceArt rank={rank==="T"?"10":rank} s={s}/>
       <b className="card-corner card-corner-bottom">
         {rank}
         <em>{suits[s]}</em>
@@ -694,7 +682,7 @@ function Card({
         {rank}
         <em>{suits[s]}</em>
       </b>
-      <span className="card-pip">{suits[s]}</span>
+      <CardFaceArt rank={rank==="T"?"10":rank} s={s}/>
       <b className="card-corner card-corner-bottom">
         {rank}
         <em>{suits[s]}</em>
@@ -800,6 +788,13 @@ function GridBoard({
     four = room.kind === "connect-four",
     w = v.width || 3;
   const [hoverColumn, setHoverColumn] = useState<number | null>(null);
+  const gridRefs=useRef<Array<HTMLButtonElement|null>>([]);
+  function navigate(e:React.KeyboardEvent<HTMLButtonElement>,i:number){
+    const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:!four&&e.key==="ArrowUp"?-w:!four&&e.key==="ArrowDown"?w:0;
+    if(!step&&e.key!=="Home"&&e.key!=="End")return;
+    e.preventDefault();const count=four?w:(v.cells?.length||w*w);let next=e.key==="Home"?0:e.key==="End"?count-1:i+step;const increment=e.key==="Home"?1:e.key==="End"?-1:step;
+    while(next>=0&&next<count){const node=gridRefs.current[next];if(node&&!node.disabled){node.focus();return;}next+=increment;}
+  }
   const own = room.seat;
   const drop = (col: number) =>
     legal.find((a) => a.kind === "drop" && a.to === col);
@@ -842,6 +837,8 @@ function GridBoard({
               <button
                 key={col}
                 aria-label={"Drop column " + (col + 1)}
+                ref={el=>{gridRefs.current[col]=el;}}
+                onKeyDown={e=>navigate(e,col)}
                 disabled={busy || !a}
                 onPointerEnter={() => setHoverColumn(col)}
                 onFocus={() => setHoverColumn(col)}
@@ -902,7 +899,9 @@ function GridBoard({
             <button
               key={i}
               className={cls}
-              aria-label={"Cell " + (i + 1)}
+              aria-label={"Cell " + (i + 1) + (piece?` · ${piece}`:"")}
+              ref={el=>{gridRefs.current[i]=el;}}
+              onKeyDown={e=>navigate(e,i)}
               disabled={busy || !a}
               onClick={() => a && move(a)}
             >
@@ -911,7 +910,7 @@ function GridBoard({
                   key={v.last === i ? room.revision : 0}
                   className="tic-piece"
                 >
-                  {piece}
+                  <TicToken seat={cell}/>
                 </span>
               )}
             </button>
@@ -925,6 +924,17 @@ function snakeXY(n: number) {
   const row = Math.floor((n - 1) / 10),
     col = (n - 1) % 10;
   return [((row % 2 ? 9 - col : col) + 0.5) * 100, (9 - row + 0.5) * 100];
+}
+function snakeLinkPath(start:number,end:number){
+  const [x,y]=snakeXY(start),[a,b]=snakeXY(end),mx=(x+a)/2,my=(y+b)/2;
+  return `M${x} ${y} Q${mx+65} ${y}, ${mx} ${my} T${a} ${b}`;
+}
+function snakeTravel(start:number,end:number):number[][]{
+  const [x,y]=snakeXY(start),[a,b]=snakeXY(end),mx=(x+a)/2,my=(y+b)/2;
+  const q=(p:number[],c:number[],z:number[],t:number)=>p.map((v,i)=>(1-t)**2*v+2*(1-t)*t*c[i]+t*t*z[i]);
+  if(end>start)return Array.from({length:8},(_,i)=>[x+(a-x)*(i+1)/8,y+(b-y)*(i+1)/8]);
+  const c=[mx+65,y],mid=[mx,my],c2=[2*mx-c[0],2*my-c[1]];
+  return [...Array.from({length:5},(_,i)=>q([x,y],c,mid,(i+1)/5)),...Array.from({length:5},(_,i)=>q(mid,c2,[a,b],(i+1)/5))];
 }
 function SnakesBoard({
   room,
@@ -947,7 +957,9 @@ function SnakesBoard({
   const lastRevision = useRef(room.revision);
   useEffect(() => {
     if (lastRevision.current === room.revision) return;
+    const consecutive=room.revision===lastRevision.current+1;
     lastRevision.current = room.revision;
+    if(!consecutive)return; // A reconnect snapshot is not a reenactment.
     const board = boardRef.current,
       seat = v.lastSeat ?? -1,
       landed = v.landed ?? 0;
@@ -967,20 +979,19 @@ function SnakesBoard({
     );
     if (!token || !token.animate) return;
     const from = Math.max(1, landed - v.die);
-    const route = Array.from({ length: landed - from + 1 }, (_, i) => from + i);
-    if (final !== landed) route.push(final);
+    const route = Array.from({ length: landed - from + 1 }, (_, i) => snakeXY(from+i));
+    if (final !== landed) route.push(...snakeTravel(landed,final));
     const [x, y] = snakeXY(final),
       width = board.clientWidth,
       height = board.clientHeight,
       offset = (seat - 1.5) * 5;
     token.animate(
-      route.map((n) => {
-        const [px, py] = snakeXY(n);
+      route.map(([px,py]) => {
         return {
           transform: `translate(calc(-50% + ${offset + ((px - x) * width) / 1000}px),calc(-50% + ${((py - y) * height) / 1000}px))`,
         };
       }),
-      { duration: Math.min(900, route.length * 105), easing: "ease-out" },
+      { duration: Math.min(1500, route.length * 90), easing: "ease-out" },
     );
   }, [room.revision]); // Only animate new server-confirmed moves.
   const cells = Array.from({ length: 100 }, (_, i) => {
@@ -1005,44 +1016,26 @@ function SnakesBoard({
               [x, y] = snakeXY(start),
               [a, b] = snakeXY(end),
               up = end > start;
-            const mx = (x + a) / 2,
-              my = (y + b) / 2;
+            const length=Math.hypot(a-x,b-y)||1,nx=-(b-y)/length*15,ny=(a-x)/length*15;
+            const heading=Math.atan2(b-y,a-x)*180/Math.PI;
             return (
               <g key={k}>
-                {up ? (
-                  <>
-                    <path
-                      d={`M${x - 10} ${y} L${a - 10} ${b} M${x + 10} ${y} L${a + 10} ${b}`}
-                      stroke="#148866"
-                      strokeWidth="8"
-                      opacity=".8"
-                      fill="none"
-                    />
-                    {Array.from({ length: 7 }, (_, i) => (
-                      <path
-                        key={i}
-                        d={`M${x + ((a - x) * i) / 7 - 14} ${y + ((b - y) * i) / 7} l28 0`}
-                        stroke="#148866"
-                        strokeWidth="6"
-                      />
-                    ))}
-                  </>
-                ) : (
-                  <path
-                    d={`M${x} ${y} Q${mx + 65} ${y}, ${mx} ${my} T${a} ${b}`}
-                    stroke="#e45858"
-                    strokeWidth="15"
-                    strokeLinecap="round"
-                    fill="none"
-                    opacity=".75"
-                  />
-                )}
-                <circle
-                  cx={x}
-                  cy={y}
-                  r={13}
-                  fill={up ? "#148866" : "#e45858"}
-                />
+                {up ? <>
+                  <path d={`M${x+nx} ${y+ny}L${a+nx} ${b+ny}M${x-nx} ${y-ny}L${a-nx} ${b-ny}`} stroke="#68543b" strokeWidth="11" fill="none" opacity=".8"/>
+                  <path d={`M${x+nx} ${y+ny}L${a+nx} ${b+ny}M${x-nx} ${y-ny}L${a-nx} ${b-ny}`} stroke="#ba8c4c" strokeWidth="6" fill="none"/>
+                  {Array.from({length:Math.max(3,Math.floor(length/42))},(_,i)=>{const f=(i+.5)/Math.max(3,Math.floor(length/42)),px=x+(a-x)*f,py=y+(b-y)*f;return <path key={i} d={`M${px+nx} ${py+ny}L${px-nx} ${py-ny}`} stroke="#b48240" strokeWidth="7" strokeLinecap="round"/>;})}
+                  <circle cx={x} cy={y} r="9" fill="#bd8a41" stroke="#6b4c2b" strokeWidth="2"/>
+                </>:<>
+                  <path d={snakeLinkPath(start,end)} stroke="#71393a" strokeWidth="20" strokeLinecap="round" fill="none" opacity=".7"/>
+                  <path d={snakeLinkPath(start,end)} stroke="#e76851" strokeWidth="15" strokeLinecap="round" fill="none"/>
+                  <path d={snakeLinkPath(start,end)} stroke="#ffc28a" strokeWidth="4" strokeDasharray="8 10" strokeLinecap="round" fill="none" opacity=".8"/>
+                  <g transform={`translate(${x} ${y}) rotate(${heading})`}>
+                    <ellipse rx="18" ry="13" fill="#dc5e4d" stroke="#79383a" strokeWidth="2"/>
+                    <ellipse cx="5" cy="-7" rx="4.7" ry="4" fill="#fff7da"/><ellipse cx="5" cy="7" rx="4.7" ry="4" fill="#fff7da"/>
+                    <circle cx="7" cy="-7" r="2.3" fill="#492e32"/><circle cx="7" cy="7" r="2.3" fill="#492e32"/>
+                    <path d="M16 0h9l5 -4m-5 4 5 4" fill="none" stroke="#9e2245" strokeWidth="2.5" strokeLinecap="round"/>
+                  </g>
+                </>}
               </g>
             );
           })}
@@ -1470,20 +1463,9 @@ function CardsBoard({
                 {t("trump")}: {suits[v.trump || ""] || "—"}
               </span>
             </div>
-            <div className="trick-cards">
-              {(v.trick || []).map((p) => (
-                <div key={p.seat + "-" + p.card} className="trick-played">
-                  <Card value={p.card} />
-                  <small>{who(room, p.seat, lang)}</small>
-                </div>
-              ))}
-              {!v.trick?.length && (
-                <p>
-                  {v.phase === "trump"
-                    ? t("chooseSuit")
-                    : t("turn") + ": " + who(room, v.turn, lang)}
-                </p>
-              )}
+            <div className="trick-cards hokm-compass" aria-label={lang==="fa"?"میز حکم":"Hokm trick table"}>
+              {room.players.map(player=>{const relative=(player.seat-room.seat+4)%4,played=(v.trick||[]).find(p=>p.seat===player.seat);return <div key={player.id} className={`hokm-table-seat hokm-position-${relative}${v.turn===player.seat?" is-turn":""}`}><small dir="auto">{who(room,player.seat,lang)}</small>{played?<div className="trick-played" key={played.card}><Card value={played.card}/></div>:<span className="hokm-card-slot" aria-hidden="true">{(player.seat+1)}</span>}</div>;})}
+              <div className="hokm-table-center"><span>{suits[v.trump||""]||"♠"}</span><small>{v.phase==="trump"?t("chooseSuit"):(v.trick?.length||0)+"/4"}</small></div>
             </div>
             {(v.lastTrick || []).length > 0 && (
               <details>
@@ -1748,7 +1730,7 @@ function PokerBoard({
         </span>
         <span>{label("Play points only", "فقط امتیاز مجازی")}</span>
       </div>
-      <div className="poker-table" dir="ltr">
+      <div className="poker-table" dir="ltr" data-opponents={Math.max(1,tableSeats.length)}>
         <div
           className="poker-opponents"
           style={
@@ -2018,9 +2000,9 @@ function AddedBoard({room,lang,busy,move}:{room:Room;lang:Lang;busy:boolean;move
     case "chess":return <ChessBoard {...props}/>;
     case "checkers":return <CheckersBoard {...props}/>;
     case "battleship":return <BattleshipBoard {...props}/>;
-    case "dots":return <DotsBoard {...props}/>;
-    case "ludo":return <LudoBoard {...props}/>;
-    case "dominoes":return <DominoesBoard {...props}/>;
+    case "dots":return <DotsBoard {...props} names={names}/>;
+    case "ludo":return <LudoBoard {...props} names={names} revision={room.revision}/>;
+    case "dominoes":return <DominoesBoard {...props} names={names}/>;
     case "mafia":return <MafiaBoard {...props} players={players}/>;
     case "pictionary":return <PictionaryBoard {...props} players={players}/>;
     case "quiz":return <QuizBoard {...props} names={names}/>;
@@ -2054,10 +2036,12 @@ export function GameCenter({
     [fullscreen, setFullscreen] = useState(true),
     [creating, setCreating] = useState(false),
     [kind, setKind] = useState<Kind>("tic-tac-toe"),
+    [gameCategory,setGameCategory]=useState<"all"|"board"|"cards"|"party">("all"),
     [people, setPeople] = useState<Person[]>([]),
     [chosen, setChosen] = useState<string[]>([]),
     [busy, setBusy] = useState(false),
     [loadingRoom, setLoadingRoom] = useState(false),
+    [roomSyncError,setRoomSyncError]=useState<""|"network"|"unavailable">(""),
     [error, setError] = useState(""),
     [onlyChat, setOnlyChat] = useState(false),
     [peopleLoading, setPeopleLoading] = useState(false),[allowSpectators,setAllowSpectators]=useState(false),[watchRooms,setWatchRooms]=useState<Room[]>([]),[stats,setStats]=useState<GameStat[]>([]);
@@ -2089,11 +2073,15 @@ export function GameCenter({
       if (show) setLoadingRoom(true);
       try {
         const v = await api<Room>("games/" + encodeURIComponent(gameId));
-        if (n === sequence.current && account.current === user) setRoom(v);
+        if (n === sequence.current && account.current === user) {setRoom(v);setRoomSyncError("");}
       } catch (e) {
-        if (n === sequence.current) {
-          setError((e as Error).message);
-          setRoom(null);
+        if (n === sequence.current && account.current === user) {
+          const status=(e as Error & {status?:number}).status;
+          const transient=status===undefined||status>=500||status===429;
+          setRoomSyncError(transient?"network":"unavailable");
+          // Retain a same-room board during a temporary connection failure,
+          // but never after a permission denial or a different room is opened.
+          setRoom(old=>transient&&old?.id===gameId?old:null);
         }
       } finally {
         if (n === sequence.current) setLoadingRoom(false);
@@ -2111,6 +2099,7 @@ export function GameCenter({
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     setRoom(null);
+    setRoomSyncError("");
     if (!id) return;
     void fetchRoom(id, true);
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -2155,12 +2144,12 @@ export function GameCenter({
   const finishedKey=rooms.filter(r=>r.status==="finished").map(r=>r.id).join(",");
   useEffect(()=>{let live=true;void api<GameStat[]>("games/stats").then(v=>{if(live)setStats(v);}).catch(()=>{});return()=>{live=false;};},[user,finishedKey]);
   async function rematch(){
-    if(!room||busy||room.spectator||room.directRestricted||room.tournament)return;setBusy(true);setError("");
+    if(!room||busy||roomSyncError||room.spectator||room.directRestricted||room.tournament)return;setBusy(true);setError("");
     try{const r=await api<{id:string}>("games/"+encodeURIComponent(room.id)+"/rematch",{});select(r.id);await refresh();}
     catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   async function toggleWatch(){
-    if(!room||busy||room.creator!==user||room.spectator||room.tournament||(room.directRestricted&&!room.watchAllowed))return;
+    if(!room||busy||roomSyncError||room.creator!==user||room.spectator||room.tournament||(room.directRestricted&&!room.watchAllowed))return;
     const gameId=room.id;setBusy(true);setError("");
     try{await api("games/"+encodeURIComponent(gameId)+"/spectators",{allow:!room.watchAllowed});await fetchRoom(gameId);await refresh();}
     catch(e){setError((e as Error).message);}finally{setBusy(false);}
@@ -2180,6 +2169,9 @@ export function GameCenter({
     setCreating(true);
   };
   const info = gameInfo(kind);
+  const categories=[{key:"all",en:"All games",fa:"همه بازی‌ها"},{key:"board",en:"Board games",fa:"بازی‌های رومیزی"},{key:"cards",en:"Cards",fa:"بازی‌های کارتی"},{key:"party",en:"Party",fa:"گروهی"}] as const;
+  const categoryOf=(k:Kind)=>["hokm","haft","poker"].includes(k)?"cards":["mafia","pictionary","quiz","scattergories"].includes(k)?"party":"board";
+  const shownGames=catalog.filter(g=>gameCategory==="all"||categoryOf(g.kind)===gameCategory);
   async function create() {
     if (
       !chat || chat.directRestricted ||
@@ -2205,28 +2197,39 @@ export function GameCenter({
     }
   }
   const acting = useRef(false);
+  const [movePending,setMovePending]=useState(false);
+  const [moveNotice,setMoveNotice]=useState("");
+  const noticeTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const activeGame=useRef(id);activeGame.current=id;
+  useEffect(()=>()=>clearTimeout(noticeTimer.current),[]);
+  useEffect(()=>{setMoveNotice("");setMovePending(false);clearTimeout(noticeTimer.current);},[id]);
   const [retryMove,setRetryMove]=useState<{id:string;phase?:string;round?:number;move:Action}|null>(null);
-  const canRetry=!!(retryMove && room?.id===retryMove.id && room.status==="active" && !room.directRestricted &&
+  const canRetry=!!(!roomSyncError&&retryMove && room?.id===retryMove.id && room.status==="active" && !room.directRestricted &&
     room.view?.phase===retryMove.phase && room.view?.round===retryMove.round &&
     room.view?.legal.some(a=>a.kind===retryMove.move.kind &&
       (a.to===undefined || a.to===retryMove.move.to || (a.to===0 && retryMove.move.to===undefined))));
 
-  async function act(action: string, move?: Action) {
-    if (!room || busy || room.spectator || acting.current || (room.directRestricted && (action==="accept"||action==="move"))) return;
+  async function act(action: string, move?: Action, automatic=false) {
+    if (!room || busy || roomSyncError || room.spectator || acting.current || (room.directRestricted && (action==="accept"||action==="move"))) return;
     acting.current=true;
     setRetryMove(null);
     setBusy(true);
     setError("");
     const gameId = room.id;
+    if(action==="move"&&!automatic){clearTimeout(noticeTimer.current);setMoveNotice("");setMovePending(true);}
     try {
       await api("games/" + encodeURIComponent(gameId) + "/action", {
         revision: room.revision,
         action,
         move,
       });
+      if(activeGame.current!==gameId){await refresh();return;}
       await fetchRoom(gameId);
       await refresh();
+      if(action==="move"&&!automatic&&activeGame.current===gameId){setMoveNotice(lang==="fa"?"حرکت ثبت شد":"Move accepted");noticeTimer.current=setTimeout(()=>setMoveNotice(""),1900);}
     } catch (e) {
+      if(activeGame.current!==gameId)return;
+      if(automatic&&(e as Error).message==="game_changed"){await fetchRoom(gameId);return;}
       setError((e as Error).message);
       // A stale revision was rejected before execution. Preserve explicit
       // payloads for same-phase player submissions; never auto-replay.
@@ -2237,8 +2240,23 @@ export function GameCenter({
     } finally {
       acting.current=false;
       setBusy(false);
+      setMovePending(false);
     }
   }
+  // Timed party-game stages transition only when the authoritative server
+  // exposes the timeout action. Stagger candidates to avoid duplicate traffic;
+  // explicit player moves and retry controls remain available.
+  const progressed=useRef(new Set<string>());
+  useEffect(()=>{progressed.current.clear();},[id]);
+  useEffect(()=>{
+    if(!room||room.id!==id||room.status!=="active"||room.spectator||room.directRestricted||busy||roomSyncError||error||room.players.some(p=>!p.available)||document.visibilityState!=="visible")return;
+    const kinds=room.kind==="quiz"?["reveal","advance"]:room.kind==="scattergories"?["reveal","finalize","advance"]:room.kind==="pictionary"?["skip"]:[];
+    const action=room.view?.legal.find(a=>kinds.includes(a.kind));if(!action)return;
+    const key=`${room.id}:${room.view?.phase}:${room.view?.round}:${action.kind}`;
+    if(progressed.current.has(key))return;
+    const timer=setTimeout(()=>{if(document.visibilityState!=="visible"||activeGame.current!==room.id||acting.current)return;progressed.current.add(key);void act("move",action,true);},300+Math.max(0,room.seat)*220);
+    return()=>clearTimeout(timer);
+  },[room?.id,room?.revision,room?.view?.phase,room?.view?.round,room?.view?.legal.map(a=>a.kind).join(","),busy,roomSyncError,error,id]); // server-view-derived, no client timer authority
   const sayError =
     error === "game_changed"
       ? t("updated")
@@ -2281,15 +2299,16 @@ export function GameCenter({
       >
         <header className="game-header">
           <div className="game-header-brand">
-            <span className="game-mark">
-              <Gamepad2 size={26} />
-            </span>
-            <div>
-              <h2>{t("games")}</h2>
-              <p>{t("intro")}</p>
+            {board&&<button type="button" className="icon game-back-top" aria-label={t("back")} title={t("back")} onClick={back}>{lang==="fa"?<ArrowRight size={20}/>:<ArrowLeft size={20}/>}</button>}
+            {board&&room?<GameIcon kind={room.kind}/>:<span className="game-mark"><Gamepad2 size={26}/></span>}
+            <div className="game-header-heading">
+              <h2>{board&&room?title(room.kind,lang):t("games")}</h2>
+              <p>{board&&room?room.title:t("intro")}</p>
             </div>
           </div>
           <div className="game-header-actions">
+            {board&&roomSyncError==="network"&&<span className="game-move-feedback pending" role="status"><LoaderCircle className="spin" size={15}/><span>{lang==="fa"?"قطع ارتباط؛ اتصال مجدد":"Reconnecting"}</span></span>}
+            {board&&!roomSyncError&&(movePending||moveNotice)&&<span role="status" className={"game-move-feedback"+(movePending?" pending":"")}>{movePending?<><LoaderCircle size={15} className="spin"/><span>{lang==="fa"?"در حال ثبت حرکت":"Sending move"}</span></>:<><Check size={14}/><span>{moveNotice}</span></>}</span>}
             {id && (
               <button
                 className="icon"
@@ -2329,7 +2348,7 @@ export function GameCenter({
         <main
           className={"game-content" + (board ? " game-content-playing" : "")}
         >
-          {(id || creating) && (
+          {!board&&(id || creating) && (
             <button className="text-button game-back" onClick={back}>
               {lang === "fa" ? (
                 <ArrowRight size={17} />
@@ -2339,6 +2358,7 @@ export function GameCenter({
               {t("back")}
             </button>
           )}
+          {roomSyncError&&<div className="game-sync-banner" role="status"><RefreshCw size={16}/><span>{roomSyncError==="network"?(lang==="fa"?"ارتباط موقتاً قطع شده؛ حرکت‌ها تا اتصال مجدد متوقف‌اند.":"Connection interrupted. Moves are paused until the board reconnects."):(lang==="fa"?"این بازی دیگر در دسترس نیست.":"This game is no longer available.")}</span><button type="button" className="secondary compact" onClick={()=>void fetchRoom(id,true)} disabled={loadingRoom}>{t("refresh")}</button></div>}
           {error && (
             <div role="alert" className="error">
               {sayError}
@@ -2352,12 +2372,15 @@ export function GameCenter({
                 <h3>{t("choose")}</h3>
                 {chat && <span className="game-chip">{chat.title}</span>}
               </div>
+              <div className="game-category-bar" role="group" aria-label={lang==="fa"?"دسته‌بندی بازی‌ها":"Game categories"}>{categories.map(c=><button type="button" className={gameCategory===c.key?"selected":""} aria-pressed={gameCategory===c.key} key={c.key} onClick={()=>setGameCategory(c.key)}>{c[lang]}</button>)}</div>
               <div className="game-catalog">
-                {catalog.map((g) => (
+                {shownGames.map((g) => (
                   <button
                     key={g.kind}
                     type="button"
                     className="game-tile"
+                    data-game-kind={g.kind}
+                    data-game-category={categoryOf(g.kind)}
                     disabled={!chat||!!chat.directRestricted}
                     onClick={() => start(g.kind)}
                   >
@@ -2536,11 +2559,9 @@ export function GameCenter({
               room && (
                 <>
                   <div className="game-detail-title">
-                    <GameIcon kind={room.kind} />
+                    {!board&&<GameIcon kind={room.kind} />}
                     <div>
-                      <h3>
-                        {title(room.kind, lang)} · {room.title}
-                      </h3>
+                      <h3>{board?room.title:<>{title(room.kind,lang)} · {room.title}</>}</h3>
                       <details>
                         <summary>{t("rules")}</summary>
                         <p>
@@ -2559,7 +2580,7 @@ export function GameCenter({
                   {room.tournament&&<div className="game-watch-banner"><Flag size={17}/>{lang==="fa"? (terminal?"بازی مسابقه؛ برای مرحله بعد به جدول مسابقه برگردید.":"بازی مسابقه · خصوصی برای شرکت‌کنندگان این بازی") : (terminal?"Tournament match · return to the bracket for the next assigned game.":"Tournament match · private to the assigned players")}</div>}
                   {room.spectator&&<div className="game-watch-banner" role="status"><Eye size={17}/>{t("watching")}</div>}
                   {!room.spectator&&room.watchAllowed&&room.creator!==user&&<div className="game-watch-banner"><Eye size={17}/>{t("spectatorsOn")}</div>}
-                  {!room.spectator&&!room.tournament&&room.creator===user&&room.status!=="cancelled"&&<label className="game-watch-option compact"><input type="checkbox" checked={room.watchAllowed} onChange={()=>void toggleWatch()} disabled={busy || (!!room.directRestricted&&!room.watchAllowed)}/><span>{t("watchAllowed")}{busy&&<LoaderCircle className="spin" size={14}/>}</span></label>}
+                  {!room.spectator&&!room.tournament&&room.creator===user&&room.status!=="cancelled"&&<label className="game-watch-option compact"><input type="checkbox" checked={room.watchAllowed} onChange={()=>void toggleWatch()} disabled={busy || !!roomSyncError || (!!room.directRestricted&&!room.watchAllowed)}/><span>{t("watchAllowed")}{busy&&<LoaderCircle className="spin" size={14}/>}</span></label>}
                   {terminal ? (
                     <div
                       className="game-result interactive-result"
@@ -2582,7 +2603,7 @@ export function GameCenter({
                         </h3>
                         <p>{title(room.kind, lang)}</p>
                       </div>
-                      {!room.spectator&&!room.tournament&&!unavailable&&!room.directRestricted&&<button className="secondary" disabled={busy} onClick={()=>void rematch()}>{busy?<LoaderCircle className="spin"/>:null}{t("rematch")}</button>}
+                      {!room.spectator&&!room.tournament&&!unavailable&&!room.directRestricted&&<button className="secondary" disabled={busy||!!roomSyncError} onClick={()=>void rematch()}>{busy?<LoaderCircle className="spin"/>:null}{t("rematch")}</button>}
                     </div>
                   ) : (
                     <div
@@ -2635,7 +2656,7 @@ export function GameCenter({
                             {p.seat + 1}
                           </i>
                           <span>
-                            <b>{who(room, p.seat, lang)}</b>
+                            <b title={who(room,p.seat,lang)} dir="auto">{who(room, p.seat, lang)}</b>
                             {room.status === "active" &&
                               room.view?.turn === p.seat && (
                                 <span className="turn-pill">
@@ -2708,40 +2729,40 @@ export function GameCenter({
                   {room.directRestricted&&<div className="error">{lang==="fa"?"ارتباط مستقیم مسدود است؛ بازی فقط قابل مشاهده است.":"Direct contact is blocked. This game is read-only."}</div>}
                   {board && (
                     <div className={"game-board-shell game-board-" + room.kind}>
-                      {addedKinds.has(room.kind)?<AddedBoard room={room} lang={lang} busy={busy || !!unavailable || room.spectator || terminal || !!room.directRestricted} move={(a)=>void act("move",a)}/>:room.spectator&&["hokm","haft","poker"].includes(room.kind)?<SpectatorCards room={room} lang={lang}/>:room.kind === "tic-tac-toe" ||
+                      {addedKinds.has(room.kind)?<AddedBoard room={room} lang={lang} busy={busy || !!roomSyncError || !!unavailable || room.spectator || terminal || !!room.directRestricted} move={(a)=>void act("move",a)}/>:room.spectator&&["hokm","haft","poker"].includes(room.kind)?<SpectatorCards room={room} lang={lang}/>:room.kind === "tic-tac-toe" ||
                       room.kind === "connect-four" ? (
                         <GridBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
+                          busy={busy || !!roomSyncError || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       ) : room.kind === "snakes" ? (
                         <SnakesBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
+                          busy={busy || !!roomSyncError || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       ) : room.kind === "backgammon" ? (
                         <BackgammonBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
+                          busy={busy || !!roomSyncError || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       ) : room.kind === "poker" ? (
                         <PokerBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
+                          busy={busy || !!roomSyncError || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       ) : (
                         <CardsBoard
                           room={room}
                           lang={lang}
-                          busy={busy || !!unavailable || room.spectator || !!room.directRestricted}
+                          busy={busy || !!roomSyncError || !!unavailable || room.spectator || !!room.directRestricted}
                           move={(a) => void act("move", a)}
                         />
                       )}
@@ -2749,7 +2770,7 @@ export function GameCenter({
                   )}
                   {room.status === "active" && (
                     <div className="game-controls game-room-actions">
-                      {!room.spectator&&<button className="secondary compact" disabled={busy} onClick={()=>{if(confirm(t("confirmResign")))void act("resign");}}><Flag size={16}/>{t("resign")}</button>}
+                      {!room.spectator&&<button className="secondary compact" disabled={busy||!!roomSyncError} onClick={()=>{if(confirm(t("confirmResign")))void act("resign");}}><Flag size={16}/>{t("resign")}</button>}
                       <button
                         className="icon"
                         aria-label={t("refresh")}

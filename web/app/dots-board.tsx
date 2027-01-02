@@ -32,6 +32,7 @@ type Props = {
   busy: boolean;
   move: (a: Action) => void;
   spectator?: boolean;
+  names?:string[];
 };
 
 const copy = {
@@ -97,6 +98,7 @@ export function DotsBoard({
   lang,
   move,
   spectator = false,
+  names,
 }: Props) {
   const t = copy[lang],
     size = view.size;
@@ -124,7 +126,7 @@ export function DotsBoard({
     .map((n, i) => (n === high ? i : -1))
     .filter((i) => i >= 0);
   const playerName = (p: number) =>
-    !spectator && p === seat ? t.you : `${t.player} ${p + 1}`;
+    !spectator && p === seat ? t.you : names?.[p]||`${t.player} ${p + 1}`;
   function edgePosition(edge: number) {
     if (edge < half) {
       return { x: (edge % size) * 2 + 1, y: Math.floor(edge / size) * 2 };

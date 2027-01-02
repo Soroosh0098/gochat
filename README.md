@@ -2,11 +2,11 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v1.8.1).** Core messaging, default encrypted new conversations and seventeen multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v1.9.0).** Core messaging, default encrypted new conversations and seventeen multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Download and install
 
-**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.8.1)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
+**[Download the public release](https://github.com/Soroosh0098/gochat/releases/tag/v1.9.0)** · [English installation guide](docs/INSTALL.en.md) · [راهنمای نصب فارسی](docs/INSTALL.fa.md)
 
 GoChat installs from a single Linux executable, with SQLite and the complete frontend embedded. No Docker, external database, package manager or Internet connection is required on the destination server. HTTPS is supported but optional on trusted private networks.
 
@@ -289,16 +289,16 @@ card/board controls. Mobile chat height follows the visual viewport.
 ## Completely offline Linux installation (v0.6.2)
 
 Download or transfer the **single executable** for your server's architecture
-(`gochat-v1.8.1-linux-amd64.run` for standard 64-bit x86 servers, or
-`gochat-v1.8.1-linux-arm64.run` for ARM64). Verify it against the release's
+(`gochat-v1.9.0-linux-amd64.run` for standard 64-bit x86 servers, or
+`gochat-v1.9.0-linux-arm64.run` for ARM64). Verify it against the release's
 `SHA256SUMS`. There is no Docker, Node.js, Go compiler, external database, package
 manager, mirror, CDN, or Internet requirement on the destination server. SQLite,
 the static frontend, icons, fonts, and installer are built into this executable.
 Linux with systemd is required only for system service installation.
 
 ```sh
-chmod +x gochat-v1.8.1-linux-amd64.run
-sudo ./gochat-v1.8.1-linux-amd64.run install
+chmod +x gochat-v1.9.0-linux-amd64.run
+sudo ./gochat-v1.9.0-linux-amd64.run install
 ```
 
 The installer proposes the detected server IP and port 8080, asks you to
@@ -310,7 +310,7 @@ DNS, Caddy, existing service, or external database is modified.
 For a non-interactive private HTTP installation:
 
 ```sh
-sudo ./gochat-v1.8.1-linux-amd64.run install --yes --origin http://192.168.1.10:8080
+sudo ./gochat-v1.9.0-linux-amd64.run install --yes --origin http://192.168.1.10:8080
 ```
 
 **HTTPS is optional.** HTTP exposes credentials and messages on the network; use
@@ -326,7 +326,7 @@ No external CA is contacted. Supply a certificate trusted by users' devices;
 valid public certificates and renewal require advance provisioning.
 
 No root or systemd? Run in the foreground with
-`./gochat-v1.8.1-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
+`./gochat-v1.9.0-linux-amd64.run run --origin http://localhost:8080 --data-dir ./data`.
 You can specify a private LAN address instead. The process prints its setup
 token; the same data directory persists accounts and chats.
 
@@ -509,3 +509,9 @@ See [Extended games and competition](docs/GAMES-EXTENDED.md) for rules and scope
 
 - Automatically start encrypted messaging with a previously unseen contact’s initial active devices. Old strict direct chats stay separate, and changes still require verification.
 - A one-password setup for existing sessions and optional local QR-code identity verification (camera or photo), without uploading secrets or downgrading encrypted messages.
+
+## GoChat v1.9.0: the game arena redesign
+
+- Original illustrations and materials for all 17 games, improved tabletop layouts and card artwork, split short-landscape game controls, responsive portrait/desktop, named seat indicators and category browsing.
+- Server-confirmed movement, keyboard cell/column navigation, connection-safe gameplay, compact party-game scores and server-authorized deadline transitions. No new external graphics services or monetary wagers.
+- [Game quality audit and repeatable checks](docs/GAMES-QUALITY.md).
