@@ -607,12 +607,14 @@ export function SecureContent({
   meta,
   crypto,
   onVerify,
+  onForward,
 }: {
   lang: Lang;
   chat: string;
   meta: SecureMetadata;
   crypto: CryptoState;
   onVerify: () => void;
+  onForward?: (clear:ClearMessage)=>void;
 }) {
   const t = (k: Key) => labels[lang][k],
     [clear, setClear] = useState<ClearMessage | null>(null),
@@ -692,12 +694,14 @@ export function SecureContent({
   if (clear)
     return (
       <>
+        {clear.forwarded&&<small className="forwarded-label">{lang==="fa"?"بازارسال شده":"Forwarded"}</small>}
         {clear.body && (
           <p dir="auto" className="secure-clear">
             {clear.body}
           </p>
         )}
         {clear.file && <ClearMedia lang={lang} file={clear.file} />}
+        {onForward&&<button type="button" className="small-action secure-forward" onClick={()=>onForward(clear)}>{lang==="fa"?"بازارسال به گفتگوی رمزنگاری‌شده":"Forward securely"}</button>}
       </>
     );
   if (busy)

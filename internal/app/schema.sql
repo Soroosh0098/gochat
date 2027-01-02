@@ -158,3 +158,14 @@ CREATE TABLE IF NOT EXISTS member_deliveries (
  PRIMARY KEY(conversation_id,user_id),
  FOREIGN KEY(conversation_id,user_id) REFERENCES members(conversation_id,user_id) ON DELETE CASCADE
 );
+
+-- v0.8 forwarding identifies a newly sent copy, not the source conversation.
+CREATE TABLE IF NOT EXISTS message_forwards (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS conversation_pins (
+ conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+ pinned_by TEXT NOT NULL REFERENCES users(id), pinned_at INTEGER NOT NULL,
+ PRIMARY KEY(conversation_id,message_id)
+);

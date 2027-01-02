@@ -303,6 +303,15 @@ with sync_playwright() as pw:
     p.reload()
     p.locator(secure_row).click()
     expect(p.locator(".secure-clear").filter(has_text=marker)).to_be_visible(timeout=20000)
+    # Secure forwarding is a fresh signed/encrypted message; no plaintext target is offered.
+    p.locator(".message").filter(has_text=marker).get_by_role("button",name="Forward securely").click()
+    fd=p.get_by_role("dialog",name="Forward message")
+    expect(fd.locator(".person")).to_have_count(1,timeout=10000)
+    fd.locator(".person").click()
+    fd.get_by_role("button",name="Forward message",exact=True).click()
+    expect(q.locator(".message").filter(has_text=marker).filter(has_text="Forwarded")).to_have_count(1,timeout=20000)
+    assert marker not in posts[-1], "Forward leaked encrypted plaintext"
+    assert marker not in p.request.get(URL+"/api/v1/chats/"+cid+"/messages").text()
     p.locator(plain_row).filter(has_text="Test Member").click()
     q.get_by_role("button",name="Back",exact=True).click()
     q.locator(plain_row).filter(has_text="Test Owner").click()

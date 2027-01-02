@@ -376,6 +376,9 @@ func (a *App) purgeRetention(ctx context.Context, actor string, now time.Time) (
 		if _, err = tx.Exec("DELETE FROM message_reactions WHERE message_id=?", v.id); err != nil {
 			return 0, err
 		}
+		if _, err = tx.Exec("DELETE FROM conversation_pins WHERE message_id=?", v.id); err != nil {
+			return 0, err
+		}
 		chats[v.chat] = true
 	}
 	for chat := range chats {

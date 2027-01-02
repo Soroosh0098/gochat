@@ -15,6 +15,7 @@ import {
   encryptMessage,
   uploadEncrypted,
   maxSecureFile,
+  type ClearMessage,
 } from "./crypto-client";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
 import {
@@ -22,6 +23,7 @@ import {
   FilePreview,
   VoiceRecorder,
   uploadFile,
+  attachmentURL,
   maxFileSize,
   humanSize,
   type Attachment,
@@ -43,6 +45,9 @@ import {
   Check,
   CheckCheck,
   MoreHorizontal,
+  Forward,
+  Pin,
+  ArrowDown,
   Reply,
   Pencil,
   Trash2,
@@ -91,11 +96,16 @@ type Chat = {
   unread: number;
   readThrough: number;
   deliveredThrough: number;
+  firstUnread: number;
+  pinnedCount:number;
+  canPin:boolean;
   revision: number;
   lastMessageId: number;
   onlineCount?: number;
 };
 type Msg = {
+  forwarded?:boolean;
+  pinned?:boolean;
   id: number;
   senderId: string;
   senderName: string;
@@ -182,6 +192,20 @@ const words = {
     stored: "Sent · saved on server",
     delivered: "Delivered to all recipients",
     retrying: "Waiting to retry automatically",
+    forward: "Forward message",
+    forwarded: "Forwarded",
+    forwardHint: "Choose a conversation to send a copy.",
+    secureForwardHint: "Encrypted messages can only be forwarded to encrypted chats.",
+    pin: "Pin message",
+    unpin: "Unpin message",
+    pins: "Pinned messages",
+    pinned: "Pinned",
+    pins_full: "A conversation can hold up to 20 pinned messages.",
+    firstUnread: "Jump to first unread message",
+    jumpMessage: "Show in conversation",
+    typing: "Typing…",
+    forwardQueued: "Forward queued",
+
     upload_queue_full: "Upload queue is busy. Retrying shortly.",
     actions: "Message actions",
     reactions: "Reactions",
@@ -368,6 +392,20 @@ const words = {
     stored: "ارسال‌شده و ثبت‌شده روی سرور",
     delivered: "تحویل‌شده به همهٔ گیرندگان",
     retrying: "در انتظار تلاش خودکار",
+    forward: "بازارسال پیام",
+    forwarded: "بازارسال شده",
+    forwardHint: "یک گفت‌وگو برای ارسال نسخه‌ای از پیام انتخاب کنید.",
+    secureForwardHint: "پیام رمزنگاری‌شده فقط به گفت‌وگوی رمزنگاری‌شده بازفرستاده می‌شود.",
+    pin: "سنجاق کردن پیام",
+    unpin: "برداشتن سنجاق",
+    pins: "پیام‌های سنجاق‌شده",
+    pinned: "سنجاق‌شده",
+    pins_full: "حداکثر ۲۰ پیام قابل سنجاق کردن است.",
+    firstUnread: "رفتن به اولین پیام خوانده‌نشده",
+    jumpMessage: "نمایش در گفت‌وگو",
+    typing: "در حال نوشتن…",
+    forwardQueued: "بازارسال در صف قرار گرفت",
+
     upload_queue_full: "صف بارگذاری مشغول است.",
     actions: "عملیات پیام",
     reactions: "واکنش‌ها",
@@ -677,7 +715,7 @@ export default function Home() {
     sealBusy = useRef(false);
   const closeAdmin = useCallback(() => setAdminOpen(false), []);
   const [modal, setModal] = useState<
-      "new" | "settings" | "search" | "members" | "deleteChat" | null
+      "new" | "settings" | "search" | "members" | "deleteChat" | "forward" | "pins" | null
     >(null),
     [people, setPeople] = useState<Person[]>([]),
     [selectedPeople, setSelectedPeople] = useState<Person[]>([]),
@@ -691,6 +729,14 @@ export default function Home() {
     [copied, setCopied] = useState(false),
     [actBusy, setActBusy] = useState(false),
     [installEvent, setInstallEvent] = useState<InstallEvent | null>(null);
+  const [forwardSource,setForwardSource]=useState<{chat:string;message:Msg;clear?:ClearMessage}|null>(null),
+    [forwardTargets,setForwardTargets]=useState<Chat[]>([]),
+    [forwardQuery,setForwardQuery]=useState(""),[forwardPage,setForwardPage]=useState(0),
+    [forwardLoading,setForwardLoading]=useState(false),[forwardTarget,setForwardTarget]=useState<Chat|null>(null),
+    [pins,setPins]=useState<Msg[]>([]),[pinsLoading,setPinsLoading]=useState(false),
+    [unreadAnchor,setUnreadAnchor]=useState(0),[focusID,setFocusID]=useState(0),
+    [typingPeople,setTypingPeople]=useState<{name:string;expiresAt:number}[]>([]);
+  const typingSent=useRef<{chat:string;at:number}>({chat:"",at:0});
   const [chatDeleteScope, setChatDeleteScope] = useState<"self" | "both">("self");
   const clearingChats = useRef(new Set<string>());
   const discardedClients = useRef(new Set<string>());
@@ -785,7 +831,7 @@ export default function Home() {
     Object.fromEntries(
       Object.entries(v).filter(([id]) => !knownSecure.current.has(id)),
     );
-  const updateBlocked = Boolean(busy || recording || sealing || sending.length || storing.length || pickedFile || editing ||
+  const updateBlocked = Boolean(busy || (modal==="forward"&&!!forwardSource?.clear) || actBusy || recording || sealing || sending.length || storing.length || pickedFile || editing ||
     Object.entries(drafts).some(([id, value]) => value.trim() && knownSecure.current.has(id)));
   const updateSnapshot = useRef({ blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending });
   updateSnapshot.current = { blocked: updateBlocked, userID: user?.id || "", loadedLocal, drafts: persistDrafts(drafts), pending };
@@ -839,6 +885,7 @@ export default function Home() {
     setLoadedLocal("");
     setStorageFailed(false);
     setPendingErrors({});
+    setForwardSource(null);setForwardTargets([]);setForwardTarget(null);setPins([]);setTypingPeople([]);setUnreadAnchor(0);setFocusID(0);
     storingRef.current.clear();
     setStoring([]);
     setUploadProgress({});
@@ -875,6 +922,7 @@ export default function Home() {
     syncedLatest.current = {};
     messageEpoch.current++;
     setSelected("");
+    setUnreadAnchor(0);setFocusID(0);setTypingPeople([]);setForwardSource(null);setPins([]);
     setSelectedMetadata(null);
     setMessages([]);
     setChats([]);
@@ -1248,7 +1296,9 @@ export default function Home() {
       };
       socket.onmessage = (event) => {
         try {
-          if (JSON.parse(event.data).type === "presence") {
+          const eventType=JSON.parse(event.data).type;
+          if(eventType==="typing"){window.dispatchEvent(new Event("gochat-typing"));return;}
+          if (eventType === "presence") {
             if (!presenceTimer) presenceTimer = setTimeout(() => { presenceTimer = undefined; if (!closed) void refreshPresence(); }, 180);
             return;
           }
@@ -1292,6 +1342,7 @@ export default function Home() {
       messageRequest.current?.abort();
       messageRequest.current = null;
       selectedRef.current = id;
+      setUnreadAnchor(chatsRef.current.find(c=>c.id===id)?.firstUnread||0);setFocusID(0);setTypingPeople([]);setForwardSource(null);setPins([]);
       setSelectedMetadata(chatsRef.current.find((c) => c.id === id) || null);
       setPickedFile(null);
       setRecording(false);
@@ -1384,6 +1435,97 @@ export default function Home() {
       end.current?.scrollIntoView({ block: "end", behavior: "instant" });
     else if (historyDepth && timeline.current) timeline.current.scrollTop = 0;
   }, [messages[0]?.id, messages.at(-1)?.id, loadingOlder, historyDepth]);
+  async function focusMessage(mid:number) {
+    if(!selectedRef.current||!mid)return;
+    const id=selectedRef.current;
+    setModal(null);setFocusID(mid);setUnreadAnchor(v=>v===mid?0:v);
+    if(visibleMessages.some(m=>m.id===mid)) return;
+    historyStack.current=[mid+1];setHistoryDepth(1);setLoadingOlder(true);
+    messageEpoch.current++;
+    await fetchMessages(id,true);
+    if(selectedRef.current===id)setLoadingOlder(false);
+  }
+  useEffect(()=>{
+    if(!focusID||loadingMessages||loadingOlder)return;
+    const frame=requestAnimationFrame(()=>{
+      const node=timeline.current?.querySelector('[data-message-id="'+focusID+'"]');
+      node?.scrollIntoView({block:"center",behavior:"instant"});
+    });
+    const timer=setTimeout(()=>setFocusID(0),3000);
+    return()=>{cancelAnimationFrame(frame);clearTimeout(timer);};
+  },[focusID,loadingMessages,loadingOlder,messages]);
+  function notifyTyping(chat:string,active:boolean){
+    if(!chat||!navigator.onLine||!activeUser.current)return;
+    const previous=typingSent.current;
+    if(active && previous.chat===chat && Date.now()-previous.at<3000)return;
+    if(!active && previous.chat!==chat)return;
+    typingSent.current=active?{chat,at:Date.now()}:{chat:"",at:0};
+    void api("chats/"+encodeURIComponent(chat)+"/typing",{active}).catch(()=>{});
+  }
+  useEffect(()=>{
+    if(!selected||!user?.id)return;
+    let live=true;
+    const id=selected;
+    const refresh=async()=>{
+      try{const values=await api<{name:string;expiresAt:number}[]>("chats/"+encodeURIComponent(id)+"/typing");if(live&&selectedRef.current===id)setTypingPeople(values.map(v=>({...v,expiresAt:Date.now()+Math.min(7000,Math.max(0,v.expiresAt))})));}catch{}
+    };
+    void refresh();
+    window.addEventListener("gochat-typing",refresh);
+    const expiry=setInterval(()=>setTypingPeople(v=>v.filter(x=>x.expiresAt>Date.now())),1000);
+    return()=>{live=false;window.removeEventListener("gochat-typing",refresh);clearInterval(expiry);notifyTyping(id,false);};
+  },[selected,user?.id,connected]);
+  function openForward(message:Msg,clear?:ClearMessage){
+    if(!selected||message.deletedAt||message.gameInvite||message.secure&&!clear)return;
+    setForwardSource({chat:selected,message,clear});setForwardQuery("");setForwardPage(0);setForwardTarget(null);setForwardTargets([]);setError("");setActionMenu(null);setModal("forward");
+  }
+  useEffect(()=>{
+    if(modal!=="forward"){setForwardSource(null);setForwardTarget(null);return;}
+    let live=true;setForwardLoading(true);
+    const timer=setTimeout(()=>{
+      api<Chat[]>("chats?q="+encodeURIComponent(forwardQuery)+"&offset="+(forwardPage*100)).then(v=>{if(live)setForwardTargets(v);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setForwardLoading(false);});
+    },150);
+    return()=>{live=false;clearTimeout(timer)};
+  },[modal,forwardQuery,forwardPage]);
+  useEffect(()=>{
+    if(modal!=="pins"||!selected)return;
+    let live=true;setPinsLoading(true);
+    api<Msg[]>("chats/"+encodeURIComponent(selected)+"/pins").then(v=>{if(live)setPins(v);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setPinsLoading(false);});
+    return()=>{live=false};
+  },[modal,selected,active?.revision]);
+  async function performForward(){
+    const source=forwardSource,target=forwardTarget,owner=activeUser.current?.id,gen=generation.current;
+    if(!source||!target||!owner||actBusy||loadedLocal!==owner||pendingRef.current.length>=100)return;
+    if(source.message.secure&&!target.encrypted)return;
+    setActBusy(true);setError("");
+    try{
+      let file:File|undefined,kind:"file"|"voice"|undefined;
+      const body=source.clear?.body??source.message.body;
+      if(source.clear?.file){
+        const f=source.clear.file;kind=f.kind;
+        file=new File([f.data as Uint8Array<ArrayBuffer>],f.name,{type:f.mime});
+      }else if(source.message.attachment){
+        const f=source.message.attachment;
+        const response=await fetch(attachmentURL(source.chat,f.id),{credentials:"same-origin",cache:"no-store"});
+        if(!response.ok)throw new Error("not_found");
+        const blob=await response.blob();if(blob.size!==f.size||blob.size>maxFileSize)throw new Error("file_too_large");
+        file=new File([blob],f.name,{type:f.mime});kind=f.kind==="voice"?"voice":"file";
+      }
+      if(file&&pendingRef.current.filter(p=>p.file||p.encrypted).length>=6)throw new Error("outbox_full");
+      let item:Pending={chat:target.id,clientId:newClientID(),body,file,kind,forwarded:true};
+      if(target.encrypted){
+        if(!secureContext||!deviceCrypto.local)throw new Error("crypto_unavailable");
+        const encrypted=await encryptMessage(deviceCrypto.local,owner,target.id,item.clientId,body,undefined,deviceCrypto.pins,file,kind,true);
+        item={chat:target.id,clientId:item.clientId,body:"",encrypted};
+      }
+      if(gen!==generation.current)return;
+      storingRef.current.add(item.clientId);setStoring(v=>[...v,item.clientId]);pendingRef.current=[...pendingRef.current,item];setPending(v=>[...v,item]);
+      await queueMessage(owner,item,persistDrafts(drafts)).catch(()=>setStorageFailed(true));
+      storingRef.current.delete(item.clientId);setStoring(v=>v.filter(x=>x!==item.clientId));
+      if(gen!==generation.current)return;
+      setForwardSource(null);setModal(null);choose(target.id);
+    }catch(e){if(gen===generation.current)setError((e as Error).message);}
+    finally{if(gen===generation.current)setActBusy(false);}
+  }
   async function sendPending(item: Pending) {
     if (
       sendBusy.current.has(item.clientId) ||
@@ -1432,6 +1574,7 @@ export default function Home() {
                 body: item.body,
                 clientId: item.clientId,
                 replyTo: item.replyTo,
+                forwarded: item.forwarded,
               }, controller.signal,
             );
       if (gen !== generation.current) return;
@@ -1476,6 +1619,7 @@ export default function Home() {
   }
   async function send(e?: FormEvent) {
     e?.preventDefault();
+    if(selectedRef.current) notifyTyping(selectedRef.current,false);
     if (editing) {
       if (editText.trim() || editing.attachment)
         void actOnMessage(editing, "edit", { body: editText.trim() });
@@ -1885,7 +2029,7 @@ export default function Home() {
   const shown = chats;
   const toggleLang = () => setLang(lang === "en" ? "fa" : "en");
   const modalTitle: Word =
-    modal === "deleteChat" ? "deleteChat" :
+    modal === "forward" ? "forward" : modal==="pins" ? "pins" : modal === "deleteChat" ? "deleteChat" :
     modal === "new"
       ? "newChat"
       : modal === "search"
@@ -2369,6 +2513,11 @@ export default function Home() {
                 </button>
               </div>
             )}
+            {(active.pinnedCount>0||unreadAnchor>0)&&<div className="timeline-tools">
+              {active.pinnedCount>0&&<button type="button" onClick={()=>{setError("");setModal("pins");}}><Pin size={15}/>{t("pins")} ({active.pinnedCount})</button>}
+              {unreadAnchor>0&&<button type="button" onClick={()=>void focusMessage(unreadAnchor)}><ArrowDown size={15}/>{t("firstUnread")}</button>}
+            </div>}
+            {typingPeople.length>0&&<div className="typing-indicator" role="status"><span>•••</span><b dir="auto">{typingPeople.slice(0,3).map(p=>p.name).join("، ")}</b> {t("typing")}</div>}
             <div ref={timeline} className="message-scroll" aria-live="polite">
               {loadingMessages || loadingOlder ? (
                 <div className="loading center">
@@ -2408,10 +2557,11 @@ export default function Home() {
                     return (
                       <div
                         key={selected + ":" + m.id}
+                        data-message-id={m.id}
                         className={
                           "message " +
                           (mine ? "mine" : "theirs") +
-                          (repeat ? " repeat" : "")
+                          (repeat ? " repeat" : "")+(focusID===m.id?" message-focus":"")
                         }
                       >
                         {!mine && !repeat ? (
@@ -2425,8 +2575,10 @@ export default function Home() {
                               {m.senderName}
                             </b>
                           )}
+                          {!m.deletedAt&&m.forwarded&&<small className="forwarded-label"><Forward size={13}/>{t("forwarded")}</small>}
+                          {!m.deletedAt&&m.pinned&&<small className="forwarded-label"><Pin size={13}/>{t("pinned")}</small>}
                           {!m.deletedAt && !!m.replyTo && !!m.replyName && (
-                            <div className="quoted">
+                            <button type="button" className="quoted quote-jump" onClick={()=>void focusMessage(m.replyTo!)}>
                               <b dir="auto">{m.replyName}</b>
                               <span dir="auto">
                                 {m.replyDeleted
@@ -2434,7 +2586,7 @@ export default function Home() {
                                   : m.replyBody ||
                                     (m.secure ? t("encryptedMessage") : "")}
                               </span>
-                            </div>
+                            </button>
                           )}
                           {!m.deletedAt && m.gameInvite ? (
                             <GameInviteCard invitation={m.gameInvite} sender={m.senderName} lang={lang} onOpen={(id)=>{
@@ -2447,6 +2599,7 @@ export default function Home() {
                               meta={m}
                               crypto={deviceCrypto}
                               onVerify={() => setCryptoPanel("chat")}
+                              onForward={(clear)=>openForward(m,clear)}
                             />
                           ) : (
                             <p
@@ -2567,6 +2720,8 @@ export default function Home() {
                                   <Reply size={15} />
                                   {t("reply")}
                                 </button>
+                                {!m.secure&&<button type="button" className="small-action" onClick={()=>openForward(m)}><Forward size={15}/>{t("forward")}</button>}
+                                {active.canPin&&<button type="button" className="small-action" disabled={messageBusy!==null} onClick={()=>void actOnMessage(m,"pin",{active:!m.pinned})}><Pin size={15}/>{t(m.pinned?"unpin":"pin")}</button>}
                                 {mine && (
                                   <>
                                     {!m.secure && (
@@ -2802,11 +2957,11 @@ export default function Home() {
                   }
                 }}
                 value={editing ? editText : drafts[selected] || ""}
-                onChange={(e) =>
-                  editing
-                    ? setEditText(e.target.value)
-                    : setDrafts((v) => ({ ...v, [selected]: e.target.value }))
-                }
+                onChange={(e) => {
+                  if(editing) setEditText(e.target.value);
+                  else {setDrafts(v=>({...v,[selected]:e.target.value}));notifyTyping(selected,!!e.target.value.trim());}
+                }}
+                onBlur={()=>notifyTyping(selected,false)}
                 onKeyDown={(e) => {
                   if (
                     e.key === "Enter" &&
@@ -3032,6 +3187,18 @@ export default function Home() {
                   {t("createChat")} ({chosen.length})
                 </Button>
               </form>
+            ) : modal === "forward" ? (
+              <div className="form">
+                <p className="muted">{t(forwardSource?.message.secure?"secureForwardHint":"forwardHint")}</p>
+                <div className="search"><Search size={18}/><input aria-label={t("search")} placeholder={t("search")} value={forwardQuery} onChange={e=>{setForwardQuery(e.target.value);setForwardPage(0);}}/></div>
+                {forwardLoading?<div className="loading center"><Spin/></div>:<div className="people-list">
+                  {forwardTargets.filter(c=>!forwardSource?.message.secure||c.encrypted).map(c=><button type="button" className={"person "+(forwardTarget?.id===c.id?"person-selected":"")} key={c.id} onClick={()=>setForwardTarget(c)} disabled={actBusy}><Avatar name={c.title} kind={c.kind}/><span><b dir="auto">{c.title}</b>{c.encrypted&&<small>{t("encryptedChat")}</small>}</span>{forwardTarget?.id===c.id&&<Check size={18}/>}</button>)}
+                </div>}
+                <div className="row wrap-actions">{forwardPage>0&&<Button className="secondary" disabled={actBusy} onClick={()=>setForwardPage(v=>v-1)}>{t("newer")}</Button>}{forwardTargets.length===100&&<Button className="secondary" disabled={actBusy} onClick={()=>setForwardPage(v=>v+1)}>{t("older")}</Button>}</div>
+                {visibleError}<Button busy={actBusy} disabled={!forwardTarget} onClick={()=>void performForward()}><Forward size={16}/>{t("forward")}</Button>
+              </div>
+            ) : modal === "pins" ? (
+              <div className="form">{pinsLoading?<div className="loading center"><Spin/></div>:<div className="search-results">{pins.map(m=><button type="button" key={m.id} className="search-result jump-result" onClick={()=>void focusMessage(m.id)}><b dir="auto">{m.senderName}</b><p dir="auto">{m.secure?t("encryptedMessage"):m.body||m.attachment?.name}</p><small>{t("jumpMessage")}</small></button>)}{!pins.length&&<p className="muted">{t("none")}</p>}</div>}{visibleError}</div>
             ) : modal === "search" ? (
               <div className="form">
                 <div className="search">
@@ -3062,7 +3229,7 @@ export default function Home() {
                 {searchBefore > 0 && <Button busy={searchLoading} className="secondary" onClick={() => void loadMoreSearch(true)}>{t("newest")}</Button>}
                 <div className="search-results">
                   {searchResults.map((m) => (
-                    <div key={m.id} className="search-result">
+                    <button type="button" key={m.id} className="search-result jump-result" onClick={()=>void focusMessage(m.id)}>
                       <b dir="auto">{m.senderName}</b>
                       <p dir="auto">{m.body || m.attachment?.name}</p>
                       <small>
@@ -3070,7 +3237,7 @@ export default function Home() {
                           lang === "fa" ? "fa-IR" : "en",
                         )}
                       </small>
-                    </div>
+                    </button>
                   ))}
                   {!searchLoading &&
                     messageQuery.trim() &&

@@ -397,7 +397,7 @@ func (a *App) sendFile(w http.ResponseWriter, r *http.Request, u User, _ string)
 				fail(w, 400, "invalid_input")
 				return
 			}
-		case "body", "clientId", "replyTo", "kind":
+		case "body", "clientId", "replyTo", "kind", "forwarded":
 			b, readErr := io.ReadAll(io.LimitReader(part, 32769))
 			part.Close()
 			if readErr != nil || len(b) > 32768 || !utf8.Valid(b) {
@@ -411,6 +411,12 @@ func (a *App) sendFile(w http.ResponseWriter, r *http.Request, u User, _ string)
 				v.ClientID = string(b)
 			case "kind":
 				mode = string(b)
+			case "forwarded":
+				if string(b) != "true" {
+					fail(w, 400, "invalid_input")
+					return
+				}
+				v.Forwarded = true
 			case "replyTo":
 				v.ReplyTo, e = strconv.ParseInt(string(b), 10, 64)
 				if e != nil || v.ReplyTo < 0 {

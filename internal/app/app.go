@@ -50,6 +50,8 @@ type App struct {
 	backupError   string
 	maintenanceMu sync.Mutex
 	uploadMu      sync.Mutex
+	typingMu      sync.Mutex
+	typing        map[string]map[string]time.Time
 }
 
 type bucket struct {
@@ -176,6 +178,9 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	m.HandleFunc("POST /api/v1/chats/{id}/uploads/{client}/finish", a.auth(a.finishUpload))
 	m.HandleFunc("POST /api/v1/chats/{id}/uploads/{client}/cancel", a.auth(a.cancelUpload))
 	m.HandleFunc("POST /api/v1/chats/{id}/delivered", a.auth(a.markDelivered))
+	m.HandleFunc("GET /api/v1/chats/{id}/pins", a.auth(a.listPins))
+	m.HandleFunc("GET /api/v1/chats/{id}/typing", a.auth(a.listTyping))
+	m.HandleFunc("POST /api/v1/chats/{id}/typing", a.auth(a.setTyping))
 	m.HandleFunc("GET /api/v1/chats/{id}/attachments/{file}", a.auth(a.getAttachment))
 	m.HandleFunc("POST /api/v1/me/profile", a.auth(a.updateProfile))
 	m.HandleFunc("POST /api/v1/chats/{id}/messages/{message}/action", a.auth(a.messageAction))

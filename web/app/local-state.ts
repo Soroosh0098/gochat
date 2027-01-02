@@ -7,6 +7,7 @@ export type Pending = {
   file?: File;
   kind?: "file" | "voice";
   encrypted?: EncryptedInput;
+  forwarded?: boolean;
 };
 type LocalState = { drafts: Record<string, string>; pending: Pending[] };
 const DB = "gochat-private-v1";

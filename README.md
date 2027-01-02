@@ -2,7 +2,7 @@
 
 A modern, open-source, self-hosted messenger for individuals, families, and teams. One Go server serves an embedded Next.js frontend and the messaging API.
 
-> **Status: development preview (v0.7.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
+> **Status: development preview (v0.8.0).** Core messaging, opt-in encrypted conversations and seven multiplayer games are implemented. Ordinary chats are server-readable. The encrypted preview is not independently security audited; the roadmap includes proposed features, not a guarantee of implementation.
 
 ## Download and install
 
@@ -362,3 +362,14 @@ offline copies and older backups cannot be remotely erased.
 - Attachments and encrypted envelopes over 512 KiB use authenticated 512 KiB checkpoints with SHA-256 verification. Checkpoints survive server restart, expire after 24 hours, and do not appear in chat until canonical validation/commit. Retrying a completed upload returns the original message.
 - Sent (stored), delivered (recipient clients acknowledged receipt), and read (recipient clients marked visible) are distinct. Group checks mean all current recipients.
 - Ordinary chat data and drafts are server/device-readable; no private history is cached for anonymous offline reload. Encrypted messages must be sealed with a live verified device roster before going into the outbox; already sealed ciphertext can retry offline and never falls back to plaintext.
+
+## GoChat v0.8.0: messaging experience
+
+Forward text and files to an existing conversation with a clear forwarded
+label. A forwarded message is a new copy, not a link exposing the original
+chat. Encrypted messages can be forwarded only after local decryption, to a
+verified encrypted destination, and are sealed again on the sending device.
+Direct participants and group admins can pin up to 20 messages; cleared or
+deleted history is never revealed by the pin list. Typing indicators are
+short-lived in-memory status, not transmitted drafts. Jump directly to an
+unread, pinned, replied-to or search-result message, with bounded history.

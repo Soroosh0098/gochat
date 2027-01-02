@@ -51,6 +51,7 @@ export type SecureMetadata = {
 };
 export type ClearMessage = {
   body: string;
+  forwarded?:boolean;
   file?: {
     name: string;
     mime: string;
@@ -262,6 +263,7 @@ export async function encryptMessage(
   pins: Pins,
   file?: File,
   kind?: "file" | "voice",
+  forwarded=false,
 ): Promise<EncryptedInput> {
   // Always fetch the current member/device roster. The server independently checks
   // the exact recipient set in its message transaction; an old roster cannot send.
@@ -288,6 +290,7 @@ export async function encryptMessage(
     clientId,
     replyTo: replyTo || 0,
     body,
+    ...(forwarded?{forwarded:true}:{}),
     ...(file
       ? {
           file: {
@@ -364,10 +367,11 @@ export async function decryptMessage(
     p.clientId !== meta.clientId ||
     p.replyTo !== (meta.replyTo || 0) ||
     typeof p.body !== "string" ||
+    (p.forwarded!==undefined&&typeof p.forwarded!=="boolean") ||
     Array.from(p.body).length > 8000
   )
     throw new Error("crypto_invalid");
-  const result: ClearMessage = { body: p.body };
+  const result: ClearMessage = { body: p.body,forwarded:p.forwarded===true };
   if (p.file) {
     const f = p.file;
     if (

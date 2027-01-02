@@ -27,7 +27,7 @@ async function request<T>(url: string, body: Blob | string | undefined, signal: 
 function endpoint(chat: string, clientId: string) {
   return "/api/v1/chats/" + encodeURIComponent(chat) + "/uploads/" + encodeURIComponent(clientId) + "/";
 }
-export function multipartPayload(fields: {clientId: string;body: string;replyTo?: number;kind?: "file"|"voice";file: File}) {
+export function multipartPayload(fields: {clientId: string;body: string;replyTo?: number;kind?: "file"|"voice";file: File;forwarded?:boolean}) {
   // Stable bytes across reload and finally retries; random client identifier is the boundary.
   const boundary = "gochat-" + fields.clientId;
   const line = (key: string, value: string) =>
@@ -36,6 +36,7 @@ export function multipartPayload(fields: {clientId: string;body: string;replyTo?
   return new Blob([
     line("body",fields.body), line("clientId",fields.clientId), line("kind",fields.kind || "file"),
     ...(fields.replyTo ? [line("replyTo",String(fields.replyTo))] : []),
+ ...(fields.forwarded ? [line("forwarded","true")] : []),
     "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\nContent-Type: application/octet-stream\r\n\r\n",
     fields.file, "\r\n--" + boundary + "--\r\n",
   ]);

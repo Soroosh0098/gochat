@@ -833,6 +833,7 @@ export async function uploadFile<T>(
     replyTo?: number;
     file: File;
     kind?: "file" | "voice";
+    forwarded?:boolean;
   },
   progress: (n: number) => void,
   signal: AbortSignal,
@@ -874,6 +875,7 @@ export async function uploadFile<T>(
     form.append("clientId", fields.clientId);
     if (fields.replyTo) form.append("replyTo", String(fields.replyTo));
     form.append("kind", fields.kind || "file");
+    if(fields.forwarded) form.append("forwarded","true");
     form.append("file", fields.file);
     xhr.send(form);
   });

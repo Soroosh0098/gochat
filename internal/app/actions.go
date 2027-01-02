@@ -46,7 +46,7 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 		fail(w, 409, "game_event_read_only")
 		return
 	}
-	if secure && v.Action != "delete" {
+	if secure && v.Action != "delete" && v.Action != "pin" {
 		fail(w, 409, "encrypted_action_unavailable")
 		return
 	}
@@ -89,8 +89,39 @@ func (a *App) messageAction(w http.ResponseWriter, r *http.Request, u User, _ st
 				if err == nil {
 					_, err = tx.Exec("UPDATE message_ciphertexts SET envelope=NULL WHERE message_id=?", mid)
 				}
+				if err == nil {
+					_, err = tx.Exec("DELETE FROM conversation_pins WHERE message_id=?", mid)
+				}
 
 			}
+		}
+	case "pin":
+		if deleted > 0 {
+			fail(w, 409, "message_deleted")
+			return
+		}
+		var role, kind string
+		if err = tx.QueryRow("SELECT m.role,c.kind FROM members m JOIN conversations c ON c.id=m.conversation_id WHERE m.conversation_id=? AND m.user_id=?", id, u.ID).Scan(&role, &kind); err != nil {
+			a.internal(w, err)
+			return
+		}
+		if kind == "group" && role != "admin" {
+			fail(w, 403, "forbidden")
+			return
+		}
+		if v.Active {
+			var count int
+			if err = tx.QueryRow("SELECT count(*) FROM conversation_pins p LEFT JOIN message_details d ON d.message_id=p.message_id WHERE p.conversation_id=? AND p.message_id<>? AND COALESCE(d.deleted_at,0)=0", id, mid).Scan(&count); err != nil {
+				a.internal(w, err)
+				return
+			}
+			if count >= 20 {
+				fail(w, 409, "pins_full")
+				return
+			}
+			_, err = tx.Exec("INSERT INTO conversation_pins(conversation_id,message_id,pinned_by,pinned_at) VALUES(?,?,?,?) ON CONFLICT(message_id) DO NOTHING", id, mid, u.ID, time.Now().UnixMilli())
+		} else {
+			_, err = tx.Exec("DELETE FROM conversation_pins WHERE conversation_id=? AND message_id=?", id, mid)
 		}
 	case "react":
 		if deleted > 0 {
